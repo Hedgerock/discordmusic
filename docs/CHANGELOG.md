@@ -8,3 +8,7 @@
 - Development workflow covering collaboration, patches, architecture decisions, documentation, testing, and commits.
 - Initial roadmap separating the current foundation work, integration research, and deferred features.
 - Ignore rules for local IDE files, dependencies, generated output, environment values, and runtime logs.
+- A pinned Node.js 24 and npm 11 development baseline with an npm lockfile.
+- A strict TypeScript ESM build, ESLint, Prettier, and a combined development check command.
+- A development entry point and an integration smoke test that runs its compiled JavaScript with Node.js.
+- ADR-0001, an architecture decision index, and local development and test documentation.

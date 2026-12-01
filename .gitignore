@@ -5,8 +5,9 @@ node_modules/
 /dist/
 *.tsbuildinfo
 
-# Test coverage
+# Test reports and coverage
 /coverage/
+/.vitest/
 
 # Local environment values
 .env

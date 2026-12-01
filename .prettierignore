@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+.vitest/
+.idea/
+package-lock.json
+README.md
+docs/

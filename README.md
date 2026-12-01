@@ -4,8 +4,9 @@ A Discord bot project for shared music listening in voice channels on public and
 
 ## Status
 
-The project currently contains its development workflow and initial roadmap.
-The bot runtime, Discord connection, audio playback, and music service integrations are planned.
+A development entry point, a TypeScript build, and automated development checks are available.
+The entry point prints a diagnostic message and exits.
+Discord connectivity, audio playback, and music service integrations are planned.
 
 ## Planned capabilities
 
@@ -18,13 +19,36 @@ The bot runtime, Discord connection, audio playback, and music service integrati
 YouTube and Spotify integrations require separate investigation of available APIs,
 playback options, access conditions, and service limitations.
 
-## Development
+## Development requirements
 
-The planned runtime stack is TypeScript and Node.js.
-Runtime versions, dependencies, and development commands will be recorded when the development setup is introduced.
+- Node.js 24.23.0 or a newer release within Node.js 24.
+- npm 11.21.3 or a newer release within npm 11.
+
+The reference versions are recorded in `.nvmrc` and `package.json`.
+
+## Install and verify
+
+From the repository root:
+
+```powershell
+npm ci
+npm run check
+```
+
+The check command verifies formatting, lint rules, types, the build, and tests.
+The current integration test checks that the compiled entry point runs successfully with Node.js.
+
+## Run the development entry point
+
+```powershell
+npm run build
+npm start
+```
 
 ## Documentation
 
 - [Development workflow](docs/rules/development-workflow.md) — internal documentation in Russian.
+- [Local development](docs/development.md) — internal documentation in Russian.
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
+- [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).
