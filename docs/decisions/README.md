@@ -7,3 +7,4 @@
 | --- | --- |
 | ADR-0001 | [Среда разработки и проверка проекта](records/ADR-0001-development-toolchain.md) |
 | ADR-0002 | [Минимальные границы ядра и сборки приложения](records/ADR-0002-core-application-boundaries.md) |
+| ADR-0003 | [Контролируемый источник первого голосового теста](records/ADR-0003-controlled-voice-smoke.md) |

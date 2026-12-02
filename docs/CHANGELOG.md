@@ -17,3 +17,4 @@
 - Unit and integration coverage for port completion, request forwarding, and failure handling without automatic retries.
 - Core dependency checks and an isolated TypeScript check without Node.js or test framework globals.
 - Current module boundary documentation and implemented architecture smoke scenarios.
+- ADR-0003 selecting a controlled Ogg/Opus source for the first voice smoke test, with planned automated and manual acceptance scenarios.
