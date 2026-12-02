@@ -6,3 +6,4 @@
 | Номер | Решение |
 | --- | --- |
 | ADR-0001 | [Среда разработки и проверка проекта](records/ADR-0001-development-toolchain.md) |
+| ADR-0002 | [Минимальные границы ядра и сборки приложения](records/ADR-0002-core-application-boundaries.md) |

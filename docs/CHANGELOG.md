@@ -12,3 +12,4 @@
 - A strict TypeScript ESM build, ESLint, Prettier, and a combined development check command.
 - A development entry point and an integration smoke test that runs its compiled JavaScript with Node.js.
 - ADR-0001, an architecture decision index, and local development and test documentation.
+- ADR-0002 defining minimal core, application assembly, and adapter boundaries, with planned architecture smoke scenarios.
