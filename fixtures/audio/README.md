@@ -44,3 +44,18 @@ The application maps only `fixture:voice-smoke` to this file.
 Run from the full repository checkout: `dist/` alone does not contain the fixture.
 Runtime playback requires neither FFmpeg nor an Opus encoder package.
 This fixture does not define the product's future music catalog.
+
+## Synthetic MP3 input for music pipeline tests
+
+`music-pilot.mp3` is derived solely from the project's own `voice-smoke.ogg` synthetic signal.
+It contains no Audius music and is used only for offline FFmpeg integration tests.
+SHA-256: `55107e99f9103c44acc0d23d25752c6ce5efb85c583efe94beac17857df4d0b8`.
+
+Generated with the pinned FFmpeg 9.1 build from the repository root:
+
+```powershell
+tools/ffmpeg/ffmpeg-9.1-essentials_build/bin/ffmpeg.exe -hide_banner -loglevel error -i fixtures/audio/voice-smoke.ogg -map_metadata -1 -c:a libmp3lame -b:a 64k -fflags +bitexact -flags:a +bitexact fixtures/audio/music-pilot.mp3
+```
+
+The file is a two-second 48 kHz stereo MP3 with encoder padding.
+Tests decode it with the real pinned executable and read the resulting Opus packets without a network connection.

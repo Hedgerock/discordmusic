@@ -19,7 +19,9 @@
     "format:check": "prettier --check .",
     "test": "npm run build && vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "voice:smoke": "npm run build && node --enable-source-maps --env-file=.env dist/voice-smoke.js"
+    "voice:smoke": "npm run build && node --enable-source-maps --env-file=.env dist/voice-smoke.js",
+    "setup:ffmpeg": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1",
+    "music:smoke": "npm run build && node --enable-source-maps --env-file=.env dist/music-smoke.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -9,3 +9,4 @@
 | ADR-0002 | [Минимальные границы ядра и сборки приложения](records/ADR-0002-core-application-boundaries.md) |
 | ADR-0003 | [Контролируемый источник первого голосового теста](records/ADR-0003-controlled-voice-smoke.md) |
 | ADR-0004 | [Audius для ограниченного прогона музыкального источника](records/ADR-0004-audius-source-pilot.md) |
+| ADR-0005 | [Изменение разрешений во время музыкального сеанса](records/ADR-0005-music-permission-lifecycle.md) |

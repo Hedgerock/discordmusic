@@ -2,10 +2,24 @@
 
 ## Unreleased
 
+### Fixed
+
+- Music sessions now react to voice-channel permission changes, guild role changes, bot member updates, and server muting through existing Gateway intents.
+- Voice access loss cancels playback through the existing cleanup lifecycle; secondary stream errors no longer replace the original cancellation cause.
+
 ### Added
 
+- ADR-0005 defining runtime permission behavior, unit and integration regression tests, and manual revocation acceptance scenarios.
+- An owner-confirmed music smoke report covering full-track audibility, attribution cleanup, voice-access cancellation with exit code 1, successful completion with exit code 0, and successful playback after permissions were restored.
+
+- An explicit Audius music smoke command for the approved Purrple Cat track “Secret of the Forest”.
+- Fresh track admission checks, bounded HTTPS streaming, temporary Discord attribution, and a piped MP3-to-Ogg/Opus FFmpeg process.
+- A local Windows x64 FFmpeg 9.1 installer with pinned archive and executable checksums; no global installation or new npm dependencies.
+- Unit and integration coverage for source access, redirects, limits, process failures, full-track consumption, cancellation, late events, and session cleanup.
+- A synthetic MP3 test fixture, actual source conversion preflight report, and manual Discord music acceptance instructions.
+
 - ADR-0004 selecting the official Audius API for a bounded first music-source pilot, with track access, attribution, session caching, and audio pipeline boundaries.
-- A dated source comparison, public API preflight findings, and planned unit, integration, and live music acceptance scenarios; full music playback remains unimplemented.
+- A dated source comparison, public API preflight findings, and unit, integration, and live music acceptance scenarios.
 
 - An explicit one-shot Discord voice smoke command using pinned discord.js and voice SDK dependencies with DAVE support.
 - A project-generated stereo Ogg/Opus fixture, generation provenance, and a fixed application source mapping.

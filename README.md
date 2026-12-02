@@ -12,7 +12,11 @@ Automated checks pass without a token or Discord connection.
 The owner confirmed live audibility, automatic disconnection, and exit code 0 on a test server.
 The owner also confirmed the permission-denial failure and successful playback after access was restored.
 The [manual test report](docs/testing/results/2026-12-02-discord-voice-smoke.md) (Russian) records the observations and their limits.
-Audius is selected for a limited first music-source pilot; its runtime integration is not implemented yet.
+An explicit Audius music pilot is implemented for one approved track: Purrple Cat — “Secret of the Forest”.
+The owner confirmed full-track audibility, attribution cleanup, and exit code 0 in Discord.
+The owner also confirmed voice-access cancellation, continued playback after SendMessages revocation,
+rejection of a new request without text permissions, and successful playback after access was restored.
+The [music test report](docs/testing/results/2026-12-02-audius-live-smoke.md) (Russian) records the accepted pilot scenarios and evidence limits.
 Interactive commands, playlists, and broader music service integrations remain planned.
 
 ## Planned capabilities
@@ -39,9 +43,12 @@ From the repository root:
 
 ```powershell
 npm ci
+npm run setup:ffmpeg
 npm run check
 ```
 
+The current music pilot uses a pinned Windows x64 FFmpeg 9.1 build installed locally by `setup:ffmpeg`.
+That explicit setup command downloads and verifies the tool; normal checks do not access external services.
 The check command verifies formatting, lint rules, types, the build, and tests.
 The checks cover core request handling, dependency boundaries, compiled entry points, configuration,
 controlled voice lifecycle failures, and real offline Opus packet reading / native DAVE initialization.
@@ -66,6 +73,23 @@ npm run voice:smoke
 This separate command connects once, plays a quiet two-second signal, and closes the client.
 Confirm audibility with the listener; a successful exit alone is insufficient.
 The [fixture documentation](fixtures/audio/README.md) records its origin and generation parameters.
+
+## Run the music pilot
+
+Follow the [Audius pilot guide](docs/testing/audius-source-pilot-testing.md) (Russian).
+Keep the existing Discord values in `.env` and add `DISCORD_TEXT_CHANNEL_ID` and `AUDIUS_TRACK_ID=B0aN9`.
+With a listener in the voice channel, run:
+
+```powershell
+npm run music:smoke
+```
+
+The bot publishes temporary attribution, plays the approved three-minute track, and removes the message on completion.
+Loss of required voice permissions or server muting cancels playback and runs cleanup; the one-shot command exits with code 1.
+Revoking only SendMessages after attribution was posted lets the current track finish; successful completion and cleanup exit with code 0.
+Each new invocation checks permissions again; canceled sessions do not resume automatically.
+The [source preflight report](docs/testing/results/2026-12-02-audius-source-preflight.md) records the track approval and conversion result.
+The pilot supports one approved track; it does not provide general search or a queue.
 
 ## Documentation
 
