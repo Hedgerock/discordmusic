@@ -17,11 +17,16 @@ The owner confirmed full-track audibility, attribution cleanup, and exit code 0 
 The owner also confirmed voice-access cancellation, continued playback after SendMessages revocation,
 rejection of a new request without text permissions, and successful playback after access was restored.
 The [music test report](docs/testing/results/2026-12-02-audius-live-smoke.md) (Russian) records the accepted pilot scenarios and evidence limits.
-Interactive commands, playlists, and broader music service integrations remain planned.
+ADR-0006 selects a Next.js web panel as the primary control interface, backed by a persistent Node.js bot service.
+The web application, Discord sign-in, HTTP API, and live state updates are planned and are not implemented yet.
+The first web scenario will provide play and stop controls for the approved track on a configured test server.
+Search, queues, playlists, and broader music service integrations remain planned.
 
 ## Planned capabilities
 
-- Find and select tracks through Discord commands and interactive controls.
+- Sign in with Discord and control playback from a dedicated web page.
+- Select an available server and voice channel through the interface.
+- Find and select tracks from a permitted catalog as source support expands.
 - Play tracks sequentially with a separate queue for each server.
 - Pause, resume, skip, and stop playback.
 - Save playlists and add them to the playback queue.
@@ -97,5 +102,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Local development](docs/development.md) — internal documentation in Russian.
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
+- [Planned web architecture](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation is pending.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).

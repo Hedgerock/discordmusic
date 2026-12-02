@@ -10,3 +10,4 @@
 | ADR-0003 | [Контролируемый источник первого голосового теста](records/ADR-0003-controlled-voice-smoke.md) |
 | ADR-0004 | [Audius для ограниченного прогона музыкального источника](records/ADR-0004-audius-source-pilot.md) |
 | ADR-0005 | [Изменение разрешений во время музыкального сеанса](records/ADR-0005-music-permission-lifecycle.md) |
+| ADR-0006 | [Веб-панель управления и постоянный жизненный цикл бота](records/ADR-0006-web-control-and-bot-runtime.md) |

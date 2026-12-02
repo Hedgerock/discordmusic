@@ -9,6 +9,10 @@
 
 ### Added
 
+- ADR-0006 selecting a Next.js control panel, Discord OAuth sign-in, and a persistent Node.js backend with one playback session per server.
+- Planned HTTP and SSE contracts, user authorization rules, scoped command deduplication, and Given/When/Then acceptance scenarios for the first web-controlled track.
+- A staged roadmap for architecture verification, persistent playback, sign-in, and browser controls; these web capabilities are not implemented yet.
+
 - ADR-0005 defining runtime permission behavior, unit and integration regression tests, and manual revocation acceptance scenarios.
 - An owner-confirmed music smoke report covering full-track audibility, attribution cleanup, voice-access cancellation with exit code 1, successful completion with exit code 0, and successful playback after permissions were restored.
 
