@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
     "start": "node --enable-source-maps dist/main.js",
-    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "typecheck": "tsc --project tsconfig.json --noEmit && npm run typecheck:core",
+    "typecheck:core": "tsc --project tsconfig.core.json --noEmit",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

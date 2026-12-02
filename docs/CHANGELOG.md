@@ -13,3 +13,7 @@
 - A development entry point and an integration smoke test that runs its compiled JavaScript with Node.js.
 - ADR-0001, an architecture decision index, and local development and test documentation.
 - ADR-0002 defining minimal core, application assembly, and adapter boundaries, with planned architecture smoke scenarios.
+- A core playback request boundary and application assembly with accepted and failed outcomes and preserved failure causes.
+- Unit and integration coverage for port completion, request forwarding, and failure handling without automatic retries.
+- Core dependency checks and an isolated TypeScript check without Node.js or test framework globals.
+- Current module boundary documentation and implemented architecture smoke scenarios.

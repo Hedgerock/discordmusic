@@ -5,6 +5,7 @@ A Discord bot project for shared music listening in voice channels on public and
 ## Status
 
 A development entry point, a TypeScript build, and automated development checks are available.
+The core playback request boundary and its automated checks are implemented.
 The entry point prints a diagnostic message and exits.
 Discord connectivity, audio playback, and music service integrations are planned.
 
@@ -36,7 +37,7 @@ npm run check
 ```
 
 The check command verifies formatting, lint rules, types, the build, and tests.
-The current integration test checks that the compiled entry point runs successfully with Node.js.
+The checks cover core request handling, dependency boundaries, and execution of the compiled entry point.
 
 ## Run the development entry point
 
