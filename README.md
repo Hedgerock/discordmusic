@@ -7,7 +7,12 @@ A Discord bot project for shared music listening in voice channels on public and
 A development entry point, a TypeScript build, and automated development checks are available.
 The core playback request boundary and its automated checks are implemented.
 The entry point prints a diagnostic message and exits.
-Discord connectivity, audio playback, and music service integrations are planned.
+An explicit one-shot Discord voice smoke command is implemented with a bundled synthetic Ogg/Opus fixture.
+Automated checks pass without a token or Discord connection.
+The owner confirmed live audibility, automatic disconnection, and exit code 0 on a test server.
+The owner also confirmed the permission-denial failure and successful playback after access was restored.
+The [manual test report](docs/testing/results/2026-12-02-discord-voice-smoke.md) (Russian) records the observations and their limits.
+Music catalogs, interactive commands, and music service integrations remain planned.
 
 ## Planned capabilities
 
@@ -37,7 +42,8 @@ npm run check
 ```
 
 The check command verifies formatting, lint rules, types, the build, and tests.
-The checks cover core request handling, dependency boundaries, and execution of the compiled entry point.
+The checks cover core request handling, dependency boundaries, compiled entry points, configuration,
+controlled voice lifecycle failures, and real offline Opus packet reading / native DAVE initialization.
 
 ## Run the development entry point
 
@@ -45,6 +51,20 @@ The checks cover core request handling, dependency boundaries, and execution of 
 npm run build
 npm start
 ```
+
+## Run the voice smoke test
+
+Follow the [voice test guide](docs/testing/discord-voice-smoke-testing.md) (Russian) to install the bot
+on a private test server and populate a local `.env` from `.env.example`.
+With a listener in the configured voice channel, run:
+
+```powershell
+npm run voice:smoke
+```
+
+This separate command connects once, plays a quiet two-second signal, and closes the client.
+Confirm audibility with the listener; a successful exit alone is insufficient.
+The [fixture documentation](fixtures/audio/README.md) records its origin and generation parameters.
 
 ## Documentation
 

@@ -4,6 +4,13 @@
 
 ### Added
 
+- An explicit one-shot Discord voice smoke command using pinned discord.js and voice SDK dependencies with DAVE support.
+- A project-generated stereo Ogg/Opus fixture, generation provenance, and a fixed application source mapping.
+- Local environment validation, voice-channel permission checks, bounded lifecycle waits, cancellation, and cleanup with preserved primary failures.
+- Unit and integration checks for configuration, controlled SDK transitions and failures, compiled startup, real Opus demuxing, and native DAVE initialization.
+- Local configuration example and live voice test instructions.
+- An owner-confirmed live voice smoke report covering audibility, automatic disconnection, successful exit code 0, permission-denial failure, and successful playback after permissions were restored.
+
 - Initial project README and a summary of planned capabilities.
 - Development workflow covering collaboration, patches, architecture decisions, documentation, testing, and commits.
 - Initial roadmap separating the current foundation work, integration research, and deferred features.
