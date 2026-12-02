@@ -4,6 +4,9 @@
 
 ### Added
 
+- ADR-0004 selecting the official Audius API for a bounded first music-source pilot, with track access, attribution, session caching, and audio pipeline boundaries.
+- A dated source comparison, public API preflight findings, and planned unit, integration, and live music acceptance scenarios; full music playback remains unimplemented.
+
 - An explicit one-shot Discord voice smoke command using pinned discord.js and voice SDK dependencies with DAVE support.
 - A project-generated stereo Ogg/Opus fixture, generation provenance, and a fixed application source mapping.
 - Local environment validation, voice-channel permission checks, bounded lifecycle waits, cancellation, and cleanup with preserved primary failures.

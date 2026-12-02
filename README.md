@@ -12,7 +12,8 @@ Automated checks pass without a token or Discord connection.
 The owner confirmed live audibility, automatic disconnection, and exit code 0 on a test server.
 The owner also confirmed the permission-denial failure and successful playback after access was restored.
 The [manual test report](docs/testing/results/2026-12-02-discord-voice-smoke.md) (Russian) records the observations and their limits.
-Music catalogs, interactive commands, and music service integrations remain planned.
+Audius is selected for a limited first music-source pilot; its runtime integration is not implemented yet.
+Interactive commands, playlists, and broader music service integrations remain planned.
 
 ## Planned capabilities
 
@@ -72,4 +73,5 @@ The [fixture documentation](fixtures/audio/README.md) records its origin and gen
 - [Local development](docs/development.md) — internal documentation in Russian.
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
+- [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).
