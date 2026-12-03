@@ -31,6 +31,7 @@ Browser play/stop controls and authenticated SSE snapshots are implemented for t
 Automated HTTP and production browser tests use substitute services; the owner confirmed the expected live web-playback behavior and successful checks.
 The [web playback acceptance report](docs/testing/results/2026-12-03-web-playback-acceptance.md) (Russian) records the confirmation and its limits.
 Search, queues, playlists, and broader music service integrations remain planned.
+The [next player design](docs/design/player-experience.md) (Russian) defines ordinary/tunnel views, queue/history, and a mini-window; these are planned capabilities.
 
 ## Planned capabilities
 

@@ -13,3 +13,4 @@
 | ADR-0006 | [Веб-панель управления и постоянный жизненный цикл бота](records/ADR-0006-web-control-and-bot-runtime.md) |
 | ADR-0007 | [Безопасное проксирование OAuth callback](records/ADR-0007-safe-oauth-callback-proxy.md) |
 | ADR-0008 | [Ограниченное управление воспроизведением через HTTP и SSE](records/ADR-0008-bounded-web-playback.md) |
+| ADR-0009 | [Представления плеера, очередь и мини-окно](records/ADR-0009-player-views-queue-and-mini-window.md) |

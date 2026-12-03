@@ -11,6 +11,9 @@
 
 ### Added
 
+- ADR-0009 and a target player design covering ordinary/tunnel views, accessible SVG controls, color options, queue/history, and optional Document Picture-in-Picture.
+- A design validation plan distinguishing the interactive demonstration from future backend and real window behavior.
+
 - Owner-confirmed web playback acceptance and successful checks, recorded separately from the initial automated run.
 - Authenticated approved-track catalog, playback snapshots, start/stop commands, and bounded SSE subscriptions over the existing persistent backend.
 - Fresh action checks, a final session/cancellation guard before mutation, strict request validation, and per-user/per-server command limits.
