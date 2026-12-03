@@ -27,7 +27,9 @@ npm --version
 npm ci
 ```
 
-Зависимости располагаются в `node_modules/`.
+Корень остаётся backend-пакетом; `apps/web` является npm workspace с собственным манифестом и конфигурацией TypeScript.
+Установка выполняется один раз из корня по единственному `package-lock.json`; отдельный lockfile frontend не создаётся.
+Зависимости размещаются npm в `node_modules/` с учётом workspace.
 Изменение набора зависимостей сопровождается обновлением `package.json` и `package-lock.json`.
 Прямые зависимости фиксируются точными версиями.
 
@@ -37,25 +39,37 @@ npm ci
 | --- | --- |
 | `npm run setup:ffmpeg` | Явная установка закреплённого FFmpeg 9.1 в локальный `tools/ffmpeg/` для музыкального пилота Windows x64 |
 | `npm run music:smoke` | Сборка и отдельный полный музыкальный прогон Audius с временной атрибуцией |
-| `npm run build` | Сборка исходников `src/` в `dist/` через TypeScript |
+| `npm run build` | Последовательная сборка backend и Next.js |
+| `npm run build:server` | Сборка `src/` в `dist/` через TypeScript |
+| `npm run build:web` | Production-сборка workspace Next.js |
+| `npm run web:dev` | Локальная страница Next.js с rewrite к HTTP backend |
+| `npm run web:start` | Запуск заранее собранного frontend |
+| `npm run http:smoke` | Локальный HTTP-адаптер с неготовым probe, без подключения Discord |
+| `npm run setup:web-tests` | Явная установка локального браузера Playwright |
 | `npm start` | Запуск собранной диагностической точки входа |
 | `npm run voice:smoke` | Сборка и отдельный одноразовый запуск в Discord с локальной `.env` |
-| `npm run typecheck` | Проверка типов исходников, тестов и конфигурации Vitest, затем отдельная проверка ядра |
+| `npm run typecheck` | Проверки типов backend, тестов, ядра и независимого frontend |
+| `npm run typecheck:server` | NodeNext-проверка backend и отдельная проверка ядра |
+| `npm run typecheck:web` | Проверка workspace с bundler resolution и React JSX |
 | `npm run typecheck:core` | Проверка ядра без глобальных типов Node.js и тестового раннера |
 | `npm run lint` | Проверка ESLint без допустимых предупреждений |
 | `npm run format:check` | Проверка форматирования кода и конфигурации |
 | `npm run format` | Применение форматирования кода и конфигурации |
-| `npm test` | Сборка и однократный запуск тестов Vitest |
+| `npm test` | Сборка backend и тесты Vitest, включая отдельную production-сборку frontend и Chromium |
 | `npm run check` | Последовательное выполнение проверки форматирования, линтера, типов, сборки и тестов |
 
 При отказе одного шага `check` последующие шаги не запускаются.
 Команда `check` не изменяет исходники.
-Сборка обновляет содержимое `dist/`.
+Сборка backend обновляет `dist/`, сборка frontend — `apps/web/.next/`.
+Тестовая production-копия находится в игнорируемом `apps/web/.architecture/`, получает ограниченное окружение и не читает локальные `.env`.
+Обычный `build:web` и `web:dev` сохраняют стандартное чтение окружения Next.js.
+Для голосовой и музыкальной smoke-команд используется только `build:server`; frontend не включён в их жизненный цикл.
 
 Первый запуск после установки:
 
 ```powershell
 npm run setup:ffmpeg
+npm run setup:web-tests
 npm run check
 ```
 
@@ -96,6 +110,9 @@ npm start
 
 Текущие компоненты и направления зависимостей описаны в [модульных границах](architecture/module-boundaries.md).
 
+Процедура просмотра страницы и ожидаемый `503` приведены в [архитектурной веб-проверке](testing/web-architecture-smoke-testing.md).
+Закреплённые версии и поставка браузера описаны в [инструментах веб-итерации](dependencies/web-toolchain.md).
+
 ## Форматирование и окончания строк
 
 Код и конфигурация используют UTF-8, LF и отступ в два пробела.
@@ -108,6 +125,12 @@ npm start
 Markdown-документы проверяются по [правилам разработки](rules/development-workflow.md).
 Они исключены из автоматического форматирования Prettier для сохранения принятой структуры текстов.
 Файл `package-lock.json` формируется npm и также исключён из Prettier.
+
+## Инструкции Next.js для агентов
+
+`next dev` создаёт управляемый `apps/web/AGENTS.md` с инструкциями установленной версии Next.js.
+Файл учитывается в Git; разделы с маркерами поддерживаются CLI и сохраняют исходный текст генератора.
+Он не относится к игнорируемым артефактам сборки.
 
 ## IntelliJ IDEA
 

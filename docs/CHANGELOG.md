@@ -9,6 +9,12 @@
 
 ### Added
 
+- A pinned Next.js 16.5 / React 19.3 workspace with a responsive connection-status page and same-origin API proxy.
+- A real Node.js HTTP readiness adapter and a separate local `http:smoke` entry point without Discord startup.
+- Independent server/web builds and type checks, frontend import boundary checks, and production Chromium tests using isolated builds without local environment files.
+- Explicit project-local browser setup, dependency documentation, and verification reports separating Codex environment limitations from owner-confirmed standard workspace installation.
+- Owner-confirmed acceptance of browser setup, the full check, local readiness behavior, and pre-commit review of the web architecture foundation.
+
 - ADR-0006 selecting a Next.js control panel, Discord OAuth sign-in, and a persistent Node.js backend with one playback session per server.
 - Planned HTTP and SSE contracts, user authorization rules, scoped command deduplication, and Given/When/Then acceptance scenarios for the first web-controlled track.
 - A staged roadmap for architecture verification, persistent playback, sign-in, and browser controls; these web capabilities are not implemented yet.

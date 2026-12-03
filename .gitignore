@@ -29,3 +29,9 @@ Thumbs.db
 
 # Local pinned audio toolchain
 /tools/ffmpeg/
+
+# Web build and architecture test artifacts
+.next/
+/apps/web/next-env.d.ts
+.architecture/
+/tools/browsers/

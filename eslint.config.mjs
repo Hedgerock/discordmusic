@@ -11,12 +11,17 @@ export default defineConfig(
     '.idea/**',
     'node_modules/**',
     'tools/ffmpeg/**',
+    '**/.next/**',
+    '**/.architecture/**',
+    'tools/browsers/**',
+    'apps/web/next-env.d.ts',
   ]),
   {
-    files: ['**/*.{mjs,ts}'],
+    files: ['**/*.{mjs,ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     languageOptions: {
       globals: globals.node,
     },
   },
+  { files: ['apps/web/src/**/*.{ts,tsx}'], languageOptions: { globals: globals.browser } },
 );

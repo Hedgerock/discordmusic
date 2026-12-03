@@ -18,7 +18,9 @@ The owner also confirmed voice-access cancellation, continued playback after Sen
 rejection of a new request without text permissions, and successful playback after access was restored.
 The [music test report](docs/testing/results/2026-12-02-audius-live-smoke.md) (Russian) records the accepted pilot scenarios and evidence limits.
 ADR-0006 selects a Next.js web panel as the primary control interface, backed by a persistent Node.js bot service.
-The web application, Discord sign-in, HTTP API, and live state updates are planned and are not implemented yet.
+A Next.js workspace and responsive connection-status page are implemented with a real Node.js `/api/health` adapter.
+The production browser smoke test covers the proxy, readiness changes, connection loss, recovery, and private build markers.
+Discord sign-in, the persistent Discord runtime, playback controls, and live session updates remain planned.
 The first web scenario will provide play and stop controls for the approved track on a configured test server.
 Search, queues, playlists, and broader music service integrations remain planned.
 
@@ -49,21 +51,50 @@ From the repository root:
 ```powershell
 npm ci
 npm run setup:ffmpeg
+npm run setup:web-tests
 npm run check
 ```
 
 The current music pilot uses a pinned Windows x64 FFmpeg 9.1 build installed locally by `setup:ffmpeg`.
-That explicit setup command downloads and verifies the tool; normal checks do not access external services.
+That explicit setup command downloads and verifies the tool.
+`setup:web-tests` explicitly installs the pinned Playwright headless Chromium and support files under `tools/browsers/`.
+Normal checks use local HTTP and bundled audio fixtures; they do not connect to Discord or Audius.
 The check command verifies formatting, lint rules, types, the build, and tests.
 The checks cover core request handling, dependency boundaries, compiled entry points, configuration,
-controlled voice lifecycle failures, and real offline Opus packet reading / native DAVE initialization.
+controlled voice lifecycle failures, real offline Opus packet reading / native DAVE initialization,
+and a production Next.js page running in Chromium against the actual HTTP adapter.
+The web test builds an isolated project without local `.env` files.
+The owner confirmed standard workspace installation, browser setup, the full check, and local page behavior.
+The [acceptance report](docs/testing/results/2026-12-03-web-architecture-acceptance.md) distinguishes those results from the earlier Codex environment limitations.
 
 ## Run the development entry point
 
 ```powershell
-npm run build
+npm run build:server
 npm start
 ```
+
+## Run the web foundation
+
+In one terminal at the repository root:
+
+```powershell
+npm.cmd run http:smoke
+```
+
+In another terminal:
+
+```powershell
+npm.cmd run web:dev
+```
+
+Open `http://127.0.0.1:3000`.
+The page confirms the API connection and reports that the service is not ready: this HTTP smoke does not start Discord.
+Stopping the API and rechecking shows a connection error; restarting it allows another check.
+This is an architecture foundation without sign-in or playback controls.
+The [web smoke guide](docs/testing/web-architecture-smoke-testing.md) (Russian) describes expected states and alternate ports.
+`build` builds both applications; `build:server` and `build:web` build them independently.
+A production web preview uses `build:web` followed by `web:start`; its API origin is selected at build time.
 
 ## Run the voice smoke test
 
@@ -102,6 +133,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Local development](docs/development.md) — internal documentation in Russian.
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
-- [Planned web architecture](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation is pending.
+- [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation is pending.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).

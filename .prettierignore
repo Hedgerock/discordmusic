@@ -7,3 +7,9 @@ package-lock.json
 README.md
 docs/
 tools/ffmpeg/
+
+# Web build and architecture test artifacts
+.next/
+/apps/web/next-env.d.ts
+.architecture/
+/tools/browsers/

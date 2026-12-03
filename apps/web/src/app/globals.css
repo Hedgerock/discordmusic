@@ -1,0 +1,251 @@
+:root {
+  color-scheme: dark;
+  font-family: Arial, Helvetica, sans-serif;
+  background: #101415;
+  color: #eef2ed;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 80% 30%, #1c302a55, transparent 52%);
+}
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+.shell {
+  max-width: 1280px;
+  min-height: 100svh;
+  margin: auto;
+  padding: 0 64px;
+  display: flex;
+  flex-direction: column;
+}
+.topbar {
+  height: 104px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #ffffff12;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 21px;
+  letter-spacing: -0.8px;
+  font-weight: 700;
+}
+.brand-mark {
+  background: #b8efb3;
+  color: #142217;
+  height: 34px;
+  width: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  font-size: 23px;
+}
+.brand-light {
+  font-weight: 400;
+  color: #a5b2a9;
+}
+.version {
+  border: 1px solid #ffffff20;
+  color: #b9c2ba;
+  border-radius: 30px;
+  padding: 8px 13px;
+  font-size: 12px;
+}
+main {
+  flex: 1;
+  padding: 72px 0 60px;
+  max-width: 700px;
+}
+.eyebrow {
+  color: #b8efb3;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.eyebrow span {
+  height: 6px;
+  width: 6px;
+  background: currentColor;
+  border-radius: 100%;
+}
+h1 {
+  font-size: clamp(64px, 8vw, 104px);
+  line-height: 1.02;
+  margin: 27px 0 24px;
+  letter-spacing: -5px;
+  font-weight: 600;
+}
+h1 span {
+  color: #b8efb3;
+}
+.intro {
+  font-size: 18px;
+  line-height: 1.7;
+  color: #a4afa7;
+  max-width: 480px;
+  margin: 0 0 36px;
+}
+.connection-card {
+  max-width: 520px;
+  padding: 25px;
+  border: 1px solid #ffffff18;
+  border-radius: 20px;
+  background: #1b2220;
+  box-shadow: 0 20px 60px #00000015;
+}
+.card-topline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 25px;
+}
+.card-icon {
+  color: #b8efb3;
+  font-size: 23px;
+  line-height: 1;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 500;
+  margin: 0;
+  color: #c6d0c8;
+}
+.connection-status {
+  display: flex;
+  gap: 12px;
+  min-height: 66px;
+}
+.status-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 100%;
+  margin-top: 6px;
+  background: #bdc6bf;
+}
+.status-dot.ready {
+  background: #b8efb3;
+  box-shadow: 0 0 12px #b8efb333;
+}
+.status-dot.unavailable {
+  background: #e1bf7d;
+}
+.status-dot.failed {
+  background: #f1a79d;
+}
+.status-dot.loading {
+  animation: pulse 1.2s infinite alternate;
+}
+strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+.connection-status p {
+  color: #a0ada3;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 8px 0 0;
+  max-width: 380px;
+}
+button {
+  width: 100%;
+  border: 1px solid #ffffff1a;
+  background: #28332d;
+  color: #eef2ed;
+  margin-top: 23px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: #334438;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #b8efb3;
+  outline-offset: 4px;
+}
+.coming-next {
+  color: #85938a;
+  max-width: 450px;
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 20px 2px 0;
+}
+footer {
+  min-height: 72px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  border-top: 1px solid #ffffff12;
+  color: #85938a;
+  font-size: 11px;
+}
+@keyframes pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-dot.loading {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .shell {
+    padding: 0 22px;
+  }
+  .topbar {
+    height: 82px;
+  }
+  main {
+    padding: 50px 0 44px;
+  }
+  h1 {
+    font-size: clamp(50px, 16.4vw, 64px);
+    letter-spacing: -3px;
+  }
+  .intro {
+    font-size: 16px;
+  }
+  .connection-card {
+    padding: 20px;
+  }
+  .version {
+    font-size: 10px;
+    padding: 7px 10px;
+  }
+  footer {
+    align-items: flex-start;
+    flex-direction: column;
+    justify-content: center;
+    padding: 20px 0;
+    gap: 8px;
+  }
+}

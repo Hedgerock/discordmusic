@@ -10,18 +10,26 @@
   },
   "packageManager": "npm@11.21.3",
   "scripts": {
-    "build": "tsc --project tsconfig.build.json",
+    "build": "npm run build:server && npm run build:web",
     "start": "node --enable-source-maps dist/main.js",
-    "typecheck": "tsc --project tsconfig.json --noEmit && npm run typecheck:core",
+    "typecheck": "npm run typecheck:server && npm run typecheck:web",
     "typecheck:core": "tsc --project tsconfig.core.json --noEmit",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "npm run build && vitest run",
+    "test": "npm run build:server && vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
-    "voice:smoke": "npm run build && node --enable-source-maps --env-file=.env dist/voice-smoke.js",
+    "voice:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/voice-smoke.js",
     "setup:ffmpeg": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ffmpeg.ps1",
-    "music:smoke": "npm run build && node --enable-source-maps --env-file=.env dist/music-smoke.js"
+    "music:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/music-smoke.js",
+    "build:server": "tsc --project tsconfig.build.json",
+    "build:web": "npm run build --workspace @discord-music-bot/web",
+    "typecheck:server": "tsc --project tsconfig.json --noEmit && npm run typecheck:core",
+    "typecheck:web": "npm run typecheck --workspace @discord-music-bot/web",
+    "web:dev": "npm run dev --workspace @discord-music-bot/web",
+    "web:start": "npm run start --workspace @discord-music-bot/web",
+    "http:smoke": "npm run build:server && node --enable-source-maps dist/http-smoke.js",
+    "setup:web-tests": "node scripts/setup-web-tests.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -31,10 +39,14 @@
     "prettier": "3.10.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "playwright": "1.65.2"
   },
   "dependencies": {
     "@discordjs/voice": "0.19.2",
     "discord.js": "14.28.1"
-  }
+  },
+  "workspaces": [
+    "apps/web"
+  ]
 }
