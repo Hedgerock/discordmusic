@@ -1,0 +1,382 @@
+import type {
+  SessionError,
+  SessionRejectionCode,
+  SessionState,
+  SessionTrack,
+} from './playback-session.js';
+
+export type QueueState = Exclude<SessionState, 'idle'> | 'transitioning';
+export interface QueueItem {
+  readonly itemId: string;
+  readonly trackReference: string;
+}
+export interface QueueHistory extends QueueItem {
+  readonly outcome: 'completed' | 'skipped';
+  readonly positionMs: number;
+}
+export interface QueueError {
+  readonly code: SessionError['code'] | 'TEXT_ACCESS_REVOKED';
+  readonly message: string;
+}
+export interface QueueSnapshot {
+  readonly runtimeId: string;
+  readonly guildId: string;
+  readonly sessionId: string;
+  readonly voiceChannelId: string;
+  readonly revision: number;
+  readonly queueVersion: number;
+  readonly controlVersion: number;
+  readonly state: QueueState;
+  readonly currentItemId: string;
+  readonly pauseRequested: boolean;
+  readonly track: SessionTrack;
+  readonly positionMs: number;
+  readonly upcoming: readonly QueueItem[];
+  readonly history: readonly QueueHistory[];
+  readonly tracks: readonly SessionTrack[];
+  readonly error: QueueError | null;
+  readonly cleanupComplete: boolean | null;
+}
+export type QueueRejectionCode =
+  | SessionRejectionCode
+  | 'STALE_QUEUE'
+  | 'STALE_ITEM'
+  | 'QUEUE_FULL'
+  | 'NO_NEXT_TRACK'
+  | 'NO_PREVIOUS_TRACK';
+export type QueueMutation =
+  | { readonly status: 'applied' | 'unchanged'; readonly snapshot: QueueSnapshot }
+  | { readonly status: 'rejected'; readonly code: QueueRejectionCode };
+export interface QueueTransition {
+  readonly currentItemId: string;
+  readonly expectedQueueVersion: number;
+  readonly expectedControlVersion: number;
+}
+const rejected = (code: QueueRejectionCode): QueueMutation => ({ status: 'rejected', code });
+const validId = (value: string): boolean =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
+
+/** Pure state transitions. Callers own authentication, fresh IDs and audio resources. */
+export class PlaybackQueue {
+  private value: QueueSnapshot;
+  private readonly catalog: ReadonlyMap<string, SessionTrack>;
+  private lastPause: { version: number; paused: boolean } | undefined;
+  constructor(input: {
+    runtimeId: string;
+    guildId: string;
+    sessionId: string;
+    voiceChannelId: string;
+    first: QueueItem;
+    tracks: readonly SessionTrack[];
+  }) {
+    for (const track of input.tracks) {
+      if (
+        !validId(track.trackReference) ||
+        !Number.isFinite(track.durationSeconds) ||
+        track.durationSeconds <= 0 ||
+        track.durationSeconds > 86_400 ||
+        ![track.title, track.artist].every(
+          (x) => typeof x === 'string' && x.length > 0 && x.length <= 256,
+        ) ||
+        typeof track.attribution !== 'string' ||
+        !track.attribution.length ||
+        track.attribution.length > 4096
+      )
+        throw new Error('Invalid queue catalog.');
+    }
+    if (new Set(input.tracks.map((x) => x.trackReference)).size !== input.tracks.length)
+      throw new Error('Duplicate queue reference.');
+    this.catalog = new Map(
+      input.tracks.map((track) => [track.trackReference, Object.freeze({ ...track })]),
+    );
+    const track = this.catalog.get(input.first.trackReference);
+    if (
+      !track ||
+      ![
+        input.runtimeId,
+        input.guildId,
+        input.sessionId,
+        input.voiceChannelId,
+        input.first.itemId,
+      ].every(validId)
+    )
+      throw new Error('Invalid initial queue.');
+    this.value = Object.freeze({
+      runtimeId: input.runtimeId,
+      guildId: input.guildId,
+      sessionId: input.sessionId,
+      voiceChannelId: input.voiceChannelId,
+      revision: 1,
+      queueVersion: 1,
+      controlVersion: 0,
+      state: 'starting',
+      currentItemId: input.first.itemId,
+      pauseRequested: false,
+      track,
+      positionMs: 0,
+      upcoming: Object.freeze([]),
+      history: Object.freeze([]),
+      tracks: Object.freeze([track]),
+      error: null,
+      cleanupComplete: null,
+    });
+  }
+  snapshot(): QueueSnapshot {
+    return this.value;
+  }
+  private active() {
+    return ['starting', 'transitioning', 'playing', 'paused'].includes(this.value.state);
+  }
+  private update(
+    change: Partial<QueueSnapshot>,
+    queueChanged = false,
+    controlChanged = false,
+  ): QueueMutation {
+    const next = {
+      ...this.value,
+      ...change,
+      revision: this.value.revision + 1,
+      queueVersion: this.value.queueVersion + Number(queueChanged),
+      controlVersion: this.value.controlVersion + Number(controlChanged),
+    };
+    const references = new Set([
+      next.track.trackReference,
+      ...next.upcoming.map((x) => x.trackReference),
+      ...next.history.map((x) => x.trackReference),
+    ]);
+    next.tracks = Object.freeze([...references].map((reference) => this.catalog.get(reference)!));
+    this.value = Object.freeze(next);
+    return { status: 'applied', snapshot: this.value };
+  }
+  private queueCheck(version: number): QueueMutation | undefined {
+    if (!this.active()) return rejected('PLAYBACK_NOT_READY');
+    if (!Number.isSafeInteger(version) || version < 0) return rejected('INVALID_REQUEST');
+    if (version !== this.value.queueVersion) return rejected('STALE_QUEUE');
+    return undefined;
+  }
+  private fresh(itemId: string) {
+    return (
+      validId(itemId) &&
+      itemId !== this.value.currentItemId &&
+      ![...this.value.upcoming, ...this.value.history].some((x) => x.itemId === itemId)
+    );
+  }
+  add(trackReference: string, itemId: string, version: number): QueueMutation {
+    const denied = this.queueCheck(version);
+    if (denied) return denied;
+    if (!this.catalog.has(trackReference)) return rejected('TRACK_NOT_ALLOWED');
+    if (!this.fresh(itemId)) return rejected('INVALID_REQUEST');
+    if (this.value.upcoming.length >= 50) return rejected('QUEUE_FULL');
+    return this.update(
+      {
+        upcoming: Object.freeze([
+          ...this.value.upcoming,
+          Object.freeze({ itemId, trackReference }),
+        ]),
+      },
+      true,
+    );
+  }
+  remove(itemId: string, version: number): QueueMutation {
+    const denied = this.queueCheck(version);
+    if (denied) return denied;
+    if (!this.value.upcoming.some((x) => x.itemId === itemId)) return rejected('STALE_QUEUE');
+    return this.update(
+      { upcoming: Object.freeze(this.value.upcoming.filter((x) => x.itemId !== itemId)) },
+      true,
+    );
+  }
+  move(itemId: string, beforeItemId: string | null, version: number): QueueMutation {
+    const denied = this.queueCheck(version);
+    if (denied) return denied;
+    if (itemId === beforeItemId) return rejected('INVALID_REQUEST');
+    const item = this.value.upcoming.find((x) => x.itemId === itemId);
+    if (
+      !item ||
+      (beforeItemId !== null && !this.value.upcoming.some((x) => x.itemId === beforeItemId))
+    )
+      return rejected('STALE_QUEUE');
+    const next = this.value.upcoming.filter((x) => x.itemId !== itemId);
+    next.splice(
+      beforeItemId === null ? next.length : next.findIndex((x) => x.itemId === beforeItemId),
+      0,
+      item,
+    );
+    if (next.every((x, i) => x.itemId === this.value.upcoming[i]?.itemId))
+      return { status: 'unchanged', snapshot: this.value };
+    return this.update({ upcoming: Object.freeze(next) }, true);
+  }
+  private transitionCheck(request: QueueTransition): QueueMutation | undefined {
+    const denied = this.queueCheck(request.expectedQueueVersion);
+    if (denied) return denied;
+    if (!Number.isSafeInteger(request.expectedControlVersion) || request.expectedControlVersion < 0)
+      return rejected('INVALID_REQUEST');
+    if (this.value.currentItemId !== request.currentItemId) return rejected('STALE_ITEM');
+    if (this.value.controlVersion !== request.expectedControlVersion)
+      return rejected('STALE_CONTROL');
+    if (!['playing', 'paused'].includes(this.value.state)) return rejected('PLAYBACK_NOT_READY');
+    return undefined;
+  }
+  next(request: QueueTransition): QueueMutation {
+    const denied = this.transitionCheck(request);
+    if (denied) return denied;
+    if (!this.value.upcoming.length) return rejected('NO_NEXT_TRACK');
+    return this.advance('skipped');
+  }
+  previous(request: QueueTransition, currentItemId: string, returnedItemId: string): QueueMutation {
+    const denied = this.transitionCheck(request);
+    if (denied) return denied;
+    const previous = this.value.history.at(-1);
+    if (!previous) return rejected('NO_PREVIOUS_TRACK');
+    if (this.value.upcoming.length >= 50) return rejected('QUEUE_FULL');
+    if (
+      !this.fresh(currentItemId) ||
+      !this.fresh(returnedItemId) ||
+      currentItemId === returnedItemId
+    )
+      return rejected('INVALID_REQUEST');
+    this.lastPause = undefined;
+    return this.update(
+      {
+        currentItemId,
+        track: this.catalog.get(previous.trackReference)!,
+        positionMs: 0,
+        state: 'transitioning',
+        upcoming: Object.freeze([
+          Object.freeze({
+            itemId: returnedItemId,
+            trackReference: this.value.track.trackReference,
+          }),
+          ...this.value.upcoming,
+        ]),
+        history: Object.freeze(this.value.history.slice(0, -1)),
+      },
+      true,
+      true,
+    );
+  }
+  private advance(outcome: 'completed' | 'skipped'): QueueMutation {
+    this.lastPause = undefined;
+    const next = this.value.upcoming[0]!;
+    const previous = Object.freeze({
+      itemId: this.value.currentItemId,
+      trackReference: this.value.track.trackReference,
+      outcome,
+      positionMs: this.value.positionMs,
+    });
+    return this.update(
+      {
+        currentItemId: next.itemId,
+        track: this.catalog.get(next.trackReference)!,
+        positionMs: 0,
+        state: 'transitioning',
+        upcoming: Object.freeze(this.value.upcoming.slice(1)),
+        history: Object.freeze([...this.value.history, previous].slice(-20)),
+      },
+      true,
+      true,
+    );
+  }
+  complete(itemId: string): boolean {
+    if (itemId !== this.value.currentItemId || !['playing', 'paused'].includes(this.value.state))
+      return false;
+    this.value = Object.freeze({
+      ...this.value,
+      positionMs: Math.floor(this.value.track.durationSeconds * 1000),
+    });
+    if (this.value.upcoming.length) this.advance('completed');
+    else this.update({ state: 'stopping' });
+    return true;
+  }
+  playing(itemId: string): boolean {
+    if (
+      itemId !== this.value.currentItemId ||
+      !['starting', 'transitioning'].includes(this.value.state) ||
+      this.value.pauseRequested
+    )
+      return false;
+    this.update({ state: 'playing' });
+    return true;
+  }
+  prepared(itemId: string): boolean {
+    if (
+      itemId !== this.value.currentItemId ||
+      !['starting', 'transitioning'].includes(this.value.state)
+    )
+      return false;
+    if (this.value.pauseRequested) this.update({ state: 'paused' });
+    return true;
+  }
+  setPaused(itemId: string, version: number, paused: boolean): QueueMutation {
+    if (itemId !== this.value.currentItemId) return rejected('STALE_ITEM');
+    if (!Number.isSafeInteger(version) || version < 0 || typeof paused !== 'boolean')
+      return rejected('INVALID_REQUEST');
+    if (!['playing', 'paused'].includes(this.value.state)) return rejected('PLAYBACK_NOT_READY');
+    if (version !== this.value.controlVersion) {
+      if (
+        this.lastPause?.version === version &&
+        this.lastPause.paused === paused &&
+        this.value.pauseRequested === paused
+      )
+        return { status: 'unchanged', snapshot: this.value };
+      return rejected('STALE_CONTROL');
+    }
+    if (this.value.pauseRequested === paused) return { status: 'unchanged', snapshot: this.value };
+    this.lastPause = { version, paused };
+    return this.update(
+      { pauseRequested: paused, state: paused ? 'paused' : 'playing' },
+      false,
+      true,
+    );
+  }
+  position(itemId: string, positionMs: number): boolean {
+    if (
+      itemId !== this.value.currentItemId ||
+      this.value.pauseRequested ||
+      !['starting', 'transitioning', 'playing'].includes(this.value.state) ||
+      !Number.isFinite(positionMs) ||
+      positionMs < 0
+    )
+      return false;
+    const next = Math.max(
+      this.value.positionMs,
+      Math.min(Math.floor(this.value.track.durationSeconds * 1000), Math.floor(positionMs)),
+    );
+    if (next !== this.value.positionMs)
+      this.value = Object.freeze({ ...this.value, positionMs: next });
+    return true;
+  }
+  stopping(clearUpcoming: boolean): void {
+    if (!this.active()) return;
+    this.update(
+      { state: 'stopping', upcoming: clearUpcoming ? Object.freeze([]) : this.value.upcoming },
+      clearUpcoming && this.value.upcoming.length > 0,
+    );
+  }
+  finish(
+    state: 'completed' | 'stopped' | 'failed',
+    cleanupComplete: boolean,
+    error: QueueError | null = null,
+  ): void {
+    if (this.value.cleanupComplete !== null) return;
+    this.update(
+      {
+        state: !cleanupComplete ? 'failed' : state,
+        cleanupComplete,
+        pauseRequested: false,
+        error: error
+          ? Object.freeze({ ...error })
+          : !cleanupComplete
+            ? Object.freeze({
+                code: 'CLEANUP_INCOMPLETE',
+                message: 'Queue cleanup could not be confirmed.',
+              })
+            : state === 'failed'
+              ? Object.freeze({ code: 'PLAYBACK_FAILED', message: 'Queue playback failed.' })
+              : null,
+      },
+      false,
+      this.value.pauseRequested,
+    );
+  }
+}

@@ -15,6 +15,7 @@ import type {
   VoiceConnection,
   VoiceConnectionState,
 } from '@discordjs/voice';
+import type { MusicVoiceSession } from './music-voice-session.js';
 import type { Readable } from 'node:stream';
 import type { PlaybackPort } from '../../core/port/playback-port.js';
 import type { PlaybackRequest } from '../../core/model/playback-request.js';
@@ -36,6 +37,8 @@ export interface MusicPlaybackOptions {
   readonly source: Pick<AudiusSource, 'resolve' | 'open'>;
   readonly announce: (signal: AbortSignal) => Promise<SessionAttribution>;
   readonly signal: AbortSignal;
+  readonly voiceSession?: MusicVoiceSession;
+  readonly onComplete?: () => void;
   readonly onState?: (state: 'playing' | 'stopping') => void;
 }
 
@@ -75,17 +78,23 @@ export class MusicPlayback implements PlaybackPort {
       request.trackReference !== `audius:${this.options.trackId}`
     )
       throw new MusicPilotFailure('playback request');
-    const { controller, unlink } = combineAbort(this.options.signal);
+    const { controller, unlink } = combineAbort(
+      this.options.voiceSession
+        ? AbortSignal.any([this.options.signal, this.options.voiceSession.signal])
+        : this.options.signal,
+    );
     const signal = controller.signal;
     let failure: { cause: unknown } | undefined;
     let closing = false;
     let connection: VoiceConnection | undefined;
     let player: AudioPlayer | undefined;
+    let ownsResource = false;
     let source: Readable | undefined;
     let opus: OpusProcess | undefined;
     let resource: AudioResource | undefined;
     let message: SessionAttribution | undefined;
     let publication: Promise<void> | undefined;
+    let openingSource: Promise<Readable> | undefined;
     const fail = (cause: unknown) => {
       if (!closing) {
         failure ??= { cause: signal.aborted ? signal.reason : cause };
@@ -131,26 +140,43 @@ export class MusicPlayback implements PlaybackPort {
       });
       await wait(publication, musicLimits.message, 'attribution publication');
       signal.throwIfAborted();
-      connection = joinVoiceChannel({
-        guildId: request.guildId,
-        channelId: request.voiceChannelId,
-        adapterCreator: this.options.adapterCreator,
-        selfDeaf: true,
-        selfMute: false,
+      if (this.options.voiceSession) {
+        player = await wait(
+          this.options.voiceSession.ready(),
+          musicLimits.connection,
+          'voice connection',
+        );
+      } else {
+        connection = joinVoiceChannel({
+          guildId: request.guildId,
+          channelId: request.voiceChannelId,
+          adapterCreator: this.options.adapterCreator,
+          selfDeaf: true,
+          selfMute: false,
+        });
+        connection.on('error', fail);
+        connection.on('stateChange', connectionChanged);
+        await wait(
+          entersState(connection, VoiceConnectionStatus.Ready, signal),
+          musicLimits.connection,
+          'voice connection',
+        );
+      }
+      openingSource = this.options.source.open(track, signal).then((created) => {
+        created.on('error', fail);
+        if (closing || signal.aborted) {
+          try {
+            created.destroy();
+          } catch (cause: unknown) {
+            this.releaseFailed = true;
+            throw cause;
+          }
+          signal.throwIfAborted();
+          throw new MusicPilotFailure('late audio open');
+        }
+        return created;
       });
-      connection.on('error', fail);
-      connection.on('stateChange', connectionChanged);
-      await wait(
-        entersState(connection, VoiceConnectionStatus.Ready, signal),
-        musicLimits.connection,
-        'voice connection',
-      );
-      source = await wait(
-        this.options.source.open(track, signal),
-        musicLimits.headers * 4,
-        'audio open',
-      );
-      source.on('error', fail);
+      source = await wait(openingSource, musicLimits.headers * 4, 'audio open');
       opus = transcodeMp3(source, this.options.ffmpegPath, signal);
       void opus.completed.catch(fail);
       resource = createAudioResource(opus.stream, {
@@ -159,22 +185,29 @@ export class MusicPlayback implements PlaybackPort {
       });
       this.currentResource = resource;
       resource.playStream.on('error', fail);
-      player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-      this.currentPlayer = player;
-      player.on('error', fail);
-      if (!connection.subscribe(player)) throw new MusicPilotFailure('voice subscription');
-      player.play(resource);
+      if (this.options.voiceSession) {
+        this.options.voiceSession.useResource(resource);
+        ownsResource = true;
+      } else {
+        player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+        player.on('error', fail);
+        if (!connection!.subscribe(player)) throw new MusicPilotFailure('voice subscription');
+      }
+      this.currentPlayer = player!;
+      player!.play(resource);
       await wait(
-        entersState(player, AudioPlayerStatus.Playing, signal),
+        entersState(player!, AudioPlayerStatus.Playing, signal),
         musicLimits.start,
         'audio start',
       );
       notify('playing');
-      await waitForPlaybackEnd(player, signal, (track.duration + 15) * 1000);
+      await waitForPlaybackEnd(player!, signal, (track.duration + 15) * 1000);
       await wait(opus.completed, musicLimits.exit, 'FFmpeg completion');
       if (!resource.ended || Math.abs(resource.playbackDuration - track.duration * 1_000) > 3_000) {
         throw new MusicPilotFailure('full track consumption');
       }
+      signal.throwIfAborted();
+      this.options.onComplete?.();
     } catch (cause: unknown) {
       failure ??= { cause: signal.aborted ? signal.reason : cause };
     } finally {
@@ -193,8 +226,9 @@ export class MusicPlayback implements PlaybackPort {
           failure ??= { cause };
         }
       };
+      if (resource) this.options.voiceSession?.releaseResource(resource);
       await release(() => {
-        player?.stop(true);
+        if (!this.options.voiceSession || ownsResource) player?.stop(true);
       });
       await release(() => {
         resource?.playStream.destroy();
@@ -210,6 +244,17 @@ export class MusicPlayback implements PlaybackPort {
           connection.destroy();
       });
       connection?.off('stateChange', connectionChanged);
+      if (openingSource)
+        await release(() =>
+          bounded(
+            openingSource!.then(
+              () => {},
+              () => {},
+            ),
+            musicLimits.cleanup,
+            'pending audio cleanup',
+          ),
+        );
       if (publication)
         await release(() =>
           bounded(

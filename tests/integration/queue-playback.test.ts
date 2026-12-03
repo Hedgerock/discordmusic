@@ -1,0 +1,402 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import {
+  AudioPlayerStatus,
+  createAudioPlayer,
+  createAudioResource,
+  joinVoiceChannel,
+  VoiceConnectionStatus,
+} from '@discordjs/voice';
+import type { AudioPlayer, AudioResource, VoiceConnection } from '@discordjs/voice';
+import { ChannelType, Events } from 'discord.js';
+import type { Client, VoiceChannel, GuildMember } from 'discord.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DiscordQueuePlayback } from '../../src/adapters/discord/queue-playback.js';
+import { transcodeMp3 } from '../../src/adapters/audio/ffmpeg-opus.js';
+import { prepareSessionChannels } from '../../src/adapters/discord/session-channels.js';
+import { publishAttribution } from '../../src/adapters/discord/music-attribution.js';
+import { MusicPilotFailure } from '../../src/adapters/music/pilot-control.js';
+import { SessionStop } from '../../src/adapters/session/playback-sessions.js';
+import { validateTrack } from '../../src/adapters/audius/audius-source.js';
+import type { QueueSnapshot } from '../../src/core/model/playback-queue.js';
+import { approvedMetadata } from '../support/approved-audius-metadata.js';
+import { deferred, sessionRequest as request } from '../support/session-fixture.js';
+
+const source = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }));
+vi.mock('@discordjs/voice', async (original) => ({
+  ...(await original<typeof import('@discordjs/voice')>()),
+  createAudioPlayer: vi.fn(),
+  createAudioResource: vi.fn(),
+  joinVoiceChannel: vi.fn(),
+}));
+vi.mock('../../src/adapters/audius/audius-source.js', async (original) => ({
+  ...(await original<typeof import('../../src/adapters/audius/audius-source.js')>()),
+  AudiusSource: vi.fn(function () {
+    return source;
+  }),
+}));
+vi.mock('../../src/adapters/audio/ffmpeg-opus.js', () => ({
+  transcodeMp3: vi.fn(),
+  verifyFfmpeg: vi.fn(),
+}));
+vi.mock('../../src/adapters/discord/session-channels.js', () => ({
+  prepareSessionChannels: vi.fn(),
+}));
+vi.mock('../../src/adapters/discord/music-attribution.js', async (original) => ({
+  ...(await original<typeof import('../../src/adapters/discord/music-attribution.js')>()),
+  publishAttribution: vi.fn(),
+}));
+
+class ControlledState extends EventEmitter {
+  state: { status: string };
+  constructor(status: string) {
+    super();
+    this.state = { status };
+  }
+  move(status: string) {
+    const before = this.state;
+    this.state = { status };
+    this.emit('stateChange', before, this.state);
+    this.emit(status, before, this.state);
+  }
+}
+function setup(count = 2) {
+  const controller = new AbortController();
+  const trace: string[] = [];
+  const snapshots: QueueSnapshot[] = [];
+  const client = new EventEmitter() as unknown as Client;
+  const permissions = { has: vi.fn(() => true) };
+  const guild = { id: request.guildId, voiceAdapterCreator: vi.fn() };
+  const voice = {
+    id: request.voiceChannelId,
+    guild,
+    type: ChannelType.GuildVoice,
+    permissionsFor: () => permissions,
+  } as unknown as VoiceChannel;
+  const member = { id: 'bot', guild } as unknown as GuildMember;
+  const unsubscribe = vi.fn();
+  const connection = Object.assign(new ControlledState(VoiceConnectionStatus.Connecting), {
+    subscribe: vi.fn(() => ({ unsubscribe })),
+    destroy: vi.fn(() => {
+      trace.push('voice-close');
+      connection.move(VoiceConnectionStatus.Destroyed);
+    }),
+  });
+  const player = Object.assign(new ControlledState(AudioPlayerStatus.Idle), {
+    play: vi.fn(() => player.move(AudioPlayerStatus.Buffering)),
+    stop: vi.fn(() => {
+      player.move(AudioPlayerStatus.Idle);
+      return true;
+    }),
+  });
+  const inputs = Array.from({ length: count }, () => new PassThrough());
+  const resources = inputs.map(() => ({
+    playStream: new PassThrough({ objectMode: true }),
+    ended: true,
+    playbackDuration: 0,
+  }));
+  const processes = inputs.map((_, i) => ({
+    stream: new PassThrough(),
+    completed: Promise.resolve(),
+    close: vi.fn(async () => {
+      trace.push('process-close-' + i);
+    }),
+  }));
+  const messages = inputs.map((_, i) => ({
+    close: vi.fn(async () => {
+      trace.push('message-close-' + i);
+    }),
+  }));
+  let opens = 0,
+    transcodes = 0,
+    creates = 0,
+    announces = 0;
+  source.resolve.mockResolvedValue(validateTrack(approvedMetadata().data));
+  source.open.mockImplementation(async () => {
+    trace.push('source-open-' + opens);
+    return inputs[opens++]!;
+  });
+  vi.mocked(createAudioPlayer).mockReturnValue(player as unknown as AudioPlayer);
+  vi.mocked(joinVoiceChannel).mockReturnValue(connection as unknown as VoiceConnection);
+  vi.mocked(createAudioResource).mockImplementation(
+    () => resources[creates++] as unknown as AudioResource<null>,
+  );
+  vi.mocked(transcodeMp3).mockImplementation(() => processes[transcodes++]!);
+  vi.mocked(publishAttribution).mockImplementation(async () => {
+    trace.push('announce-' + announces);
+    return messages[announces++]!;
+  });
+  vi.mocked(prepareSessionChannels).mockResolvedValue({
+    voice,
+    member,
+    text: {} as Awaited<ReturnType<typeof prepareSessionChannels>>['text'],
+  });
+  const verify = vi.fn().mockResolvedValue(undefined);
+  const adapter = new DiscordQueuePlayback(client, {
+    guilds: [{ guildId: request.guildId, textChannelId: 'fixed-text' }],
+    ffmpegPath: 'approved-ffmpeg.exe',
+    verify,
+    signal: controller.signal,
+    onSnapshot: (value) => snapshots.push(value),
+  });
+  const execute = () =>
+    adapter.requestQueue({
+      guildId: request.guildId,
+      actorId: request.actorId,
+      voiceChannelId: request.voiceChannelId,
+      trackReferences: inputs.map(() => request.trackReference),
+    });
+  const ready = async (index: number) => {
+    if (index === 0) {
+      await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
+      connection.move(VoiceConnectionStatus.Ready);
+    }
+    await vi.waitFor(() => expect(player.play).toHaveBeenCalledTimes(index + 1));
+    player.move(AudioPlayerStatus.Playing);
+    await vi.waitFor(() => expect(snapshots.at(-1)?.state).toBe('playing'));
+  };
+  const finish = (index: number) => {
+    resources[index]!.playbackDuration = 190_000;
+    player.move(AudioPlayerStatus.Idle);
+  };
+  return {
+    adapter,
+    execute,
+    ready,
+    finish,
+    controller,
+    trace,
+    snapshots,
+    client,
+    voice,
+    permissions,
+    connection,
+    player,
+    inputs,
+    resources,
+    processes,
+    messages,
+    verify,
+    unsubscribe,
+  };
+}
+describe('one voice connection across queue item lifecycles', () => {
+  it('should_reject_unknown_source_before_preparation_when_request_is_not_allowlisted', async () => {
+    //given
+    const app = setup();
+    //when & then
+    await expect(
+      app.adapter.requestQueue({
+        guildId: request.guildId,
+        actorId: request.actorId,
+        voiceChannelId: request.voiceChannelId,
+        trackReferences: ['https://untrusted.example/audio'],
+      }),
+    ).rejects.toThrow('queue admission');
+    expect(prepareSessionChannels).not.toHaveBeenCalled();
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
+    expect(source.open).not.toHaveBeenCalled();
+  });
+
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => vi.useRealTimers());
+  it('should_complete_two_items_without_reconnecting_when_first_resource_finishes', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    //when
+    app.finish(0);
+    await app.ready(1);
+    app.finish(1);
+    const final = await result;
+    //then
+    expect(final).toMatchObject({
+      state: 'completed',
+      cleanupComplete: true,
+      positionMs: 190_000,
+      upcoming: [],
+    });
+    expect(final.history).toHaveLength(1);
+    expect(final.history[0]?.outcome).toBe('completed');
+    expect(new Set(app.snapshots.map((x) => x.sessionId)).size).toBe(1);
+    expect(new Set(app.snapshots.map((x) => x.currentItemId)).size).toBe(2);
+    expect(app.adapter.diagnostics()).toEqual({ connections: 1, players: 1, subscriptions: 1 });
+    expect(app.trace.indexOf('message-close-0')).toBeLessThan(app.trace.indexOf('announce-1'));
+    expect(app.trace.indexOf('process-close-0')).toBeLessThan(app.trace.indexOf('source-open-1'));
+    expect(app.verify).toHaveBeenCalledTimes(2);
+    expect(prepareSessionChannels).toHaveBeenCalledTimes(2);
+    expect(app.connection.destroy).toHaveBeenCalledOnce();
+    expect(app.unsubscribe).toHaveBeenCalledOnce();
+    expect(app.connection.listenerCount('stateChange')).toBe(0);
+    expect(app.client.eventNames()).toEqual([]);
+    expect(app.inputs.every((x) => x.destroyed)).toBe(true);
+  });
+  it('should_wait_for_previous_cleanup_before_opening_successor_when_message_delete_is_pending', async () => {
+    //given
+    const app = setup();
+    const deleted = deferred<void>();
+    app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
+    const result = app.execute();
+    await app.ready(0);
+    //when
+    app.finish(0);
+    await vi.waitFor(() => expect(app.messages[0]!.close).toHaveBeenCalled());
+    //then
+    expect(app.snapshots.at(-1)?.state).toBe('transitioning');
+    expect(source.open).toHaveBeenCalledOnce();
+    expect(app.connection.destroy).not.toHaveBeenCalled();
+    deleted.resolve();
+    await app.ready(1);
+    app.controller.abort(new SessionStop());
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+  });
+  it('should_fail_without_opening_successor_when_previous_cleanup_is_incomplete', async () => {
+    //given
+    const app = setup();
+    app.messages[0]!.close.mockRejectedValueOnce(new Error('private cleanup failure'));
+    const result = app.execute();
+    await app.ready(0);
+    //when
+    app.finish(0);
+    //then
+    expect(await result).toMatchObject({
+      state: 'failed',
+      cleanupComplete: false,
+      error: { code: 'CLEANUP_INCOMPLETE' },
+      positionMs: 0,
+    });
+    expect(source.open).toHaveBeenCalledOnce();
+    expect(app.connection.destroy).toHaveBeenCalledOnce();
+  });
+  it('should_keep_unplayed_successor_position_zero_when_fresh_text_check_denies_it', async () => {
+    //given
+    const app = setup(3);
+    const result = app.execute();
+    await app.ready(0);
+    vi.mocked(prepareSessionChannels).mockRejectedValueOnce(
+      new MusicPilotFailure('text channel permissions'),
+    );
+    //when
+    app.finish(0);
+    const final = await result;
+    //then
+    expect(final).toMatchObject({
+      state: 'failed',
+      positionMs: 0,
+      cleanupComplete: true,
+      error: { code: 'TEXT_ACCESS_REVOKED' },
+    });
+    expect(final.history[0]?.positionMs).toBe(190_000);
+    expect(final.upcoming).toHaveLength(1);
+    expect(source.open).toHaveBeenCalledOnce();
+    expect(publishAttribution).toHaveBeenCalledOnce();
+  });
+  it('should_stop_and_release_current_item_when_parent_cancels_second_playback', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    app.finish(0);
+    await app.ready(1);
+    app.resources[1]!.playbackDuration = 3_000;
+    //when
+    app.controller.abort(new SessionStop());
+    //then
+    expect(await result).toMatchObject({
+      state: 'stopped',
+      positionMs: 3_000,
+      cleanupComplete: true,
+      upcoming: [],
+    });
+    expect(app.messages[1]!.close).toHaveBeenCalledOnce();
+    expect(app.processes[1]!.close).toHaveBeenCalledOnce();
+    expect(app.connection.destroy).toHaveBeenCalledOnce();
+  });
+  it('should_ignore_detached_resource_errors_when_second_item_is_playing', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    app.finish(0);
+    await app.ready(1);
+    //when
+    app.player.emit(
+      'error',
+      Object.assign(new Error('old SDK error'), { resource: app.resources[0] }),
+    );
+    app.inputs[0]!.emit('error', new Error('old source error'));
+    app.finish(1);
+    //then
+    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
+  });
+  it('should_cancel_entire_queue_when_voice_permissions_change', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    //when
+    app.permissions.has.mockReturnValue(false);
+    app.client.emit(Events.ChannelUpdate, app.voice, app.voice);
+    //then
+    expect(await result).toMatchObject({
+      state: 'failed',
+      cleanupComplete: true,
+      error: { code: 'VOICE_ACCESS_REVOKED' },
+    });
+    expect(source.open).toHaveBeenCalledOnce();
+    expect(app.client.eventNames()).toEqual([]);
+  });
+  it('should_close_late_source_when_stopped_during_audio_open', async () => {
+    //given
+    const app = setup();
+    const opened = deferred<PassThrough>();
+    source.open.mockReturnValueOnce(opened.promise);
+    const result = app.execute();
+    await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
+    app.connection.move(VoiceConnectionStatus.Ready);
+    await vi.waitFor(() => expect(source.open).toHaveBeenCalled());
+    //when
+    app.controller.abort(new SessionStop());
+    opened.resolve(app.inputs[0]!);
+    //then
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+    expect(app.inputs[0]!.destroyed).toBe(true);
+    expect(app.player.play).not.toHaveBeenCalled();
+    expect(app.connection.destroy).toHaveBeenCalledOnce();
+  });
+  it('should_release_late_attribution_without_connecting_when_cancelled_during_publication', async () => {
+    //given
+    const app = setup();
+    const published = deferred<NonNullable<(typeof app.messages)[0]>>();
+    vi.mocked(publishAttribution).mockReturnValueOnce(
+      published.promise as Promise<NonNullable<(typeof app.messages)[0]>>,
+    );
+    const result = app.execute();
+    await vi.waitFor(() => expect(publishAttribution).toHaveBeenCalled());
+    //when
+    app.controller.abort(new SessionStop());
+    published.resolve(app.messages[0]!);
+    //then
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+    expect(app.messages[0]!.close).toHaveBeenCalledOnce();
+    expect(joinVoiceChannel).not.toHaveBeenCalled();
+  });
+  it('should_fail_without_reconnect_when_connection_breaks_between_items', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    const deleted = deferred<void>();
+    app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
+    app.finish(0);
+    await vi.waitFor(() => expect(app.messages[0]!.close).toHaveBeenCalled());
+    //when
+    app.connection.move(VoiceConnectionStatus.Disconnected);
+    deleted.resolve();
+    //then
+    expect(await result).toMatchObject({ state: 'failed', cleanupComplete: true });
+    expect(source.open).toHaveBeenCalledOnce();
+    expect(joinVoiceChannel).toHaveBeenCalledOnce();
+  });
+});

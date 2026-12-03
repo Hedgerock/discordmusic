@@ -4,12 +4,20 @@
 
 ### Fixed
 
+- Late audio streams are destroyed and bounded during cleanup after cancellation; queue preparation failures keep the unplayed item's position at zero.
+
 - FFmpeg checksum verification reads in 1 MiB chunks; its integration test uses the existing 20-second application budget instead of the general 10-second test limit.
 
 - Music sessions now react to voice-channel permission changes, guild role changes, bot member updates, and server muting through existing Gateway intents.
 - Voice access loss cancels playback through the existing cleanup lifecycle; secondary stream errors no longer replace the original cancellation cause.
 
 ### Added
+
+- Owner-confirmed queue architecture acceptance: one shared voice connection, successful two-item smoke execution, and the agreed verification procedure, recorded separately from the initial automated run.
+
+- A pure bounded queue model, per-occurrence IDs, history navigation, independent queue/control versions, immutable snapshots, and a full-lifecycle diagnostic port.
+- Shared connection/player ownership for sequential music resources, cleanup before the next source, and a separate `queue:smoke` diagnostic with two approved-track occurrences.
+- Offline queue/model/application tests and a live architecture verification guide; web queue mutations and manual audio navigation remain planned.
 
 - ADR-0011 and a planned queue/history contract covering one shared voice connection, per-item cleanup, versioned mutations, previous/next behavior, and pause-preserving transitions.
 - A staged queue verification plan, bounded SSE delivery requirements, and keyboard-accessible reorder design; queue runtime and routes remain unimplemented.

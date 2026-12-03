@@ -31,7 +31,8 @@
     "http:smoke": "npm run build:server && node --enable-source-maps dist/http-smoke.js",
     "setup:web-tests": "node scripts/setup-web-tests.mjs",
     "server:start": "npm run build:server && node --enable-source-maps --env-file=.env dist/server.js",
-    "session:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/session-smoke.js"
+    "session:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/session-smoke.js",
+    "queue:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/queue-smoke.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

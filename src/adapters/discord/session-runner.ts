@@ -19,7 +19,7 @@ export const sessionTrack: SessionTrack = Object.freeze({
   durationSeconds: approvedTrack.duration,
   attribution: attributionContent(),
 });
-function publicFailure(cause: unknown): SessionError {
+export function publicFailure(cause: unknown): SessionError {
   if (cause instanceof SessionUnavailable)
     return { code: 'DISCORD_UNAVAILABLE', message: 'Discord runtime is unavailable.' };
   if (cause instanceof MusicPilotFailure) {

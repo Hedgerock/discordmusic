@@ -160,6 +160,21 @@ The [web playback procedure](docs/testing/web-playback-testing.md) (Russian) des
 Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
 The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.
 
+## Run the queue architecture smoke test
+
+Follow the [queue architecture procedure](docs/testing/queue-architecture-testing.md) (Russian).
+Stop other processes using the same bot and join the configured voice channel with the configured test user.
+
+```powershell
+npm.cmd run queue:smoke
+```
+
+This separate diagnostic plays two occurrences of the approved track in one voice connection.
+The first plays completely; the second stops three seconds after playback starts, then attribution and the connection are cleaned up.
+The console shows preparation and item transitions. Confirm audibility and connection continuity with a listener.
+The pure queue model and automatic audio transition are implemented; web queue controls, manual audio navigation, and drag-and-drop remain planned.
+The existing web player and `session:smoke` keep their previous single-track and two-session behavior.
+
 ## Run the voice smoke test
 
 Follow the [voice test guide](docs/testing/discord-voice-smoke-testing.md) (Russian) to install the bot
@@ -198,6 +213,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
 - [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation status is recorded per stage.
-- [Planned queue and history contract](docs/contracts/playback-queue-api.md) and [verification plan](docs/testing/playback-queue-testing.md) — internal design in Russian; queue runtime and routes are not implemented yet.
+- [Planned queue and history contract](docs/contracts/playback-queue-api.md) and [verification plan](docs/testing/playback-queue-testing.md) — internal design in Russian; the architecture diagnostic is implemented, while queue web routes and controls remain planned.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).
