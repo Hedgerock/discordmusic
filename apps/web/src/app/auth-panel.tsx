@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiFailure, logoutSession, readChannels, readGuilds, readSession } from '../lib/auth';
 import type { BrowserChannel, BrowserGuild, BrowserSession } from '../lib/auth';
+import PlaybackPanel from './playback-panel';
 type View =
   | { readonly kind: 'loading' | 'anonymous' | 'unavailable' }
   | { readonly kind: 'authenticated' | 'ending'; readonly session: BrowserSession };
@@ -61,14 +62,14 @@ export default function AuthPanel() {
       }
     }, 5_000);
     setView({ kind: 'loading' });
-    setGuilds([]);
-    setGuildId('');
-    setChannels([]);
-    setChannelId('');
     void (async () => {
       const session = await readSession(controller.signal);
       if (controller.signal.aborted) return;
       if (!session || session.expiresAt <= Date.now()) {
+        setGuilds([]);
+        setGuildId('');
+        setChannels([]);
+        setChannelId('');
         setView({ kind: 'anonymous' });
         return;
       }
@@ -88,6 +89,7 @@ export default function AuthPanel() {
       const available = await readGuilds(controller.signal);
       if (!controller.signal.aborted) {
         setGuilds(available);
+        setGuildId((current) => (available.some((guild) => guild.id === current) ? current : ''));
         setGuildsState('ready');
       }
     })()
@@ -108,8 +110,8 @@ export default function AuthPanel() {
   }, [refresh]);
   useEffect(() => {
     setChannels([]);
-    setChannelId('');
     if (!guildId) {
+      setChannelId('');
       setChannelsState('idle');
       return;
     }
@@ -124,6 +126,9 @@ export default function AuthPanel() {
       .then((available) => {
         if (!controller.signal.aborted) {
           setChannels(available);
+          setChannelId((current) =>
+            available.some((channel) => channel.id === current) ? current : '',
+          );
           setChannelsState('ready');
         }
       })
@@ -139,7 +144,7 @@ export default function AuthPanel() {
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [guildId]);
+  }, [guildId, refresh]);
   const leave = async () => {
     if (view.kind !== 'authenticated' || ending.current) return;
     ending.current = true;
@@ -247,6 +252,15 @@ export default function AuthPanel() {
                   </>
                 ))}
             </>
+          )}
+          {view.kind === 'authenticated' && guildId && (
+            <PlaybackPanel
+              key={`${view.session.csrfToken}:${guildId}`}
+              session={view.session}
+              guildId={guildId}
+              channelId={channelsState === 'ready' ? channelId : ''}
+              onAuthRequired={() => setRefresh((value) => value + 1)}
+            />
           )}
           <button
             disabled={view.kind === 'ending'}

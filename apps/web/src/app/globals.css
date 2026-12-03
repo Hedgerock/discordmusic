@@ -298,3 +298,45 @@ footer {
     gap: 8px;
   }
 }
+
+.playback-card {
+  margin-top: 1.5rem;
+  border-top: 1px solid #34413a;
+  padding-top: 1.5rem;
+}
+.playback-card h3 {
+  margin: 0 0 1rem;
+  font-size: 1.1rem;
+}
+.track-title {
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.track-attribution {
+  margin: 1rem 0;
+  font-size: 0.85rem;
+  color: #b5c3ba;
+}
+.track-attribution summary {
+  cursor: pointer;
+}
+.track-attribution p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.playback-status {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: #111a16;
+  overflow-wrap: anywhere;
+}
+.playback-actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.playback-actions button {
+  flex: 1 1 10rem;
+}

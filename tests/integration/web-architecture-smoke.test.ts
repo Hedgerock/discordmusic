@@ -83,6 +83,151 @@ describe('production web page through the actual HTTP adapter', () => {
     if (fixture) await removeWebFixture(fixture);
   }, 20_000);
 
+  it('should_start_and_stop_shared_playback_when_two_tabs_control_the_same_server', async () => {
+    //given
+    auth!.reset();
+    const first = await context.newPage();
+    await first.goto(origin);
+    await first.getByRole('link', { name: 'Войти через Discord' }).click();
+    await first.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await first
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    //when
+    await first.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    await first.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
+    const second = await context.newPage();
+    await second.goto(origin);
+    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await second
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    await second.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
+    auth!.playback.runs[0]!.state('playing');
+    //then
+    await first.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    expect(auth!.playback.controls.starts).toBe(1);
+    await mkdir(screenshotDirectory, { recursive: true });
+    await first.screenshot({
+      path: join(screenshotDirectory, 'playback-desktop.png'),
+      fullPage: true,
+    });
+    await first.setViewportSize({ width: 320, height: 740 });
+    await first.getByText('Источник и атрибуция', { exact: true }).click();
+    await first.screenshot({
+      path: join(screenshotDirectory, 'playback-narrow.png'),
+      fullPage: true,
+    });
+    expect(
+      await first.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+    await second.getByRole('button', { name: 'Остановить', exact: true }).click();
+    await first.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
+    await second.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
+    expect(auth!.playback.controls.stops).toBe(1);
+    expect(externalRequests).toEqual([]);
+    await first.close();
+    await second.close();
+  }, 20_000);
+
+  it('should_read_state_without_replaying_command_when_start_response_is_lost', async () => {
+    //given
+    auth!.reset();
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    let commands = 0;
+    await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      commands++;
+      await route.fetch();
+      await route.abort();
+    });
+    //when
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    //then
+    await page
+      .getByText('Состояние обновлено после потери ответа. Повторная команда не отправлялась.', {
+        exact: true,
+      })
+      .waitFor();
+    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
+    expect(commands).toBe(1);
+    expect(auth!.playback.controls.starts).toBe(1);
+    expect(
+      await page.getByRole('button', { name: 'Включить трек', exact: true }).isDisabled(),
+    ).toBe(true);
+    await page.close();
+  }, 15_000);
+
+  it('should_show_source_error_and_block_restart_when_cleanup_is_unconfirmed', async () => {
+    //given
+    auth!.reset();
+    auth!.playback.controls.sourceFailure = true;
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    //when
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    //then
+    await page.getByText('Источник трека временно недоступен.', { exact: true }).waitFor();
+    expect(auth!.playback.sessions.read(sessionRequest.guildId)?.cleanupComplete).toBe(true);
+    auth!.playback.controls.sourceFailure = false;
+    auth!.playback.controls.cleanupComplete = false;
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+    await page
+      .getByText('Новый запуск заблокирован до проверки очистки и перезапуска backend.', {
+        exact: true,
+      })
+      .waitFor();
+    expect(
+      await page.getByRole('button', { name: 'Включить трек', exact: true }).isDisabled(),
+    ).toBe(true);
+    await page.close();
+  }, 15_000);
+
+  it('should_explain_revoked_read_access_without_stopping_music', async () => {
+    //given
+    auth!.reset();
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
+    //when
+    auth!.playback.controls.read = false;
+    auth!.playback.runs[0]!.state('playing');
+    //then
+    await page
+      .getByText('Доступ к этому каналу больше не подтверждён. Обновите доступ.', { exact: true })
+      .waitFor();
+    expect(await page.getByRole('button', { name: 'Остановить', exact: true }).isDisabled()).toBe(
+      true,
+    );
+    expect(auth!.playback.controls.starts).toBe(1);
+    expect(auth!.playback.controls.stops).toBe(0);
+    expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+    await page.close();
+  }, 15_000);
+
   it('should_follow_actual_backend_readiness_when_user_rechecks_connection', async () => {
     //given
     ready = true;

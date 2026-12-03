@@ -91,9 +91,7 @@ export default function HomePage() {
           </button>
         </section>
         <AuthPanel />
-        <p className="coming-next">
-          Управление воспроизведением появится здесь на следующем этапе.
-        </p>
+        <p className="coming-next">Войдите и выберите сервер, чтобы управлять музыкой в Discord.</p>
       </main>
       <footer>
         <span>Музыка объединяет.</span>

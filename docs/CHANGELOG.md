@@ -11,6 +11,12 @@
 
 ### Added
 
+- Owner-confirmed web playback acceptance and successful checks, recorded separately from the initial automated run.
+- Authenticated approved-track catalog, playback snapshots, start/stop commands, and bounded SSE subscriptions over the existing persistent backend.
+- Fresh action checks, a final session/cancellation guard before mutation, strict request validation, and per-user/per-server command limits.
+- A web playback panel with attribution, preparation and cleanup states, shared tab updates, and state recovery without replaying uncertain commands.
+- ADR-0008, HTTP/SSE and observer tests, and production browser scenarios for two-tab control, lost responses, source failure, and incomplete cleanup.
+
 - Discord authorization-code sign-in with S256 PKCE, browser-bound single-use state, bounded opaque cookie sessions, CSRF-protected logout, and expiry without token refresh.
 - Authenticated session, configured server, and accessible voice-channel APIs with fresh Discord membership and permission checks.
 - A sign-in panel with account, server/channel selection, access refresh, consent failure, session expiry, and logout states.

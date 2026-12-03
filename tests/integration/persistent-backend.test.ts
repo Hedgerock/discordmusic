@@ -1,4 +1,5 @@
 import { Client, Events } from 'discord.js';
+import { randomUUID } from 'node:crypto';
 import type { Guild } from 'discord.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startMusicBackend } from '../../src/app/start-music-backend.js';
@@ -80,6 +81,82 @@ describe('persistent Discord client and session assembly', () => {
   afterEach(async () => {
     for (const backend of opened.splice(0)) await backend.close();
     vi.useRealTimers();
+  });
+  it('should_prevent_admission_when_logout_happens_during_real_app_access_check', async () => {
+    //given
+    const context = setup();
+    const store = new WebSessions();
+    const attempt = store.begin();
+    store.claim(attempt.attempt.state, attempt.browser);
+    const signedIn = store.finish(attempt.attempt, {
+      user: { id: request.actorId, displayName: 'Listener' },
+      accessToken: 'private-access',
+      expiresAt: Date.now() + 60_000,
+    });
+    const publicOrigin = 'http://127.0.0.1:3000';
+    const backend = await startMusicBackend(
+      {
+        ...config,
+        auth: {
+          publicOrigin,
+          clientId: '567890123456789012',
+          clientSecret: 'private-secret',
+          secureCookies: false,
+        },
+      },
+      {
+        ...context.dependencies,
+        webAuth: {
+          store,
+          provider: {
+            authorizationUrl: () => '',
+            exchange: async () => {
+              throw new Error();
+            },
+            guildIds: async () => [request.guildId],
+          },
+          directory: () => ({
+            listGuilds: async () => ({ status: 'available', guilds: [] }),
+            listVoiceChannels: async () => ({ status: 'available', channels: [] }),
+          }),
+        },
+      },
+    );
+    opened.push(backend);
+    const access = context.dependencies.createAccess();
+    const pending = deferred<Awaited<ReturnType<typeof access.check>>>();
+    access.check.mockReturnValueOnce(pending.promise);
+    const posting = fetch(
+      `http://127.0.0.1:${backend.address.port}/api/guilds/${request.guildId}/playback`,
+      {
+        method: 'POST',
+        headers: {
+          Cookie: `dm_session=${signedIn.token}`,
+          Origin: publicOrigin,
+          'X-CSRF-Token': signedIn.session.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          requestId: randomUUID(),
+          voiceChannelId: request.voiceChannelId,
+          trackReference: request.trackReference,
+        }),
+      },
+    );
+    await vi.waitFor(() => expect(access.check).toHaveBeenCalled());
+    //when
+    store.logout(signedIn.session);
+    pending.resolve({
+      status: 'available',
+      actorVoiceChannelId: request.voiceChannelId,
+      canView: true,
+      canConnect: true,
+      botCanPlay: true,
+    });
+    //then
+    expect((await posting).status).toBe(401);
+    expect(context.run).not.toHaveBeenCalled();
+    expect(backend.readSnapshot(request.guildId)?.state).toBe('idle');
   });
   it('should_preserve_playback_when_web_session_is_logged_out', async () => {
     //given

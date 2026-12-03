@@ -1,0 +1,223 @@
+export interface BrowserTrack {
+  readonly trackReference: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly durationSeconds: number;
+  readonly attribution: string;
+}
+export type PlaybackState =
+  'idle' | 'starting' | 'playing' | 'stopping' | 'completed' | 'stopped' | 'failed';
+export interface BrowserPlayback {
+  readonly runtimeId: string;
+  readonly guildId: string;
+  readonly revision: number;
+  readonly state: PlaybackState;
+  readonly sessionId: string | null;
+  readonly voiceChannelId: string | null;
+  readonly track: BrowserTrack | null;
+  readonly error: { readonly code: string; readonly message: string } | null;
+  readonly cleanupComplete: boolean | null;
+}
+export class PlaybackApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super('The playback request could not be completed.');
+  }
+}
+const object = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const id = (value: unknown): value is string =>
+  typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 2n ** 64n - 1n;
+const uuid = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const text = (value: unknown, length: number): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= length;
+const errorCodes = new Set([
+  'VOICE_ACCESS_REVOKED',
+  'SERVER_MUTED',
+  'SOURCE_UNAVAILABLE',
+  'PLAYBACK_FAILED',
+  'DISCORD_UNAVAILABLE',
+  'CLEANUP_INCOMPLETE',
+]);
+function track(value: unknown): BrowserTrack {
+  if (
+    !object(value) ||
+    value.trackReference !== 'audius:B0aN9' ||
+    !text(value.title, 256) ||
+    !text(value.artist, 256) ||
+    typeof value.durationSeconds !== 'number' ||
+    !Number.isFinite(value.durationSeconds) ||
+    value.durationSeconds <= 0 ||
+    value.durationSeconds > 86_400 ||
+    !text(value.attribution, 4096)
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  return {
+    trackReference: value.trackReference,
+    title: value.title,
+    artist: value.artist,
+    durationSeconds: value.durationSeconds,
+    attribution: value.attribution,
+  };
+}
+export function parsePlayback(value: unknown): BrowserPlayback {
+  if (
+    !object(value) ||
+    !uuid(value.runtimeId) ||
+    !id(value.guildId) ||
+    !Number.isSafeInteger(value.revision) ||
+    (value.revision as number) < 0 ||
+    !['idle', 'starting', 'playing', 'stopping', 'completed', 'stopped', 'failed'].includes(
+      value.state as string,
+    )
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const idle = value.state === 'idle';
+  const terminal = ['completed', 'stopped', 'failed'].includes(value.state as string);
+  if (
+    idle
+      ? value.revision !== 0 ||
+        value.sessionId !== null ||
+        value.voiceChannelId !== null ||
+        value.track !== null
+      : !uuid(value.sessionId) || !id(value.voiceChannelId)
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  if (terminal ? typeof value.cleanupComplete !== 'boolean' : value.cleanupComplete !== null)
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  let failure: BrowserPlayback['error'] = null;
+  if (value.state === 'failed') {
+    if (
+      !object(value.error) ||
+      !errorCodes.has(value.error.code as string) ||
+      !text(value.error.message, 256)
+    )
+      throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+    failure = { code: value.error.code as string, message: value.error.message };
+  } else if (value.error !== null) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  return {
+    runtimeId: value.runtimeId,
+    guildId: value.guildId,
+    revision: value.revision as number,
+    state: value.state as PlaybackState,
+    sessionId: value.sessionId as string | null,
+    voiceChannelId: value.voiceChannelId as string | null,
+    track: idle ? null : track(value.track),
+    error: failure,
+    cleanupComplete: value.cleanupComplete as boolean | null,
+  };
+}
+export function newerPlayback(
+  previous: BrowserPlayback | null,
+  incoming: BrowserPlayback,
+): BrowserPlayback | null {
+  if (!previous) return incoming;
+  return incoming.guildId === previous.guildId &&
+    incoming.runtimeId === previous.runtimeId &&
+    incoming.revision > previous.revision
+    ? incoming
+    : previous;
+}
+async function request(
+  path: string,
+  signal: AbortSignal,
+  options: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(path, {
+    ...options,
+    signal,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+  });
+  if (!response.ok) {
+    let code = 'REQUEST_FAILED';
+    try {
+      const body: unknown = await response.json();
+      if (
+        object(body) &&
+        object(body.error) &&
+        typeof body.error.code === 'string' &&
+        /^[A-Z_]{1,64}$/.test(body.error.code)
+      )
+        code = body.error.code;
+    } catch {
+      /* A proxy may return a non-JSON error. */
+    }
+    throw new PlaybackApiFailure(response.status, code);
+  }
+  return response;
+}
+export async function readCatalog(signal: AbortSignal): Promise<BrowserTrack> {
+  const value: unknown = await (await request('/api/catalog', signal)).json();
+  if (!object(value) || !Array.isArray(value.tracks) || value.tracks.length !== 1)
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  return track(value.tracks[0]);
+}
+export async function readPlayback(guildId: string, signal: AbortSignal): Promise<BrowserPlayback> {
+  if (!id(guildId)) throw new PlaybackApiFailure(400, 'INVALID_REQUEST');
+  const snapshot = parsePlayback(
+    await (await request(`/api/guilds/${guildId}/playback`, signal)).json(),
+  );
+  if (snapshot.guildId !== guildId) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  return snapshot;
+}
+export async function startPlayback(
+  guildId: string,
+  voiceChannelId: string,
+  trackReference: string,
+  requestId: string,
+  csrfToken: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await request(`/api/guilds/${guildId}/playback`, signal, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ requestId, voiceChannelId, trackReference }),
+  });
+  const value: unknown = await response.json();
+  if (
+    response.status !== 202 ||
+    !object(value) ||
+    value.requestId !== requestId ||
+    !uuid(value.sessionId)
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+}
+export async function stopPlayback(
+  guildId: string,
+  sessionId: string,
+  csrfToken: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await request(`/api/guilds/${guildId}/playback/${sessionId}/stop`, signal, {
+    method: 'POST',
+    headers: { 'X-CSRF-Token': csrfToken },
+  });
+  const value: unknown = await response.json();
+  if (![200, 202].includes(response.status) || !object(value))
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const snapshot = parsePlayback(value.snapshot);
+  if (snapshot.guildId !== guildId || snapshot.sessionId !== sessionId)
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+}
+export const playbackError = (code: string): string =>
+  ({
+    NOT_IN_VOICE_CHANNEL: 'Для управления войдите в голосовой канал воспроизведения.',
+    FORBIDDEN: 'Доступ к этому каналу больше не подтверждён. Обновите доступ.',
+    GUILD_UNAVAILABLE: 'Сервер больше недоступен. Обновите доступ.',
+    BOT_PERMISSIONS: 'Боту не хватает прав на голосовой или текстовый канал.',
+    PLAYBACK_BUSY: 'На сервере уже выполняется музыкальный сеанс.',
+    STALE_SESSION: 'Сеанс уже изменился. Состояние будет обновлено.',
+    CLEANUP_INCOMPLETE: 'Завершение сеанса не подтверждено. Нужна проверка backend.',
+    VOICE_ACCESS_REVOKED: 'Воспроизведение завершено после потери голосовых разрешений.',
+    SERVER_MUTED: 'Бот заглушён на сервере. Воспроизведение завершено.',
+    SOURCE_UNAVAILABLE: 'Источник трека временно недоступен.',
+    RATE_LIMITED: 'Слишком много команд. Подождите минуту.',
+    DISCORD_UNAVAILABLE: 'Discord временно недоступен. Попробуйте позже.',
+    AUTH_REQUIRED: 'Срок входа истёк. Войдите снова.',
+  })[code] ?? 'Не удалось выполнить запрос. Обновите состояние и попробуйте снова.';

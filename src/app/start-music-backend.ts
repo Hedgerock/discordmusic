@@ -8,6 +8,7 @@ import { bounded } from '../adapters/music/pilot-control.js';
 import { PlaybackSessions, SessionUnavailable } from '../adapters/session/playback-sessions.js';
 import type { SessionRunner } from '../adapters/session/playback-sessions.js';
 import type { PlaybackAccessPort } from '../core/port/playback-access-port.js';
+import type { PlaybackSessionsPort } from '../core/port/playback-sessions-port.js';
 import { DiscordOAuth } from '../adapters/auth/discord-oauth.js';
 import { DiscordWebDirectory } from '../adapters/discord/web-directory.js';
 import { WebAuthRoutes } from '../adapters/http/web-auth-handler.js';
@@ -61,14 +62,33 @@ export async function startMusicBackend(
     isReady,
     run: dependencies.createRunner?.(client) ?? createDiscordSessionRunner(client, config),
   });
-  const access =
-    dependencies.createAccess?.(client, isReady, lifecycle.signal) ??
-    new DiscordPlaybackAccess(client, config.guilds, isReady, lifecycle.signal);
-  const commands = {
-    start: new StartPlayback(access, sessions),
-    stop: new StopPlayback(access, sessions),
-    read: new ReadPlayback(access, sessions),
+  const createCommands = (signal: AbortSignal, assertCurrent?: () => void) => {
+    const combined = AbortSignal.any([lifecycle.signal, signal]);
+    const access =
+      dependencies.createAccess?.(client, isReady, combined) ??
+      new DiscordPlaybackAccess(client, config.guilds, isReady, combined);
+    const assertMutation = () => {
+      assertCurrent?.();
+      combined.throwIfAborted();
+    };
+    const guarded: PlaybackSessionsPort = {
+      read: (guildId) => sessions.read(guildId),
+      start: (request) => {
+        assertMutation();
+        return sessions.start(request);
+      },
+      stop: (guildId, sessionId) => {
+        assertMutation();
+        return sessions.stop(guildId, sessionId);
+      },
+    };
+    return {
+      start: new StartPlayback(access, assertCurrent ? guarded : sessions),
+      stop: new StopPlayback(access, assertCurrent ? guarded : sessions),
+      read: new ReadPlayback(access, sessions),
+    };
   };
+  const commands = createCommands(lifecycle.signal);
   const webAuth = new WebAuthRoutes(
     config.auth
       ? {
@@ -79,6 +99,11 @@ export async function startMusicBackend(
             dependencies.webAuth?.directory ??
             ((signal) => new DiscordWebDirectory(client, isReady, signal)),
           ...(dependencies.webAuth?.store ? { store: dependencies.webAuth.store } : {}),
+          playback: {
+            track: sessionTrack,
+            commands: createCommands,
+            subscribe: (guildId, changed) => sessions.subscribe(guildId, changed),
+          },
         }
       : undefined,
   );

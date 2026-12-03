@@ -1,0 +1,316 @@
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHttpServer } from '../../src/app/create-http-server.js';
+import { WebAuthRoutes } from '../../src/adapters/http/web-auth-handler.js';
+import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
+import type { PlaybackSession } from '../../src/core/model/playback-session.js';
+import { createWebPlayback } from '../support/web-playback.js';
+import { deferred, sessionRequest as request } from '../support/session-fixture.js';
+
+const opened: {
+  server: Server;
+  routes: WebAuthRoutes;
+  playback: ReturnType<typeof createWebPlayback>;
+}[] = [];
+async function setup(
+  options: {
+    maxStreams?: number;
+    userLimit?: number;
+    expiresMs?: number;
+    checkIntervalMs?: number;
+  } = {},
+) {
+  const playback = createWebPlayback();
+  const store = new WebSessions();
+  const attempt = store.begin();
+  store.claim(attempt.attempt.state, attempt.browser);
+  const session = store.finish(attempt.attempt, {
+    user: { id: request.actorId, displayName: 'Listener' },
+    accessToken: 'private-web-token',
+    expiresAt: Date.now() + (options.expiresMs ?? 60_000),
+  });
+  const publicOrigin = 'http://127.0.0.1:3000';
+  const routes = new WebAuthRoutes({
+    config: {
+      publicOrigin,
+      clientId: '567890123456789012',
+      clientSecret: 'private-secret',
+      secureCookies: false,
+    },
+    configuredGuildIds: [request.guildId],
+    store,
+    provider: {
+      authorizationUrl: () => '',
+      exchange: async () => {
+        throw new Error();
+      },
+      guildIds: async () => [request.guildId],
+    },
+    directory: () => ({
+      listGuilds: async () => ({ status: 'available', guilds: [] }),
+      listVoiceChannels: async () => ({ status: 'available', channels: [] }),
+    }),
+    playback: {
+      ...playback.options,
+      checkIntervalMs: options.checkIntervalMs ?? 50,
+      heartbeatMs: 20,
+      ...(options.maxStreams ? { maxStreams: options.maxStreams } : {}),
+      ...(options.userLimit ? { userLimit: options.userLimit } : {}),
+    },
+  });
+  const server = createHttpServer({ isReady: () => true }, routes);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  opened.push({ server, routes, playback });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const base = `/api/guilds/${request.guildId}/playback`;
+  const headers = {
+    Cookie: `dm_session=${session.token}`,
+    Origin: publicOrigin,
+    'X-CSRF-Token': session.session.csrfToken,
+  };
+  const get = (path = base, extra: RequestInit = {}) =>
+    fetch(`${origin}${path}`, { ...extra, headers: { ...headers, ...extra.headers } });
+  const post = (body: unknown, path = base, extra: Record<string, string> = {}) =>
+    fetch(`${origin}${path}`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json', ...extra },
+      body: JSON.stringify(body),
+    });
+  const body = {
+    requestId: randomUUID(),
+    voiceChannelId: request.voiceChannelId,
+    trackReference: request.trackReference,
+  };
+  return { ...playback, origin, base, headers, body, get, post, store, session, routes };
+}
+async function stream(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toContain('text/event-stream');
+  const reader = response.body!.getReader();
+  let buffer = '';
+  const decoder = new TextDecoder();
+  return {
+    reader,
+    next: async (): Promise<PlaybackSession | null> => {
+      while (true) {
+        const boundary = buffer.indexOf('\n\n');
+        if (boundary !== -1) {
+          const event = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const data = event.split('\n').find((line) => line.startsWith('data: '));
+          if (data) return JSON.parse(data.slice(6)) as PlaybackSession;
+          continue;
+        }
+        const chunk = await reader.read();
+        if (chunk.done) return null;
+        buffer += decoder.decode(chunk.value, { stream: true });
+      }
+    },
+  };
+}
+describe('authenticated playback HTTP and SSE', () => {
+  afterEach(async () => {
+    for (const entry of opened.splice(0)) {
+      await entry.routes.close();
+      await entry.playback.sessions.close();
+      entry.server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        entry.server.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+  it('should_admit_once_and_report_lifecycle_when_start_and_stop_are_requested', async () => {
+    //given
+    const app = await setup();
+    const events = await stream(await app.get(`${app.base}/events`));
+    expect((await events.next())?.state).toBe('idle');
+    //when
+    const first = await app.post(app.body);
+    const accepted = (await first.json()) as { sessionId: string; requestId: string };
+    const repeat = await app.post(app.body);
+    //then
+    expect(first.status).toBe(202);
+    expect(await repeat.json()).toEqual(accepted);
+    expect(app.controls.starts).toBe(1);
+    expect((await events.next())?.state).toBe('starting');
+    app.runs[0]!.state('playing');
+    expect((await events.next())?.state).toBe('playing');
+    const stopped = await app.post({}, `${app.base}/${accepted.sessionId}/stop`);
+    expect(stopped.status).toBe(202);
+    await vi.waitFor(() => expect(app.sessions.read(request.guildId)?.state).toBe('stopped'));
+    expect((await app.get()).status).toBe(200);
+    expect((await app.post({}, `${app.base}/${accepted.sessionId}/stop`)).status).toBe(200);
+    expect(app.controls.stops).toBe(1);
+  });
+  it('should_reject_concurrent_start_and_conflicting_key_without_replacing_music', async () => {
+    //given
+    const app = await setup();
+    //when
+    const secondBody = { ...app.body, requestId: randomUUID() };
+    const responses = await Promise.all([app.post(app.body), app.post(secondBody)]);
+    //then
+    expect(responses.map((response) => response.status).sort()).toEqual([202, 409]);
+    expect(app.controls.starts).toBe(1);
+    const acceptedBody = responses[0]!.status === 202 ? app.body : secondBody;
+    expect((await app.post({ ...acceptedBody, voiceChannelId: '678901234567890123' })).status).toBe(
+      409,
+    );
+  });
+  it.each([
+    { extra: 'userId' },
+    { voiceChannelId: 'not-an-id' },
+    { requestId: 'not-a-uuid' },
+    { trackReference: 'https://untrusted.example/audio' },
+  ])('should_reject_invalid_body_before_effects_when_contract_is_violated', async (change) => {
+    //given
+    const app = await setup();
+    //when
+    const response = await app.post({ ...app.body, ...change });
+    //then
+    expect(response.status).toBe(400);
+    expect(app.controls.starts).toBe(0);
+    expect(app.check).not.toHaveBeenCalled();
+  });
+  it('should_require_session_origin_and_csrf_before_control', async () => {
+    //given
+    const app = await setup();
+    //when
+    const anonymous = await fetch(`${app.origin}${app.base}`, { method: 'POST' });
+    const origin = await app.post(app.body, app.base, { Origin: 'http://untrusted.example' });
+    const csrf = await app.post(app.body, app.base, { 'X-CSRF-Token': 'wrong' });
+    //then
+    expect([anonymous.status, origin.status, csrf.status]).toEqual([401, 403, 403]);
+    expect(app.controls.starts).toBe(0);
+  });
+  it('should_reject_oversized_or_non_json_body_before_registration', async () => {
+    //given
+    const app = await setup();
+    //when
+    const large = await app.post({ ...app.body, ignored: 'x'.repeat(4096) });
+    const wrongType = await app.post(app.body, app.base, { 'Content-Type': 'text/plain' });
+    //then
+    expect(large.status).toBe(413);
+    expect(wrongType.status).toBe(400);
+    expect(app.controls.starts).toBe(0);
+  });
+  it('should_recheck_actor_and_preserve_current_session_when_stop_is_stale', async () => {
+    //given
+    const app = await setup();
+    const accepted = (await (await app.post(app.body)).json()) as { sessionId: string };
+    app.controls.control = false;
+    //when
+    const denied = await app.post({}, `${app.base}/${accepted.sessionId}/stop`);
+    const stale = await app.post({}, `${app.base}/${randomUUID()}/stop`);
+    //then
+    expect(denied.status).toBe(403);
+    expect(stale.status).toBe(409);
+    expect(app.controls.stops).toBe(0);
+  });
+  it('should_close_stream_and_preserve_music_when_logout_revokes_session', async () => {
+    //given
+    const app = await setup();
+    await app.post(app.body);
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    //when
+    const logout = await app.post({}, '/auth/logout');
+    //then
+    expect(logout.status).toBe(204);
+    expect(await events.next()).toBeNull();
+    expect(app.controls.stops).toBe(0);
+    expect((await app.get()).status).toBe(401);
+  });
+  it('should_close_subscription_before_new_data_when_read_access_is_revoked', async () => {
+    //given
+    const app = await setup();
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    //when
+    app.controls.read = false;
+    //then
+    expect(await events.next()).toBeNull();
+    expect((await app.get()).status).toBe(403);
+  });
+  it('should_close_stream_when_session_expires_without_another_request', async () => {
+    //given
+    const app = await setup({ expiresMs: 1000 });
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    //when & then
+    expect(await events.next()).toBeNull();
+    expect((await app.get()).status).toBe(401);
+  });
+  it('should_keep_registration_closed_when_logout_happens_during_access_check', async () => {
+    //given
+    const app = await setup();
+    const access = deferred<Awaited<ReturnType<typeof app.check>>>();
+    app.check.mockReturnValueOnce(access.promise);
+    const sending = app.post(app.body);
+    await vi.waitFor(() => expect(app.check).toHaveBeenCalled());
+    //when
+    app.store.logout(app.session.session);
+    access.resolve({
+      status: 'available',
+      actorVoiceChannelId: request.voiceChannelId,
+      canView: true,
+      canConnect: true,
+      botCanPlay: true,
+    });
+    //then
+    expect((await sending).status).toBe(401);
+    expect(app.controls.starts).toBe(0);
+  });
+  it('should_bound_subscriptions_and_command_rate_without_evicting_streams', async () => {
+    //given
+    const app = await setup({ maxStreams: 1, userLimit: 1 });
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    //when
+    const extra = await app.get(`${app.base}/events`);
+    const first = await app.post(app.body);
+    const limited = await app.post(app.body);
+    //then
+    expect(extra.status).toBe(503);
+    expect(first.status).toBe(202);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBe('60');
+    expect((await events.next())?.state).toBe('starting');
+  });
+  it('should_report_source_failure_and_incomplete_cleanup_as_snapshots', async () => {
+    //given
+    const app = await setup();
+    app.controls.sourceFailure = true;
+    //when
+    expect((await app.post(app.body)).status).toBe(202);
+    //then
+    await vi.waitFor(() =>
+      expect(app.sessions.read(request.guildId)?.error?.code).toBe('SOURCE_UNAVAILABLE'),
+    );
+    expect(await (await app.get()).json()).toMatchObject({
+      state: 'failed',
+      cleanupComplete: true,
+    });
+    app.controls.sourceFailure = false;
+    app.controls.cleanupComplete = false;
+    const second = (await (await app.post({ ...app.body, requestId: randomUUID() })).json()) as {
+      sessionId: string;
+    };
+    await app.post({}, `${app.base}/${second.sessionId}/stop`);
+    await vi.waitFor(() => expect(app.sessions.read(request.guildId)?.cleanupComplete).toBe(false));
+    expect((await app.post({ ...app.body, requestId: randomUUID() })).status).toBe(409);
+  });
+  it('should_limit_catalog_and_snapshot_to_public_fields', async () => {
+    //given
+    const app = await setup();
+    //when
+    const catalog = await app.get('/api/catalog');
+    const snapshot = await app.get();
+    //then
+    expect(await catalog.json()).toEqual({ tracks: [app.options.track] });
+    expect(snapshot.headers.get('cache-control')).toBe('no-store');
+    expect(JSON.stringify(await snapshot.json())).not.toMatch(/private-|accessToken|cause|ffmpeg/i);
+    expect((await app.get('/api/guilds/789012345678901234/playback')).status).toBe(404);
+  });
+});

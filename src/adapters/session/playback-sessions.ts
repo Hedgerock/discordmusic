@@ -72,6 +72,26 @@ export class PlaybackSessions implements PlaybackSessionsPort {
   private readonly tracks: ReadonlyMap<string, SessionTrack>;
   private readonly commands = new Map<string, CachedCommand>();
   private closing = false;
+  private readonly listeners = new Map<string, Set<() => void>>();
+  subscribe(guildId: string, changed: () => void): () => void {
+    if (!this.guilds.has(guildId) || this.closing) return () => {};
+    const listeners = this.listeners.get(guildId) ?? new Set<() => void>();
+    listeners.add(changed);
+    this.listeners.set(guildId, listeners);
+    return () => {
+      listeners.delete(changed);
+      if (!listeners.size) this.listeners.delete(guildId);
+    };
+  }
+  private publish(guildId: string): void {
+    for (const listener of this.listeners.get(guildId) ?? []) {
+      try {
+        listener();
+      } catch {
+        /* A detached observer cannot fail a music session. */
+      }
+    }
+  }
   private closeResult?: Promise<boolean>;
   constructor(private readonly options: SessionsOptions) {
     this.runtimeId = this.id();
@@ -165,6 +185,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
             cause,
           }),
       );
+    this.publish(request.guildId);
     return result;
   }
   private change(entry: Entry, change: Partial<PlaybackSession>) {
@@ -173,6 +194,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       ...change,
       revision: entry.snapshot.revision + 1,
     });
+    this.publish(entry.snapshot.guildId);
   }
   private finish(entry: Entry, result: SessionOutcome) {
     if (entry.finalized) return;
@@ -225,6 +247,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       }),
     ]);
     clearTimeout(deadline);
+    this.listeners.clear();
     if (!settled)
       for (const entry of this.entries.values())
         if (!entry.finalized)

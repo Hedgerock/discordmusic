@@ -27,8 +27,9 @@ The [runtime acceptance report](docs/testing/results/2026-12-03-persistent-runti
 Discord OAuth sign-in, opaque cookie sessions, logout, and accessible server/channel lists are implemented.
 Automated tests use a substitute provider; the owner confirmed live Discord OAuth acceptance and successful full checks and build.
 The [OAuth acceptance report](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) (Russian) records the confirmation and its evidence limits.
-Browser playback controls and live playback updates remain planned.
-The first web scenario will provide play and stop controls for the approved track on a configured test server.
+Browser play/stop controls and authenticated SSE snapshots are implemented for the approved track on a configured test server.
+Automated HTTP and production browser tests use substitute services; the owner confirmed the expected live web-playback behavior and successful checks.
+The [web playback acceptance report](docs/testing/results/2026-12-03-web-playback-acceptance.md) (Russian) records the confirmation and its limits.
 Search, queues, playlists, and broader music service integrations remain planned.
 
 ## Planned capabilities
@@ -147,7 +148,9 @@ WEB_ALLOW_INSECURE_HTTP=true
 
 Run `server:start` and `web:dev` in separate terminals and open `http://127.0.0.1:3000`.
 The page supports sign-in, server/channel selection, access refresh, and logout.
-Playback controls follow in the next iteration. Selecting a channel has no voice effect yet.
+Select a server and voice channel, join that channel in Discord, and use the play/stop controls.
+The page shows preparation, playback, cleanup, and connection status; closing it or signing out preserves music.
+The [web playback procedure](docs/testing/web-playback-testing.md) (Russian) describes manual acceptance.
 Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
 The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.
 

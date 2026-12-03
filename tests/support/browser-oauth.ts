@@ -5,11 +5,13 @@ import { WebAuthRoutes } from '../../src/adapters/http/web-auth-handler.js';
 import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
 import type { OAuthProvider } from '../../src/adapters/auth/auth-types.js';
 import { sessionRequest as request } from './session-fixture.js';
+import { createWebPlayback } from './web-playback.js';
 
 export async function createBrowserOAuth(publicOrigin: string) {
   const codes = new Map<string, string>();
   let issued = 0;
   let routes: WebAuthRoutes | undefined;
+  let playback: ReturnType<typeof createWebPlayback> | undefined;
   const controls = {
     member: true,
     voiceAccess: true,
@@ -55,7 +57,9 @@ export async function createBrowserOAuth(publicOrigin: string) {
     guildIds: async () => [request.guildId],
   };
   const reset = () => {
-    routes?.close();
+    void routes?.close();
+    void playback?.sessions.close();
+    playback = createWebPlayback();
     controls.member = true;
     controls.voiceAccess = true;
     controls.decline = false;
@@ -71,6 +75,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
         secureCookies: false,
       },
       provider,
+      playback: playback.options,
       configuredGuildIds: [request.guildId],
       store: new WebSessions({ now: () => Date.now() + controls.clockOffset }),
       directory: () => ({
@@ -97,6 +102,9 @@ export async function createBrowserOAuth(publicOrigin: string) {
   reset();
   return {
     controls,
+    get playback() {
+      return playback!;
+    },
     reset,
     handle: (
       incoming: Parameters<WebAuthRoutes['handle']>[0],
@@ -109,6 +117,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
         providerServer.close((error) => (error ? reject(error) : resolve())),
       );
       await closed;
+      await playback?.sessions.close();
     },
   };
 }

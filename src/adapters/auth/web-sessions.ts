@@ -26,6 +26,23 @@ export class WebSessions {
   private readonly attempts = new Map<string, LoginAttempt>();
   private readonly sessions = new Map<string, WebSession>();
   private closed = false;
+  private readonly invalidations = new Set<(sessionKey: string) => void>();
+  onInvalidated(listener: (sessionKey: string) => void): () => void {
+    this.invalidations.add(listener);
+    return () => {
+      this.invalidations.delete(listener);
+    };
+  }
+  private deleteSession(key: string): void {
+    if (!this.sessions.delete(key)) return;
+    for (const listener of this.invalidations) {
+      try {
+        listener(key);
+      } catch {
+        /* Observers cannot prevent revocation. */
+      }
+    }
+  }
   constructor(
     private readonly options: {
       readonly now?: () => number;
@@ -44,7 +61,7 @@ export class WebSessions {
         this.attempts.delete(key);
       }
     for (const [key, session] of this.sessions)
-      if (session.expiresAt <= now) this.sessions.delete(key);
+      if (session.expiresAt <= now) this.deleteSession(key);
   }
   begin(previousBrowser?: string, previousSession?: string) {
     this.prune();
@@ -100,7 +117,7 @@ export class WebSessions {
       key: digest(token),
       csrfToken: nonce(),
     });
-    if (previous) this.sessions.delete(previous.key);
+    if (previous) this.deleteSession(previous.key);
     this.sessions.set(session.key, session);
     this.attempts.delete(attempt.state);
     attempt.controller.abort();
@@ -119,7 +136,7 @@ export class WebSessions {
     return !this.closed && this.sessions.get(session.key) === session;
   }
   logout(session: WebSession, browser?: string) {
-    this.sessions.delete(session.key);
+    this.deleteSession(session.key);
     this.cancelBrowser(browser);
     for (const attempt of this.attempts.values())
       if (attempt.previousSessionKey === session.key) this.end(attempt);
@@ -133,7 +150,7 @@ export class WebSessions {
   close() {
     this.closed = true;
     for (const attempt of this.attempts.values()) this.end(attempt);
-    this.sessions.clear();
+    for (const key of this.sessions.keys()) this.deleteSession(key);
   }
   get sizes() {
     this.prune();

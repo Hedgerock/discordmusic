@@ -7,6 +7,8 @@ import type { OAuthProvider } from '../auth/auth-types.js';
 import { WebSessions, sameNonce } from '../auth/web-sessions.js';
 import type { WebSession } from '../auth/web-sessions.js';
 import { isDiscordId } from '../discord/discord-id.js';
+import { WebPlaybackRoutes, playbackPath } from './web-playback-handler.js';
+import type { WebPlaybackOptions } from './web-playback-handler.js';
 
 export interface WebAuthOptions {
   readonly config: WebAuthConfig;
@@ -15,6 +17,7 @@ export interface WebAuthOptions {
   readonly directory: (signal: AbortSignal) => UserDirectoryPort;
   readonly store?: WebSessions;
   readonly maxInFlight?: number;
+  readonly playback?: WebPlaybackOptions;
 }
 function cookie(request: IncomingMessage, name: string): string | undefined {
   const value = request.headers.cookie;
@@ -96,8 +99,12 @@ export class WebAuthRoutes {
   private readonly lifecycle = new AbortController();
   private readonly operations = new Map<AbortController, Promise<unknown>>();
   private closeResult?: Promise<boolean>;
+  private readonly playback: WebPlaybackRoutes;
+  private readonly stopObserving: () => void;
   constructor(private readonly options?: WebAuthOptions) {
     this.store = options?.store ?? new WebSessions();
+    this.playback = new WebPlaybackRoutes(options?.playback);
+    this.stopObserving = this.store.onInvalidated((key) => this.playback.revoke(key));
   }
   private name(kind: 'session' | 'login'): string {
     return `${this.options?.config.secureCookies ? '__Host-' : ''}dm_${kind}`;
@@ -160,7 +167,8 @@ export class WebAuthRoutes {
         '/api/session',
         '/api/guilds',
       ].includes(path ?? '') &&
-      !channels
+      !channels &&
+      !playbackPath(path ?? '')
     )
       return false;
     response.setHeader('Cache-Control', 'no-store');
@@ -207,7 +215,7 @@ export class WebAuthRoutes {
     signal: AbortSignal,
   ): Promise<void> {
     const method = path === '/auth/logout' ? 'POST' : 'GET';
-    if (request.method !== method) {
+    if (!playbackPath(path) && request.method !== method) {
       response.writeHead(405, { Allow: method }).end();
       return;
     }
@@ -274,6 +282,25 @@ export class WebAuthRoutes {
       return;
     }
     const session = this.requireSession(request);
+    if (playbackPath(path)) {
+      await this.playback.route(request, response, path, {
+        session,
+        signal,
+        assertCurrent: () => this.assertCurrent(session),
+        assertMutation: () => {
+          this.assertCurrent(session);
+          const csrf = request.headers['x-csrf-token'];
+          if (
+            request.headers.origin !== this.options!.config.publicOrigin ||
+            typeof csrf !== 'string' ||
+            !sameNonce(csrf, session.csrfToken)
+          )
+            throw new AuthFailure('AUTH_FORBIDDEN', 403);
+        },
+        invoke: (job, parent) => this.invoke(job, parent),
+      });
+      return;
+    }
     if (path === '/auth/logout') {
       const csrf = request.headers['x-csrf-token'];
       if (
@@ -348,7 +375,9 @@ export class WebAuthRoutes {
   close(timeoutMs = 20_000): Promise<boolean> {
     this.closeResult ??= (async () => {
       this.lifecycle.abort();
+      this.playback.close();
       this.store.close();
+      this.stopObserving();
       for (const controller of this.operations.keys()) controller.abort();
       if (this.operations.size === 0) return true;
       let timer: ReturnType<typeof setTimeout> | undefined;
