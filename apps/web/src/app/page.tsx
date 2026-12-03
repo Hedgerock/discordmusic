@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { readHealth } from '../lib/health';
 import type { HealthStatus } from '../lib/health';
+import AuthPanel from './auth-panel';
 
 type ConnectionState = HealthStatus | 'loading' | 'failed';
 const labels: Record<ConnectionState, string> = {
@@ -89,8 +90,9 @@ export default function HomePage() {
             Проверить снова <span aria-hidden="true">↗</span>
           </button>
         </section>
+        <AuthPanel />
         <p className="coming-next">
-          Вход через Discord и управление воспроизведением появятся здесь позже.
+          Управление воспроизведением появится здесь на следующем этапе.
         </p>
       </main>
       <footer>

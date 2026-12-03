@@ -8,6 +8,10 @@ import { bounded } from '../adapters/music/pilot-control.js';
 import { PlaybackSessions, SessionUnavailable } from '../adapters/session/playback-sessions.js';
 import type { SessionRunner } from '../adapters/session/playback-sessions.js';
 import type { PlaybackAccessPort } from '../core/port/playback-access-port.js';
+import { DiscordOAuth } from '../adapters/auth/discord-oauth.js';
+import { DiscordWebDirectory } from '../adapters/discord/web-directory.js';
+import { WebAuthRoutes } from '../adapters/http/web-auth-handler.js';
+import type { WebAuthOptions } from '../adapters/http/web-auth-handler.js';
 import { ReadPlayback, StartPlayback, StopPlayback } from '../core/use-case/control-playback.js';
 import { BackendFailure } from './backend-failure.js';
 import type { BackendConfig } from './backend-config.js';
@@ -18,6 +22,7 @@ export interface BackendDependencies {
   readonly signal?: AbortSignal;
   readonly createClient?: () => Client;
   readonly verify?: typeof verifyFfmpeg;
+  readonly webAuth?: Pick<WebAuthOptions, 'provider' | 'directory' | 'store'>;
   readonly createRunner?: (client: Client) => SessionRunner;
   readonly createAccess?: (
     client: Client,
@@ -64,7 +69,20 @@ export async function startMusicBackend(
     stop: new StopPlayback(access, sessions),
     read: new ReadPlayback(access, sessions),
   };
-  const server = createHttpServer({ isReady });
+  const webAuth = new WebAuthRoutes(
+    config.auth
+      ? {
+          config: config.auth,
+          provider: dependencies.webAuth?.provider ?? new DiscordOAuth(config.auth),
+          configuredGuildIds: config.guilds.map((guild) => guild.guildId),
+          directory:
+            dependencies.webAuth?.directory ??
+            ((signal) => new DiscordWebDirectory(client, isReady, signal)),
+          ...(dependencies.webAuth?.store ? { store: dependencies.webAuth.store } : {}),
+        }
+      : undefined,
+  );
+  const server = createHttpServer({ isReady }, webAuth);
   let closeResult: Promise<boolean> | undefined;
   let markReady = () => {};
   const ready = new Promise<void>((resolve) => {
@@ -100,6 +118,7 @@ export async function startMusicBackend(
     closeResult ??= (async () => {
       closing = true;
       gatewayReady = false;
+      const webClosed = webAuth.close();
       lifecycle.abort();
       let clean = await sessions.close();
       const release = async (operation: () => Promise<unknown>, phase: string, timeout: number) => {
@@ -123,6 +142,7 @@ export async function startMusicBackend(
         2_000,
       );
       await release(() => client.destroy(), 'Discord cleanup', 5_000);
+      if (!(await webClosed)) clean = false;
       client.off(Events.ClientReady, onReady);
       client.off(Events.ShardResume, onReady);
       client.off(Events.Error, onUnavailable);

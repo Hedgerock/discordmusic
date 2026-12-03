@@ -105,6 +105,19 @@ HTTP пока обслуживает только `/api/health`; `http:smoke` о
 Ручные условия и ожидаемые результаты находятся в [проверке runtime](testing/persistent-runtime-testing.md).
 Обычный `check` использует подставной Discord и локальный HTTP без токена и реального источника.
 
+## Discord OAuth
+
+Вход использует существующее приложение бота, отдельные `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` и серверный `WEB_PUBLIC_ORIGIN`.
+Callback равен `<WEB_PUBLIC_ORIGIN>/auth/discord/callback` и регистрируется в OAuth2-настройках приложения.
+Локальный HTTP разрешён только на loopback при `WEB_ALLOW_INSECURE_HTTP=true`; HTTPS использует защищённые host-cookie.
+Пустая OAuth-конфигурация сохраняет прежний runtime с недоступным входом; частичные параметры отклоняются при старте.
+Frontend не получает client secret: он остаётся в корневом окружении backend.
+
+Для локального origin `http://127.0.0.1:3000` backend запускается через `server:start`, страница — через `web:dev` в другом терминале.
+Обычные auth/API-запросы используют rewrite; callback имеет собственный `server-only` транспорт без вывода кода при сетевой ошибке.
+Dev-логирование входящих запросов Next.js отключено по ADR-0007.
+Подробная [процедура OAuth](testing/discord-oauth-testing.md) содержит значения конфигурации и условия приёмки.
+
 ## Тесты
 
 Команда `npm test` предварительно выполняет сборку.

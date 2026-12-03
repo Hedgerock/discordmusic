@@ -24,7 +24,10 @@ A persistent Discord backend and per-server sessions now provide internal start,
 Offline tests cover concurrent admission, request deduplication, targeted cancellation, cleanup failures, and Gateway recovery.
 The owner confirmed runtime readiness, shutdown, full first-track playback, a three-second second session, attribution cleanup, and exit code 0.
 The [runtime acceptance report](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md) (Russian) records these checks and the observed initial audio delay.
-Discord sign-in, browser playback controls, and live page updates remain planned.
+Discord OAuth sign-in, opaque cookie sessions, logout, and accessible server/channel lists are implemented.
+Automated tests use a substitute provider; the owner confirmed live Discord OAuth acceptance and successful full checks and build.
+The [OAuth acceptance report](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) (Russian) records the confirmation and its evidence limits.
+Browser playback controls and live playback updates remain planned.
 The first web scenario will provide play and stop controls for the approved track on a configured test server.
 Search, queues, playlists, and broader music service integrations remain planned.
 
@@ -95,7 +98,7 @@ npm.cmd run web:dev
 Open `http://127.0.0.1:3000`.
 The page confirms the API connection and reports that the service is not ready: this HTTP smoke does not start Discord.
 Stopping the API and rechecking shows a connection error; restarting it allows another check.
-This is an architecture foundation without sign-in or playback controls.
+This HTTP smoke keeps sign-in unavailable. Real sign-in uses the persistent backend and OAuth settings described below.
 The [web smoke guide](docs/testing/web-architecture-smoke-testing.md) (Russian) describes expected states and alternate ports.
 `build` builds both applications; `build:server` and `build:web` build them independently.
 A production web preview uses `build:web` followed by `web:start`; its API origin is selected at build time.
@@ -124,6 +127,29 @@ npm.cmd run session:smoke
 
 The [persistent runtime test guide](docs/testing/persistent-runtime-testing.md) (Russian) defines the live acceptance checks.
 The diagnostic checks real membership and channel permissions; it is a local command, not an unauthenticated HTTP playback route.
+
+## Run Discord sign-in
+
+Use the existing bot application in the Discord Developer Portal and register this OAuth2 redirect:
+
+```text
+http://127.0.0.1:3000/auth/discord/callback
+```
+
+Add these backend settings to the root `.env`:
+
+```dotenv
+DISCORD_CLIENT_ID=<application client ID>
+DISCORD_CLIENT_SECRET=<application client secret>
+WEB_PUBLIC_ORIGIN=http://127.0.0.1:3000
+WEB_ALLOW_INSECURE_HTTP=true
+```
+
+Run `server:start` and `web:dev` in separate terminals and open `http://127.0.0.1:3000`.
+The page supports sign-in, server/channel selection, access refresh, and logout.
+Playback controls follow in the next iteration. Selecting a channel has no voice effect yet.
+Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
+The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.
 
 ## Run the voice smoke test
 

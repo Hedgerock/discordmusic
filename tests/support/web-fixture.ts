@@ -70,7 +70,7 @@ export async function removeWebFixture(fixture: string): Promise<void> {
   await rm(fixture, { recursive: true, force: true, maxRetries: 3 });
 }
 
-export async function stopNode(child?: ChildProcess): Promise<void> {
+export async function stopNode(child?: ChildProcess, tree = false): Promise<void> {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolveClosed, reject) => {
     const timer = setTimeout(() => reject(new Error('Web test child did not stop.')), 5_000);
@@ -78,7 +78,8 @@ export async function stopNode(child?: ChildProcess): Promise<void> {
       clearTimeout(timer);
       resolveClosed();
     });
-    child.kill('SIGKILL');
+    if (tree && child.connected && child.send) child.send('stop-web-test');
+    else child.kill('SIGKILL');
   });
 }
 
@@ -115,7 +116,11 @@ export async function buildWebFixture(
   });
 }
 
-export async function startWebFixture(fixture: string, environment: NodeJS.ProcessEnv) {
+export async function startWebFixture(
+  fixture: string,
+  environment: NodeJS.ProcessEnv,
+  mode: 'start' | 'dev' = 'start',
+) {
   const reservation = createServer();
   await new Promise<void>((resolvePort) => reservation.listen(0, '127.0.0.1', resolvePort));
   const address = reservation.address();
@@ -124,14 +129,32 @@ export async function startWebFixture(fixture: string, environment: NodeJS.Proce
   await new Promise<void>((resolvePort, reject) =>
     reservation.close((error) => (error ? reject(error) : resolvePort())),
   );
+  let launcher = nextCli;
+  if (mode === 'dev') {
+    launcher = join(fixture, '.web-test-dev.cjs');
+    // Emit the CLI's own shutdown event so it can close its server child on Windows.
+    await writeFile(
+      launcher,
+      `process.on('message', (message) => { if (message === 'stop-web-test') process.emit('SIGTERM'); });\nrequire(${JSON.stringify(nextCli)});\n`,
+    );
+  }
   const child = spawn(
     process.execPath,
-    [nextCli, 'start', fixture, '--hostname', '127.0.0.1', '--port', String(port)],
+    [
+      launcher,
+      mode,
+      fixture,
+      ...(mode === 'dev' ? ['--webpack'] : []),
+      '--hostname',
+      '127.0.0.1',
+      '--port',
+      String(port),
+    ],
     {
       cwd: web,
       env: environment,
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: mode === 'dev' ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
     },
   );
   let output = '';
@@ -139,8 +162,8 @@ export async function startWebFixture(fixture: string, environment: NodeJS.Proce
   const collect = (chunk: Buffer) => {
     output = (output + chunk.toString()).slice(-12_000);
   };
-  child.stdout.on('data', collect);
-  child.stderr.on('data', collect);
+  child.stdout!.on('data', collect);
+  child.stderr!.on('data', collect);
   child.once('error', (cause) => {
     failure = cause;
   });
@@ -152,7 +175,7 @@ export async function startWebFixture(fixture: string, environment: NodeJS.Proce
         throw new Error(`Web test server failed: ${output}`);
       await delay(50);
     }
-    return { child, origin: `http://127.0.0.1:${port}` };
+    return { child, origin: `http://127.0.0.1:${port}`, output: () => output };
   } catch (cause: unknown) {
     await stopNode(child);
     throw cause;

@@ -212,6 +212,55 @@ footer {
     opacity: 0.25;
   }
 }
+.auth-card {
+  margin-top: 20px;
+}
+.auth-card p {
+  font-size: 14px;
+  color: #a4afa7;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.auth-card h2 {
+  font-size: 17px;
+  font-weight: 500;
+  margin: 0 0 16px;
+}
+.auth-card .account-name {
+  color: #eef2ed;
+  font-size: 18px;
+}
+.account-link {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-top: 20px;
+  border: 1px solid #b8efb344;
+  border-radius: 10px;
+  background: #28332d;
+  font-size: 14px;
+}
+.account-label {
+  display: block;
+  font-size: 13px;
+  margin: 18px 0 8px;
+}
+.auth-card select {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid #ffffff2a;
+  border-radius: 8px;
+  background: #18231e;
+  color: #eef2ed;
+  padding: 12px;
+}
+.auth-card select:focus-visible {
+  outline: 2px solid #b8efb3;
+  outline-offset: 4px;
+}
 @media (prefers-reduced-motion: reduce) {
   .status-dot.loading {
     animation: none;

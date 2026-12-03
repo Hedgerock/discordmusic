@@ -12,6 +12,25 @@ export function inspectWebSource(
   host: ts.ModuleResolutionHost = ts.sys,
 ): readonly WebViolation[] {
   const violations: WebViolation[] = [];
+  const localPath = (path: string) =>
+    relative(resolve(webSource), resolve(path)).split(sep).join('/');
+  const serverFile = localPath(source.fileName).startsWith('server/');
+  const routeFile = localPath(source.fileName) === 'app/auth/discord/callback/route.ts';
+  const clientDirective = source.statements.some(
+    (statement) =>
+      ts.isExpressionStatement(statement) &&
+      ts.isStringLiteral(statement.expression) &&
+      statement.expression.text === 'use client',
+  );
+  const guarded =
+    serverFile &&
+    !clientDirective &&
+    source.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) &&
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text === 'server-only',
+    );
   const inside = (target: string) => {
     const path = relative(resolve(webSource), resolve(target));
     return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
@@ -22,6 +41,10 @@ export function inspectWebSource(
       line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,
     });
   const check = (node: ts.Node, name: string) => {
+    if (name === 'server-only') {
+      if (!guarded) record(node, 'server-only outside guarded server module');
+      return;
+    }
     if (allowedPackages.some((entry) => name === entry || name.startsWith(`${entry}/`))) return;
     if (name.startsWith('.') && name.endsWith('.css')) {
       const stylesheet = resolve(dirname(source.fileName), name);
@@ -37,6 +60,13 @@ export function inspectWebSource(
       },
       host,
     ).resolvedModule;
+    if (
+      module &&
+      (localPath(module.resolvedFileName).startsWith('server/') ||
+        localPath(module.resolvedFileName) === 'app/auth/discord/callback/route.ts') &&
+      !(guarded || (routeFile && !clientDirective))
+    )
+      record(node, 'server import from browser module');
     if (!module || module.isExternalLibraryImport || !inside(module.resolvedFileName))
       record(node, name);
   };
@@ -63,7 +93,7 @@ export function inspectWebSource(
       ts.isIdentifier(node) &&
       ['process', 'require', 'Buffer', '__dirname', '__filename'].includes(node.text)
     )
-      record(node, node.text);
+      if (!(node.text === 'process' && guarded)) record(node, node.text);
     ts.forEachChild(node, visit);
   };
   for (const directive of [
@@ -76,5 +106,8 @@ export function inspectWebSource(
       line: source.getLineAndCharacterOfPosition(directive.pos).line + 1,
     });
   visit(source);
+  if (serverFile && !guarded) violations.push({ reference: 'missing server-only guard', line: 1 });
+  if (routeFile && clientDirective)
+    violations.push({ reference: 'client callback route', line: 1 });
   return violations;
 }

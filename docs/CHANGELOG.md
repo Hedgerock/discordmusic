@@ -11,6 +11,13 @@
 
 ### Added
 
+- Discord authorization-code sign-in with S256 PKCE, browser-bound single-use state, bounded opaque cookie sessions, CSRF-protected logout, and expiry without token refresh.
+- Authenticated session, configured server, and accessible voice-channel APIs with fresh Discord membership and permission checks.
+- A sign-in panel with account, server/channel selection, access refresh, consent failure, session expiry, and logout states.
+- ADR-0007 selecting a guarded Next.js callback relay that keeps authorization codes out of proxy-failure and development request logs.
+- Unit, HTTP, SDK, and real Next.js/Chromium coverage with a substitute provider.
+- Owner-confirmed live Discord OAuth acceptance and successful full checks and build, recorded in a separate acceptance report.
+
 - A persistent Node.js backend with one Discord client, real runtime readiness, graceful shutdown, and a separate `server:start` command.
 - Platform-independent start, stop, and read use cases with fresh Discord member, voice-channel, and permission checks.
 - Bounded per-server playback sessions, immutable state snapshots, ten-minute request deduplication, and cleanup-aware admission.
@@ -27,7 +34,7 @@
 
 - ADR-0006 selecting a Next.js control panel, Discord OAuth sign-in, and a persistent Node.js backend with one playback session per server.
 - Planned HTTP and SSE contracts, user authorization rules, scoped command deduplication, and Given/When/Then acceptance scenarios for the first web-controlled track.
-- A staged roadmap for architecture verification, persistent playback, sign-in, and browser controls; sign-in and browser playback controls remain planned.
+- A staged roadmap for architecture verification, persistent playback, sign-in, and browser controls; browser playback controls remain planned.
 
 - ADR-0005 defining runtime permission behavior, unit and integration regression tests, and manual revocation acceptance scenarios.
 - An owner-confirmed music smoke report covering full-track audibility, attribution cleanup, voice-access cancellation with exit code 1, successful completion with exit code 0, and successful playback after permissions were restored.

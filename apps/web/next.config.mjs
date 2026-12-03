@@ -15,8 +15,12 @@ if (
 
 export default {
   poweredByHeader: false,
+  logging: { incomingRequests: false },
   outputFileTracingRoot: fileURLToPath(new URL('../..', import.meta.url)),
   async rewrites() {
-    return [{ source: '/api/:path*', destination: `${parsed.origin}/api/:path*` }];
+    return [
+      { source: '/api/:path*', destination: `${parsed.origin}/api/:path*` },
+      { source: '/auth/:path*', destination: `${parsed.origin}/auth/:path*` },
+    ];
   },
 };

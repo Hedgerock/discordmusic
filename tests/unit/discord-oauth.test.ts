@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DiscordOAuth } from '../../src/adapters/auth/discord-oauth.js';
+const config = {
+  publicOrigin: 'http://127.0.0.1:3000',
+  clientId: '567890123456789012',
+  clientSecret: 'private-client-secret',
+  secureCookies: false,
+};
+const token = {
+  access_token: 'private-access',
+  token_type: 'Bearer',
+  scope: 'identify guilds',
+  expires_in: 3600,
+  refresh_token: 'private-unused-refresh',
+};
+const user = {
+  id: '456789012345678901',
+  username: 'listener',
+  global_name: 'Listener',
+  email: 'not-requested@example.test',
+};
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+describe('Discord OAuth HTTP boundary', () => {
+  afterEach(() => vi.useRealTimers());
+  it('should_request_only_required_scopes_and_s256_when_authorization_url_is_created', () => {
+    //given
+    const provider = new DiscordOAuth(config);
+    //when
+    const url = new URL(provider.authorizationUrl('state', 'challenge'));
+    //then
+    expect(url.origin).toBe('https://discord.com');
+    expect(url.searchParams.get('scope')).toBe('identify guilds');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      `${config.publicOrigin}/auth/discord/callback`,
+    );
+    expect(url.href).not.toContain(config.clientSecret);
+  });
+  it('should_exchange_on_backend_and_drop_unneeded_fields_when_identity_is_valid', async () => {
+    //given
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(token))
+      .mockResolvedValueOnce(json(user));
+    const provider = new DiscordOAuth(config, request, () => 1000);
+    //when
+    const result = await provider.exchange(
+      'private-code',
+      'private-verifier',
+      new AbortController().signal,
+    );
+    //then
+    const body = new URLSearchParams(request.mock.calls[0]?.[1]?.body as string);
+    expect(body.get('client_secret')).toBe(config.clientSecret);
+    expect(body.get('code_verifier')).toBe('private-verifier');
+    expect(body.get('code')).toBe('private-code');
+    expect(request.mock.calls[0]?.[1]).toMatchObject({ redirect: 'error', cache: 'no-store' });
+    expect(request.mock.calls[1]?.[1]?.headers).toMatchObject({
+      Authorization: `Bearer ${token.access_token}`,
+    });
+    expect(result).toEqual({
+      user: { id: user.id, displayName: 'Listener' },
+      accessToken: token.access_token,
+      expiresAt: 3_601_000,
+    });
+    expect(result).not.toHaveProperty('refreshToken');
+    expect(result.user).not.toHaveProperty('email');
+  });
+  it.each([
+    { ...token, scope: 'identify' },
+    { ...token, expires_in: -1 },
+    { ...token, expires_in: '3600' },
+    { ...token, access_token: 'bad\r\ntoken' },
+    { ...token, token_type: 'other' },
+  ])('should_reject_before_profile_fetch_when_token_response_is_invalid', async (value) => {
+    //given
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(json(value));
+    const provider = new DiscordOAuth(config, request);
+    //when & then
+    await expect(
+      provider.exchange('code', 'verifier', new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+    expect(request).toHaveBeenCalledOnce();
+  });
+  it('should_filter_guild_ids_without_trusting_oauth_permissions_when_memberships_are_read', async () => {
+    //given
+    const guildId = '123456789012345678';
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      json([
+        { id: guildId, permissions: '8' },
+        { id: '987654321098765432', permissions: '8' },
+      ]),
+    );
+    const provider = new DiscordOAuth(config, request);
+    //when
+    const result = await provider.guildIds(
+      token.access_token,
+      [guildId],
+      new AbortController().signal,
+    );
+    //then
+    expect(result).toEqual([guildId]);
+    expect(request.mock.calls[0]?.[0]).toBe(
+      'https://discord.com/api/v10/users/@me/guilds?limit=200',
+    );
+  });
+  it.each([401, 429, 500])(
+    'should_not_retry_or_leak_body_when_provider_returns_http_%s',
+    async (status) => {
+      //given
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(json({ private: config.clientSecret }, status));
+      const provider = new DiscordOAuth(config, request);
+      //when & then
+      await expect(
+        provider.guildIds(token.access_token, ['123456789012345678'], new AbortController().signal),
+      ).rejects.toMatchObject({ code: status === 401 ? 'AUTH_REQUIRED' : 'AUTH_UNAVAILABLE' });
+      expect(request).toHaveBeenCalledOnce();
+    },
+  );
+  it('should_bound_provider_body_when_response_is_too_large', async () => {
+    //given
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(' '.repeat(262145)));
+    const provider = new DiscordOAuth(config, request);
+    //when & then
+    await expect(
+      provider.exchange('code', 'verifier', new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  });
+  it('should_cancel_fetch_when_upstream_deadline_is_reached', async () => {
+    //given
+    vi.useFakeTimers();
+    const request = vi
+      .fn<typeof fetch>()
+      .mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(new Error('private network error')),
+              { once: true },
+            ),
+          ),
+      );
+    const provider = new DiscordOAuth(config, request);
+    const response = provider.exchange('code', 'verifier', new AbortController().signal);
+    const rejected = expect(response).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+    //when
+    await vi.advanceTimersByTimeAsync(10_000);
+    //then
+    await rejected;
+    expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

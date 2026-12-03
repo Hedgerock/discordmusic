@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startMusicBackend } from '../../src/app/start-music-backend.js';
 import type { MusicBackend } from '../../src/app/start-music-backend.js';
 import { SessionStop } from '../../src/adapters/session/playback-sessions.js';
+import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
 import type { SessionRunner } from '../../src/adapters/session/playback-sessions.js';
 import {
   controlledRunner,
@@ -79,6 +80,63 @@ describe('persistent Discord client and session assembly', () => {
   afterEach(async () => {
     for (const backend of opened.splice(0)) await backend.close();
     vi.useRealTimers();
+  });
+  it('should_preserve_playback_when_web_session_is_logged_out', async () => {
+    //given
+    const context = setup();
+    const store = new WebSessions();
+    const login = store.begin();
+    store.claim(login.attempt.state, login.browser);
+    const signedIn = store.finish(login.attempt, {
+      user: { id: request.actorId, displayName: 'Listener' },
+      accessToken: 'private-oauth-access',
+      expiresAt: Date.now() + 60_000,
+    });
+    const publicOrigin = 'http://127.0.0.1:3000';
+    const backend = await startMusicBackend(
+      {
+        ...config,
+        auth: {
+          publicOrigin,
+          clientId: '567890123456789012',
+          clientSecret: 'private-secret',
+          secureCookies: false,
+        },
+      },
+      {
+        ...context.dependencies,
+        webAuth: {
+          store,
+          provider: {
+            authorizationUrl: () => '',
+            exchange: async () => {
+              throw new Error();
+            },
+            guildIds: async () => [],
+          },
+          directory: () => ({
+            listGuilds: async () => ({ status: 'available', guilds: [] }),
+            listVoiceChannels: async () => ({ status: 'available', channels: [] }),
+          }),
+        },
+      },
+    );
+    opened.push(backend);
+    await backend.commands.start.execute(request);
+    //when
+    const response = await fetch(`http://127.0.0.1:${backend.address.port}/auth/logout`, {
+      method: 'POST',
+      headers: {
+        Origin: publicOrigin,
+        Cookie: `dm_session=${signedIn.token}`,
+        'X-CSRF-Token': signedIn.session.csrfToken,
+      },
+    });
+    //then
+    expect(response.status).toBe(204);
+    expect(store.get(signedIn.token)).toBeUndefined();
+    expect(context.runs[0]?.signal.aborted).toBe(false);
+    expect(context.client.destroy).not.toHaveBeenCalled();
   });
   it('should_keep_one_client_across_completed_and_failed_sessions_when_new_commands_arrive', async () => {
     //given
