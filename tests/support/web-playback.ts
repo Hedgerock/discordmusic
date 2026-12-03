@@ -4,13 +4,14 @@ import {
   ReadPlayback,
   StartPlayback,
   StopPlayback,
+  SetPlaybackPaused,
 } from '../../src/core/use-case/control-playback.js';
 import type { PlaybackAccessPort } from '../../src/core/port/playback-access-port.js';
 import type { PlaybackSessionsPort } from '../../src/core/port/playback-sessions-port.js';
 import type { WebPlaybackOptions } from '../../src/adapters/http/web-playback-handler.js';
 import { controlledRunner, sessionRequest, sessionTrack } from './session-fixture.js';
 
-export function createWebPlayback() {
+export function createWebPlayback(track = sessionTrack) {
   const runner = controlledRunner();
   const controls = {
     read: true,
@@ -19,16 +20,30 @@ export function createWebPlayback() {
     autoPlaying: false,
     sourceFailure: false,
     cleanupComplete: true,
+    positionMs: 0,
+    pauses: 0,
+    resumes: 0,
     starts: 0,
     stops: 0,
   };
   const sessions = new PlaybackSessions({
     guildIds: [sessionRequest.guildId],
-    tracks: [sessionTrack],
+    tracks: [track],
     isReady: () => controls.ready,
-    run: (request, signal, state) => {
+    run: (request, signal, state, attach) => {
+      attach?.({
+        pause: () => {
+          controls.pauses++;
+          return true;
+        },
+        resume: () => {
+          controls.resumes++;
+          return true;
+        },
+        positionMs: () => controls.positionMs,
+      });
       controls.starts++;
-      const promise = runner.run(request, signal, state);
+      const promise = runner.run(request, signal, state, attach);
       const current = runner.runs.at(-1)!;
       const stop = () => {
         controls.stops++;
@@ -59,7 +74,8 @@ export function createWebPlayback() {
       };
     });
   const options: WebPlaybackOptions = {
-    track: sessionTrack,
+    track,
+    position: (guildId) => sessions.position(guildId),
     subscribe: (guildId, changed) => sessions.subscribe(guildId, changed),
     commands: (signal, assertCurrent) => {
       const guard = () => {
@@ -72,6 +88,10 @@ export function createWebPlayback() {
           guard();
           return sessions.start(input);
         },
+        setPaused: (request) => {
+          guard();
+          return sessions.setPaused(request);
+        },
         stop: (guildId, sessionId) => {
           guard();
           return sessions.stop(guildId, sessionId);
@@ -81,6 +101,7 @@ export function createWebPlayback() {
         start: new StartPlayback({ check }, port),
         stop: new StopPlayback({ check }, port),
         read: new ReadPlayback({ check }, port),
+        pause: new SetPlaybackPaused({ check }, port),
       };
     },
   };

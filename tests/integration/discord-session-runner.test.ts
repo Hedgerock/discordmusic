@@ -9,17 +9,24 @@ import {
 } from '../../src/adapters/discord/session-runner.js';
 import { prepareSessionChannels } from '../../src/adapters/discord/session-channels.js';
 import { MusicPilotFailure } from '../../src/adapters/music/pilot-control.js';
+import type { SessionPlayerControl } from '../../src/adapters/session/playback-sessions.js';
 import { SessionStop, SessionUnavailable } from '../../src/adapters/session/playback-sessions.js';
 import { sessionRequest as request } from '../support/session-fixture.js';
 
 const controlled = vi.hoisted(() => ({
   cleanupIncomplete: false,
   failureBeforeCleanup: false,
+  pause: vi.fn(() => true),
+  resume: vi.fn(() => true),
+  positionMs: vi.fn(() => 12_000),
   request: vi.fn<(options: MusicPlaybackOptions) => Promise<void>>(),
 }));
 vi.mock('../../src/adapters/discord/music-playback.js', () => ({
   MusicPlayback: vi.fn(function (options: MusicPlaybackOptions) {
     return {
+      pause: controlled.pause,
+      resume: controlled.resume,
+      positionMs: controlled.positionMs,
       requestPlayback: () => controlled.request(options),
       get cleanupIncomplete() {
         return controlled.cleanupIncomplete;
@@ -69,7 +76,8 @@ function setup() {
     verify,
     cancellation,
     state,
-    execute: () => run(request, cancellation.signal, state),
+    execute: (attach?: (control: SessionPlayerControl) => void) =>
+      run(request, cancellation.signal, state, attach),
   };
 }
 describe('Discord session runner cleanup and cancellation', () => {
@@ -153,6 +161,49 @@ describe('Discord session runner cleanup and cancellation', () => {
       expect(context.client.listenerCount(Events.VoiceStateUpdate)).toBe(0);
     },
   );
+  it('should_cancel_paused_playback_when_voice_permission_is_revoked', async () => {
+    //given
+    const app = setup();
+    let control: SessionPlayerControl | undefined;
+    controlled.request.mockImplementation(
+      (options) =>
+        new Promise((_, reject) =>
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), {
+            once: true,
+          }),
+        ),
+    );
+    const result = app.execute((value) => {
+      control = value;
+    });
+    await vi.waitFor(() => expect(control).toBeDefined());
+    expect(control!.pause()).toBe(true);
+    expect(control!.positionMs()).toBe(12_000);
+    //when
+    app.permissions.has.mockReturnValue(false);
+    app.client.emit(Events.ChannelUpdate, app.voice, app.voice);
+    //then
+    expect(await result).toMatchObject({
+      outcome: 'failed',
+      cleanupComplete: true,
+      error: { code: 'VOICE_ACCESS_REVOKED' },
+    });
+    expect(app.client.listenerCount(Events.ChannelUpdate)).toBe(0);
+    expect(controlled.pause).toHaveBeenCalledOnce();
+  });
+  it('should_publish_a_controlled_error_when_pause_deadline_expires', async () => {
+    //given
+    const app = setup();
+    controlled.request.mockRejectedValue(new MusicPilotFailure('pause (timeout)'));
+    //when
+    const result = await app.execute();
+    //then
+    expect(result).toMatchObject({
+      outcome: 'failed',
+      cleanupComplete: true,
+      error: { code: 'PAUSE_EXPIRED' },
+    });
+  });
   it('should_preserve_controlled_stop_when_cancellation_arrives_during_cleanup', async () => {
     //given
     const context = setup();

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { WebAuthRoutes } from '../../src/adapters/http/web-auth-handler.js';
 import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
 import type { OAuthProvider } from '../../src/adapters/auth/auth-types.js';
-import { sessionRequest as request } from './session-fixture.js';
+import { sessionTrack, sessionRequest as request } from './session-fixture.js';
 import { createWebPlayback } from './web-playback.js';
 
 export async function createBrowserOAuth(publicOrigin: string) {
@@ -56,10 +56,10 @@ export async function createBrowserOAuth(publicOrigin: string) {
     },
     guildIds: async () => [request.guildId],
   };
-  const reset = () => {
+  const reset = (track = sessionTrack) => {
     void routes?.close();
     void playback?.sessions.close();
-    playback = createWebPlayback();
+    playback = createWebPlayback(track);
     controls.member = true;
     controls.voiceAccess = true;
     controls.decline = false;

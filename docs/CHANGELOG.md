@@ -11,6 +11,15 @@
 
 ### Added
 
+- Owner-confirmed pause/resume and playback-position acceptance, recorded separately from the initial automated run.
+
+- Versioned, authenticated pause/resume commands that retain the active audio resource, voice connection, and attribution.
+- A consumed-audio clock in snapshots and bounded SSE position frames without a Discord authorization request per tick.
+- Pause-aware completion deadlines, a ten-minute continuous pause limit, and normal cleanup on stop, permission loss, or failure.
+- Accessible SVG player controls, read-only time/progress, full wrapping of long titles/artists, hover/focus tooltips, and reduced motion support.
+- ADR-0010, pause/clock concurrency and lifecycle tests, and browser scenarios for shared tabs, long metadata, keyboard control, and lost pause responses.
+- Chrome/Edge test selection and a documented queue drag-and-drop plan with a keyboard alternative.
+
 - ADR-0009 and a target player design covering ordinary/tunnel views, accessible SVG controls, color options, queue/history, and optional Document Picture-in-Picture.
 - A design validation plan distinguishing the interactive demonstration from future backend and real window behavior.
 

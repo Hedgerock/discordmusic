@@ -3,6 +3,7 @@ import type {
   StartPlayback,
   StopPlayback,
   ReadPlayback,
+  SetPlaybackPaused,
 } from '../../core/use-case/control-playback.js';
 import type { SessionRejectionCode, SessionTrack } from '../../core/model/playback-session.js';
 import type { WebSession } from '../auth/web-sessions.js';
@@ -21,6 +22,7 @@ export interface WebPlaybackOptions extends PlaybackStreamOptions {
     readonly start: Pick<StartPlayback, 'execute'>;
     readonly stop: Pick<StopPlayback, 'execute'>;
     readonly read: Pick<ReadPlayback, 'execute'>;
+    readonly pause: Pick<SetPlaybackPaused, 'execute'>;
   };
   readonly now?: () => number;
   readonly userLimit?: number;
@@ -35,7 +37,7 @@ export interface PlaybackHttpContext {
 }
 export const playbackPath = (path: string) =>
   path === '/api/catalog' ||
-  /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/stop)?$/.test(path);
+  /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume))?$/.test(path);
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -43,7 +45,16 @@ const statusFor = (code: SessionRejectionCode): number => {
   if (['INVALID_REQUEST', 'TRACK_NOT_ALLOWED', 'INVALID_CHANNEL'].includes(code)) return 400;
   if (code === 'GUILD_UNAVAILABLE') return 404;
   if (['FORBIDDEN', 'NOT_IN_VOICE_CHANNEL', 'BOT_PERMISSIONS'].includes(code)) return 403;
-  if (['PLAYBACK_BUSY', 'STALE_SESSION', 'REQUEST_CONFLICT', 'CLEANUP_INCOMPLETE'].includes(code))
+  if (
+    [
+      'PLAYBACK_BUSY',
+      'STALE_SESSION',
+      'REQUEST_CONFLICT',
+      'CLEANUP_INCOMPLETE',
+      'STALE_CONTROL',
+      'PLAYBACK_NOT_READY',
+    ].includes(code)
+  )
     return 409;
   return 503;
 };
@@ -111,7 +122,9 @@ export class WebPlaybackRoutes {
     context: PlaybackHttpContext,
   ) {
     if (!this.options || !this.streams) throw new PlaybackFailure('PLAYBACK_UNAVAILABLE', 503);
-    const match = path.match(/^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/stop)?$/);
+    const match = path.match(
+      /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume))?$/,
+    );
     const method = match?.[3] ? 'POST' : match && !match[2] ? 'GET, POST' : 'GET';
     if (!method.split(', ').includes(request.method ?? '')) {
       response.writeHead(405, { Allow: method }).end();
@@ -156,7 +169,15 @@ export class WebPlaybackRoutes {
     );
     context.assertCurrent();
     if (match?.[3]) {
-      if (!uuid(match[3]) || Object.keys(body).length)
+      if (!uuid(match[3])) throw new AuthFailure('INVALID_REQUEST', 400);
+      if (
+        match[4] === 'stop'
+          ? Object.keys(body).length !== 0
+          : Object.keys(body).length !== 1 ||
+            !Object.hasOwn(body, 'expectedControlVersion') ||
+            !Number.isSafeInteger(body.expectedControlVersion) ||
+            (body.expectedControlVersion as number) < 0
+      )
         throw new AuthFailure('INVALID_REQUEST', 400);
     } else if (
       Object.keys(body).length !== 3 ||
@@ -172,7 +193,17 @@ export class WebPlaybackRoutes {
     this.charge(actor.actorId, actor.guildId);
     await context.invoke(async (signal) => {
       const commands = this.options!.commands(signal, context.assertCurrent);
-      if (match?.[3]) {
+      if (match?.[3] && match[4] !== 'stop') {
+        const result = await commands.pause.execute({
+          ...actor,
+          sessionId: match[3].toLowerCase(),
+          paused: match[4] === 'pause',
+          expectedControlVersion: body.expectedControlVersion as number,
+        });
+        if (result.status === 'rejected')
+          throw new PlaybackFailure(result.code, statusFor(result.code));
+        send(200, { snapshot: publicSnapshot(result.snapshot) });
+      } else if (match?.[3]) {
         const result = await commands.stop.execute({ ...actor, sessionId: match[3].toLowerCase() });
         if (result.status === 'rejected')
           throw new PlaybackFailure(result.code, statusFor(result.code));

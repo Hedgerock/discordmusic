@@ -5,6 +5,6 @@ export interface PlaybackAccessPort {
     guildId: string,
     actorId: string,
     voiceChannelId: string | null,
-    action: 'start' | 'stop' | 'read',
+    action: 'start' | 'stop' | 'read' | 'pause',
   ): Promise<PlaybackAccess>;
 }

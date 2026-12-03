@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlaybackSessions } from '../../src/adapters/session/playback-sessions.js';
 import { sessionTrack } from '../../src/adapters/discord/session-runner.js';
 import {
+  SetPlaybackPaused,
   ReadPlayback,
   StartPlayback,
   StopPlayback,
@@ -48,6 +49,7 @@ function setup(firstFails = false) {
     }),
   };
   const commands = {
+    pause: new SetPlaybackPaused(access, sessions),
     start: new StartPlayback(access, sessions),
     stop: new StopPlayback(access, sessions),
     read: new ReadPlayback(access, sessions),

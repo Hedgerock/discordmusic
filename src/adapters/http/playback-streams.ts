@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { PlaybackSession } from '../../core/model/playback-session.js';
+import type { PlaybackSession, PlaybackPosition } from '../../core/model/playback-session.js';
 import type { WebSession } from '../auth/web-sessions.js';
 
 export interface StreamContext {
@@ -10,6 +10,8 @@ export interface StreamContext {
 }
 export interface PlaybackStreamOptions {
   readonly subscribe: (guildId: string, changed: () => void) => () => void;
+  readonly position?: (guildId: string) => PlaybackPosition | undefined;
+  readonly positionIntervalMs?: number;
   readonly maxStreams?: number;
   readonly maxPerSession?: number;
   readonly checkIntervalMs?: number;
@@ -24,6 +26,8 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
     runtimeId: snapshot.runtimeId,
     guildId: snapshot.guildId,
     revision: snapshot.revision,
+    positionMs: snapshot.positionMs,
+    controlVersion: snapshot.controlVersion,
     state: snapshot.state,
     sessionId: snapshot.sessionId,
     voiceChannelId: snapshot.voiceChannelId,
@@ -70,12 +74,16 @@ export class PlaybackStreams {
     let interval: ReturnType<typeof setInterval> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
+    let clock: ReturnType<typeof setInterval> | undefined;
+    let authorized: PlaybackSession | undefined;
+    let lastPosition = -1;
     const close = () => {
       if (ended) return;
       ended = true;
       controller.abort();
       clearInterval(interval);
       clearInterval(heartbeat);
+      clearInterval(clock);
       clearTimeout(expiry);
       unsubscribe();
       signal.removeEventListener('abort', close);
@@ -93,6 +101,27 @@ export class PlaybackStreams {
         if (!response.destroyed) response.destroy();
       }
     };
+    const sendPosition = () => {
+      if (ended || running || !opened || !authorized || !this.options.position) return;
+      try {
+        context.assertCurrent();
+        const sample = this.options.position(guildId);
+        if (
+          !sample ||
+          sample.sessionId === null ||
+          sample.guildId !== authorized.guildId ||
+          sample.runtimeId !== authorized.runtimeId ||
+          sample.sessionId !== authorized.sessionId ||
+          sample.revision !== authorized.revision ||
+          sample.positionMs === lastPosition
+        )
+          return;
+        lastPosition = sample.positionMs;
+        write('event: position\ndata: ' + JSON.stringify(sample) + '\n\n');
+      } catch {
+        close();
+      }
+    };
     const pump = async () => {
       if (running || ended) return;
       running = true;
@@ -102,6 +131,7 @@ export class PlaybackStreams {
           const snapshot = await context.read(signal);
           if (ended || signal.aborted) return;
           context.assertCurrent();
+          authorized = snapshot;
           if (!opened) {
             response.writeHead(200, {
               'Content-Type': 'text/event-stream; charset=utf-8',
@@ -115,6 +145,7 @@ export class PlaybackStreams {
           if (snapshot.runtimeId !== runtimeId || snapshot.revision > revision) {
             runtimeId = snapshot.runtimeId;
             revision = snapshot.revision;
+            lastPosition = snapshot.positionMs;
             write(
               `id: ${runtimeId}:${revision}\nevent: playback\ndata: ${JSON.stringify(publicSnapshot(snapshot))}\n\n`,
             );
@@ -126,7 +157,7 @@ export class PlaybackStreams {
     };
     const changed = () => {
       dirty = true;
-      void pump().catch(close);
+      void pump().then(sendPosition).catch(close);
     };
     signal.addEventListener('abort', close, { once: true });
     request.once('aborted', close);
@@ -142,6 +173,8 @@ export class PlaybackStreams {
       // Subscribe before the initial authorization so intervening revisions are not lost.
       await pump();
       if (ended) return;
+      sendPosition();
+      clock = setInterval(sendPosition, this.options.positionIntervalMs ?? 1000);
       interval = setInterval(changed, this.options.checkIntervalMs ?? 20_000);
       heartbeat = setInterval(() => {
         try {

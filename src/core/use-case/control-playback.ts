@@ -2,6 +2,8 @@ import type { PlaybackAccessPort } from '../port/playback-access-port.js';
 import type { PlaybackSessionsPort } from '../port/playback-sessions-port.js';
 import type {
   PlaybackAccess,
+  PauseSessionRequest,
+  PauseSessionResult,
   ReadSessionResult,
   SessionActor,
   SessionRejection,
@@ -117,5 +119,38 @@ export class ReadPlayback {
     }
     // Return exactly the snapshot whose channel was authorized, not a newer session.
     return { status: 'available', snapshot };
+  }
+}
+
+export class SetPlaybackPaused {
+  constructor(
+    private readonly access: PlaybackAccessPort,
+    private readonly sessions: PlaybackSessionsPort,
+  ) {}
+  async execute(request: PauseSessionRequest): Promise<PauseSessionResult> {
+    if (
+      !valid([request.actorId, request.guildId, request.sessionId]) ||
+      typeof request.paused !== 'boolean' ||
+      !Number.isSafeInteger(request.expectedControlVersion) ||
+      request.expectedControlVersion < 0
+    )
+      return { status: 'rejected', code: 'INVALID_REQUEST' };
+    const snapshot = this.sessions.read(request.guildId);
+    if (!snapshot) return { status: 'rejected', code: 'GUILD_UNAVAILABLE' };
+    if (snapshot.sessionId !== request.sessionId)
+      return { status: 'rejected', code: 'STALE_SESSION' };
+    try {
+      const context = await this.access.check(
+        request.guildId,
+        request.actorId,
+        snapshot.voiceChannelId,
+        'pause',
+      );
+      const rejection = denied(context, snapshot.voiceChannelId, true);
+      if (rejection) return rejection;
+    } catch {
+      return unavailable;
+    }
+    return this.sessions.setPaused(request);
   }
 }

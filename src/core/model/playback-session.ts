@@ -1,5 +1,5 @@
 export type SessionState =
-  'idle' | 'starting' | 'playing' | 'stopping' | 'completed' | 'stopped' | 'failed';
+  'idle' | 'starting' | 'playing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'failed';
 export interface SessionTrack {
   readonly trackReference: string;
   readonly title: string;
@@ -8,6 +8,7 @@ export interface SessionTrack {
   readonly attribution: string;
 }
 export type SessionErrorCode =
+  | 'PAUSE_EXPIRED'
   | 'VOICE_ACCESS_REVOKED'
   | 'SERVER_MUTED'
   | 'SOURCE_UNAVAILABLE'
@@ -22,6 +23,8 @@ export interface PlaybackSession {
   readonly runtimeId: string;
   readonly guildId: string;
   readonly revision: number;
+  readonly controlVersion: number;
+  readonly positionMs: number;
   readonly state: SessionState;
   readonly sessionId: string | null;
   readonly voiceChannelId: string | null;
@@ -43,6 +46,17 @@ export interface SessionActor {
 export interface StopSessionRequest extends SessionActor {
   readonly sessionId: string;
 }
+export interface PauseSessionRequest extends StopSessionRequest {
+  readonly paused: boolean;
+  readonly expectedControlVersion: number;
+}
+export type PauseSessionResult =
+  | { readonly status: 'applied' | 'unchanged'; readonly snapshot: PlaybackSession }
+  | SessionRejection;
+export type PlaybackPosition = Pick<
+  PlaybackSession,
+  'runtimeId' | 'guildId' | 'revision' | 'sessionId' | 'positionMs'
+>;
 export type SessionRejectionCode =
   | 'INVALID_REQUEST'
   | 'GUILD_UNAVAILABLE'
@@ -54,6 +68,8 @@ export type SessionRejectionCode =
   | 'TRACK_NOT_ALLOWED'
   | 'PLAYBACK_BUSY'
   | 'STALE_SESSION'
+  | 'STALE_CONTROL'
+  | 'PLAYBACK_NOT_READY'
   | 'REQUEST_CONFLICT'
   | 'COMMAND_CAPACITY'
   | 'CLEANUP_INCOMPLETE';

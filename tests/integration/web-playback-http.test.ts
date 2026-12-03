@@ -20,6 +20,7 @@ async function setup(
     userLimit?: number;
     expiresMs?: number;
     checkIntervalMs?: number;
+    positionIntervalMs?: number;
   } = {},
 ) {
   const playback = createWebPlayback();
@@ -56,6 +57,7 @@ async function setup(
       ...playback.options,
       checkIntervalMs: options.checkIntervalMs ?? 50,
       heartbeatMs: 20,
+      positionIntervalMs: options.positionIntervalMs ?? 1000,
       ...(options.maxStreams ? { maxStreams: options.maxStreams } : {}),
       ...(options.userLimit ? { userLimit: options.userLimit } : {}),
     },
@@ -93,14 +95,15 @@ async function stream(response: Response) {
   const decoder = new TextDecoder();
   return {
     reader,
-    next: async (): Promise<PlaybackSession | null> => {
+    next: async (type = 'playback'): Promise<PlaybackSession | null> => {
       while (true) {
         const boundary = buffer.indexOf('\n\n');
         if (boundary !== -1) {
           const event = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
           const data = event.split('\n').find((line) => line.startsWith('data: '));
-          if (data) return JSON.parse(data.slice(6)) as PlaybackSession;
+          if (data && event.includes('event: ' + type + '\n'))
+            return JSON.parse(data.slice(6)) as PlaybackSession;
           continue;
         }
         const chunk = await reader.read();
@@ -121,6 +124,139 @@ describe('authenticated playback HTTP and SSE', () => {
       );
     }
   });
+  it('should_pause_resume_and_reject_stale_control_when_tabs_share_one_session', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    const { sessionId } = (await (await app.post(app.body)).json()) as { sessionId: string };
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    const pause = `${app.base}/${sessionId}/pause`;
+    const resume = `${app.base}/${sessionId}/resume`;
+    app.controls.positionMs = 12_000;
+    //when
+    const paused = await app.post({ expectedControlVersion: 0 }, pause);
+    const repeated = await app.post({ expectedControlVersion: 0 }, pause);
+    //then
+    expect(paused.status).toBe(200);
+    expect(await paused.json()).toMatchObject({
+      snapshot: { state: 'paused', controlVersion: 1, positionMs: 12_000 },
+    });
+    expect(repeated.status).toBe(200);
+    expect((await events.next())?.state).toBe('paused');
+    expect((await app.post({ expectedControlVersion: 1 }, resume)).status).toBe(200);
+    expect((await events.next())?.state).toBe('playing');
+    const stale = await app.post({ expectedControlVersion: 0 }, pause);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: 'STALE_CONTROL' } });
+    expect(app.controls).toMatchObject({ starts: 1, stops: 0, pauses: 1, resumes: 1 });
+  });
+  it.each([
+    {},
+    { expectedControlVersion: -1 },
+    { expectedControlVersion: 0.5 },
+    { expectedControlVersion: '0' },
+    { expectedControlVersion: 0, actorId: 'private' },
+  ])('should_validate_pause_body_before_effects_when_contract_is_invalid_%s', async (body) => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    const { sessionId } = (await (await app.post(app.body)).json()) as { sessionId: string };
+    app.check.mockClear();
+    //when
+    const response = await app.post(body, `${app.base}/${sessionId}/pause`);
+    //then
+    expect(response.status).toBe(400);
+    expect(app.controls.pauses).toBe(0);
+    expect(app.check).not.toHaveBeenCalled();
+  });
+  it('should_require_origin_csrf_and_fresh_channel_membership_when_pausing', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    const { sessionId } = (await (await app.post(app.body)).json()) as { sessionId: string };
+    const pause = `${app.base}/${sessionId}/pause`;
+    const input = { expectedControlVersion: 0 };
+    //when & then
+    expect((await app.post(input, pause, { Origin: 'https://untrusted.example' })).status).toBe(
+      403,
+    );
+    expect((await app.post(input, pause, { 'X-CSRF-Token': 'invalid' })).status).toBe(403);
+    app.controls.control = false;
+    expect((await app.post(input, pause)).status).toBe(403);
+    expect(app.controls.pauses).toBe(0);
+    expect(app.sessions.read(request.guildId)?.state).toBe('playing');
+  });
+  it('should_keep_pause_closed_when_logout_finishes_before_a_slow_access_check', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    const { sessionId } = (await (await app.post(app.body)).json()) as { sessionId: string };
+    const access = deferred<Awaited<ReturnType<typeof app.check>>>();
+    app.check.mockClear();
+    app.check.mockReturnValueOnce(access.promise);
+    const sending = app.post({ expectedControlVersion: 0 }, `${app.base}/${sessionId}/pause`);
+    await vi.waitFor(() => expect(app.check).toHaveBeenCalled());
+    //when
+    app.store.logout(app.session.session);
+    access.resolve({
+      status: 'available',
+      canView: true,
+      canConnect: true,
+      botCanPlay: true,
+      actorVoiceChannelId: request.voiceChannelId,
+    });
+    //then
+    expect((await sending).status).toBe(401);
+    expect(app.controls.pauses).toBe(0);
+  });
+  it('should_send_only_clock_fields_without_sdk_rechecks_when_audio_advances', async () => {
+    //given
+    const app = await setup({ positionIntervalMs: 10, checkIntervalMs: 60_000 });
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    const events = await stream(await app.get(`${app.base}/events`));
+    const current = (await events.next())!;
+    const checks = app.check.mock.calls.length;
+    //when & then
+    for (const positionMs of [1_000, 2_000, 3_000]) {
+      app.controls.positionMs = positionMs;
+      expect(await events.next('position')).toEqual({
+        runtimeId: current.runtimeId,
+        guildId: current.guildId,
+        sessionId: current.sessionId,
+        revision: current.revision,
+        positionMs,
+      });
+    }
+    expect(app.check).toHaveBeenCalledTimes(checks);
+    await app.post({}, '/auth/logout');
+    app.controls.positionMs = 4_000;
+    expect(await events.next('position')).toBeNull();
+  });
+  it('should_suspend_clock_until_authorization_finishes_when_revision_changes', async () => {
+    //given
+    const app = await setup({ positionIntervalMs: 5, checkIntervalMs: 60_000 });
+    await app.post(app.body);
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    const access = deferred<Awaited<ReturnType<typeof app.check>>>();
+    app.check.mockReturnValueOnce(access.promise);
+    app.runs[0]!.state('playing');
+    app.controls.positionMs = 9_000;
+    let arrived = false;
+    const next = events.next('position').then((value) => {
+      arrived = true;
+      return value;
+    });
+    //when
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    //then
+    expect(arrived).toBe(false);
+    access.resolve({ status: 'rejected', code: 'FORBIDDEN' });
+    expect(await next).toBeNull();
+  });
+
   it('should_admit_once_and_report_lifecycle_when_start_and_stop_are_requested', async () => {
     //given
     const app = await setup();

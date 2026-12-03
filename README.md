@@ -149,8 +149,13 @@ WEB_ALLOW_INSECURE_HTTP=true
 
 Run `server:start` and `web:dev` in separate terminals and open `http://127.0.0.1:3000`.
 The page supports sign-in, server/channel selection, access refresh, and logout.
-Select a server and voice channel, join that channel in Discord, and use the play/stop controls.
-The page shows preparation, playback, cleanup, and connection status; closing it or signing out preserves music.
+Select a server and voice channel, join that channel in Discord, and use the play, pause/resume, and stop controls.
+The page shows preparation, playback, cleanup, connection status, and the bot's last confirmed audio position.
+Pause retains the current track and voice connection. A continuous pause is limited to ten minutes; source or permission failures may end it earlier.
+The position bar is read-only. Queue, seeking, visualizations, and a mini-player remain planned.
+Current Google Chrome and Microsoft Edge are the primary browser targets.
+Closing the page or signing out preserves music.
+The [pause and position procedure](docs/testing/player-pause-testing.md) (Russian) defines live acceptance.
 The [web playback procedure](docs/testing/web-playback-testing.md) (Russian) describes manual acceptance.
 Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
 The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.

@@ -19,6 +19,7 @@ import type { Readable } from 'node:stream';
 import type { PlaybackPort } from '../../core/port/playback-port.js';
 import type { PlaybackRequest } from '../../core/model/playback-request.js';
 import type { AudiusSource } from '../audius/audius-source.js';
+import { waitForPlaybackEnd } from '../music/playback-wait.js';
 import { transcodeMp3 } from '../audio/ffmpeg-opus.js';
 import type { OpusProcess } from '../audio/ffmpeg-opus.js';
 import { bounded, combineAbort, musicLimits, MusicPilotFailure } from '../music/pilot-control.js';
@@ -40,6 +41,21 @@ export interface MusicPlaybackOptions {
 
 export class MusicPlayback implements PlaybackPort {
   private used = false;
+  private currentPlayer: AudioPlayer | undefined;
+  private currentResource: AudioResource | undefined;
+  private lastPosition = 0;
+  pause(): boolean {
+    return this.currentPlayer?.pause(true) ?? false;
+  }
+  resume(): boolean {
+    return this.currentPlayer?.unpause() ?? false;
+  }
+  positionMs(): number {
+    const value = this.currentResource?.playbackDuration;
+    if (typeof value === 'number' && Number.isFinite(value))
+      this.lastPosition = Math.max(this.lastPosition, value);
+    return this.lastPosition;
+  }
   private releaseFailed = false;
   private playbackFailed = false;
   get cleanupIncomplete(): boolean {
@@ -141,8 +157,10 @@ export class MusicPlayback implements PlaybackPort {
         inputType: StreamType.OggOpus,
         inlineVolume: false,
       });
+      this.currentResource = resource;
       resource.playStream.on('error', fail);
       player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+      this.currentPlayer = player;
       player.on('error', fail);
       if (!connection.subscribe(player)) throw new MusicPilotFailure('voice subscription');
       player.play(resource);
@@ -152,11 +170,7 @@ export class MusicPlayback implements PlaybackPort {
         'audio start',
       );
       notify('playing');
-      await wait(
-        entersState(player, AudioPlayerStatus.Idle, signal),
-        (track.duration + 15) * 1_000,
-        'audio finish',
-      );
+      await waitForPlaybackEnd(player, signal, (track.duration + 15) * 1000);
       await wait(opus.completed, musicLimits.exit, 'FFmpeg completion');
       if (!resource.ended || Math.abs(resource.playbackDuration - track.duration * 1_000) > 3_000) {
         throw new MusicPilotFailure('full track consumption');
@@ -164,6 +178,9 @@ export class MusicPlayback implements PlaybackPort {
     } catch (cause: unknown) {
       failure ??= { cause: signal.aborted ? signal.reason : cause };
     } finally {
+      this.positionMs();
+      this.currentPlayer = undefined;
+      this.currentResource = undefined;
       this.playbackFailed = failure !== undefined;
       closing = true;
       notify('stopping');

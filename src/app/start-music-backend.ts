@@ -13,7 +13,12 @@ import { DiscordOAuth } from '../adapters/auth/discord-oauth.js';
 import { DiscordWebDirectory } from '../adapters/discord/web-directory.js';
 import { WebAuthRoutes } from '../adapters/http/web-auth-handler.js';
 import type { WebAuthOptions } from '../adapters/http/web-auth-handler.js';
-import { ReadPlayback, StartPlayback, StopPlayback } from '../core/use-case/control-playback.js';
+import {
+  ReadPlayback,
+  StartPlayback,
+  StopPlayback,
+  SetPlaybackPaused,
+} from '../core/use-case/control-playback.js';
 import { BackendFailure } from './backend-failure.js';
 import type { BackendConfig } from './backend-config.js';
 import { createHttpServer } from './create-http-server.js';
@@ -77,6 +82,10 @@ export async function startMusicBackend(
         assertMutation();
         return sessions.start(request);
       },
+      setPaused: (request) => {
+        assertMutation();
+        return sessions.setPaused(request);
+      },
       stop: (guildId, sessionId) => {
         assertMutation();
         return sessions.stop(guildId, sessionId);
@@ -86,6 +95,7 @@ export async function startMusicBackend(
       start: new StartPlayback(access, assertCurrent ? guarded : sessions),
       stop: new StopPlayback(access, assertCurrent ? guarded : sessions),
       read: new ReadPlayback(access, sessions),
+      pause: new SetPlaybackPaused(access, assertCurrent ? guarded : sessions),
     };
   };
   const commands = createCommands(lifecycle.signal);
@@ -101,6 +111,7 @@ export async function startMusicBackend(
           ...(dependencies.webAuth?.store ? { store: dependencies.webAuth.store } : {}),
           playback: {
             track: sessionTrack,
+            position: (guildId) => sessions.position(guildId),
             commands: createCommands,
             subscribe: (guildId, changed) => sessions.subscribe(guildId, changed),
           },

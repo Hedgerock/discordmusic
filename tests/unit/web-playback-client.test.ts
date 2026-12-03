@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  applyPosition,
+  setPlaybackPaused,
+  formatPlaybackTime,
   newerPlayback,
   parsePlayback,
   readPlayback,
@@ -15,6 +18,8 @@ const idle = {
   runtimeId,
   guildId: sessionRequest.guildId,
   revision: 0,
+  controlVersion: 0,
+  positionMs: 0,
   state: 'idle',
   sessionId: null,
   voiceChannelId: null,
@@ -33,6 +38,64 @@ const playing = {
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 describe('browser playback contract and ordering', () => {
   afterEach(() => vi.unstubAllGlobals());
+  it('should_apply_clock_only_to_current_playing_revision_when_frames_are_reordered', () => {
+    //given
+    const current = parsePlayback({ ...playing, positionMs: 4_000 });
+    const frame = {
+      runtimeId,
+      guildId: current.guildId,
+      sessionId,
+      revision: current.revision,
+      positionMs: 5_000,
+      private: 'ignored',
+    };
+    //when & then
+    expect(applyPosition(current, frame)).toEqual({ ...current, positionMs: 5_000 });
+    for (const change of [
+      { revision: 1 },
+      { sessionId: runtimeId },
+      { runtimeId: sessionId },
+      { guildId: '678901234567890123' },
+      { positionMs: 3_000 },
+    ])
+      expect(applyPosition(current, { ...frame, ...change })).toBe(current);
+    const paused = parsePlayback({ ...playing, state: 'paused', controlVersion: 1 });
+    expect(applyPosition(paused, frame)).toBe(paused);
+  });
+  it.each([-1, NaN, 1.5, 190_001])(
+    'should_reject_invalid_clock_when_position_is_%s',
+    (positionMs) => {
+      //given
+      const current = parsePlayback(playing);
+      //when & then
+      expect(() =>
+        applyPosition(current, {
+          runtimeId,
+          guildId: current.guildId,
+          sessionId,
+          revision: current.revision,
+          positionMs,
+        }),
+      ).toThrow();
+    },
+  );
+  it('should_send_one_versioned_desired_action_when_pause_response_is_lost', async () => {
+    //given
+    const sending = vi.fn().mockRejectedValue(new TypeError('lost'));
+    vi.stubGlobal('fetch', sending);
+    //when & then
+    await expect(
+      setPlaybackPaused(playing.guildId, sessionId, true, 3, 'csrf', new AbortController().signal),
+    ).rejects.toThrow('lost');
+    expect(sending).toHaveBeenCalledOnce();
+    expect(sending.mock.calls[0]![0]).toContain('/' + sessionId + '/pause');
+    expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
+      expectedControlVersion: 3,
+    });
+    expect(sending.mock.calls[0]![1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+    expect(formatPlaybackTime(65_999)).toBe('1:05');
+  });
+
   it('should_drop_private_fields_when_a_snapshot_is_decoded', () => {
     //given
     const incoming = {

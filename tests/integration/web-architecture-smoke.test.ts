@@ -8,7 +8,7 @@ import type { Browser, BrowserContext } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHttpServer } from '../../src/app/create-http-server.js';
 import { createBrowserOAuth } from '../support/browser-oauth.js';
-import { sessionRequest } from '../support/session-fixture.js';
+import { sessionTrack, sessionRequest } from '../support/session-fixture.js';
 import {
   browserDirectory,
   browserJavaScript,
@@ -58,7 +58,10 @@ describe('production web page through the actual HTTP adapter', () => {
     auth = await createBrowserOAuth(origin);
     process.env.PLAYWRIGHT_BROWSERS_PATH = browserDirectory;
     const { chromium } = await import('playwright');
-    browser = await chromium.launch({ headless: true });
+    const channel = process.env.WEB_TEST_BROWSER;
+    if (channel && !['chrome', 'msedge'].includes(channel))
+      throw new Error('Unsupported WEB_TEST_BROWSER.');
+    browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
     context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.route('**/*', async (route) => {
       if (new URL(route.request().url()).hostname === '127.0.0.1') await route.continue();
@@ -108,6 +111,31 @@ describe('production web page through the actual HTTP adapter', () => {
     await first.getByText('Трек воспроизводится', { exact: true }).waitFor();
     await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
     expect(auth!.playback.controls.starts).toBe(1);
+    auth!.playback.controls.positionMs = 26_000;
+    await first.locator('[data-testid=playback-position]', { hasText: /^0:26$/ }).waitFor();
+    const pauseButton = first.getByRole('button', { name: 'Пауза', exact: true });
+    await pauseButton.focus();
+    await first.keyboard.press('Space');
+    await first.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+    await second.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+    auth!.playback.controls.positionMs = 50_000;
+    await second.reload();
+    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await second
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    await second.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+    expect(await second.getByTestId('playback-position').textContent()).toBe('0:26');
+    expect(
+      await second
+        .getByRole('progressbar', { name: 'Позиция воспроизведения' })
+        .getAttribute('value'),
+    ).toBe('26000');
+    await second.getByRole('button', { name: 'Продолжить', exact: true }).click();
+    await first.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    await first.locator('[data-testid=playback-position]', { hasText: /^0:50$/ }).waitFor();
+    expect(auth!.playback.controls).toMatchObject({ starts: 1, stops: 0, pauses: 1, resumes: 1 });
     await mkdir(screenshotDirectory, { recursive: true });
     await first.screenshot({
       path: join(screenshotDirectory, 'playback-desktop.png'),
@@ -129,6 +157,74 @@ describe('production web page through the actual HTTP adapter', () => {
     expect(externalRequests).toEqual([]);
     await first.close();
     await second.close();
+  }, 20_000);
+
+  it('should_keep_full_long_metadata_and_accessible_controls_when_viewport_is_narrow', async () => {
+    //given
+    const title = 'Длинное название '.repeat(16).slice(0, 256);
+    const artist = 'ОченьДлинныйИсполнительБезПробелов'.repeat(10).slice(0, 256);
+    auth!.reset({ ...sessionTrack, title, artist });
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    const play = page.getByRole('button', { name: 'Включить трек', exact: true });
+    await play.waitFor();
+    //when & then
+    for (const width of [1440, 400, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.locator('.track-title').textContent()).toBe(title);
+      expect(await page.locator('.track-artist').textContent()).toBe(artist);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
+    await play.focus();
+    expect(await play.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('solid');
+    expect(await play.locator('svg').getAttribute('aria-hidden')).toBe('true');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await play.hover();
+    expect(await play.evaluate((element) => getComputedStyle(element).transform)).toBe('none');
+    await mkdir(screenshotDirectory, { recursive: true });
+    await page.screenshot({
+      path: join(screenshotDirectory, 'player-long-metadata.png'),
+      fullPage: true,
+    });
+    await page.close();
+  }, 20_000);
+
+  it('should_recover_confirmed_pause_without_repeating_command_when_response_is_lost', async () => {
+    //given
+    auth!.reset();
+    auth!.playback.controls.autoPlaying = true;
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    let commands = 0;
+    await page.route('**/playback/*/pause', async (route) => {
+      commands++;
+      await route.fetch();
+      await route.abort();
+    });
+    //when
+    await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+    //then
+    await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Продолжить', exact: true }).waitFor();
+    expect(commands).toBe(1);
+    expect(auth!.playback.controls.pauses).toBe(1);
+    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
+    await page.close();
   }, 20_000);
 
   it('should_read_state_without_replaying_command_when_start_response_is_lost', async () => {

@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { PlaybackSessionsPort } from '../../core/port/playback-sessions-port.js';
 import type {
   PlaybackSession,
+  PlaybackPosition,
+  PauseSessionRequest,
+  PauseSessionResult,
   SessionError,
   SessionTrack,
   StartSessionRequest,
@@ -25,16 +28,25 @@ export interface SessionOutcome {
   readonly error?: SessionError;
   readonly cause?: unknown;
 }
+export interface SessionPlayerControl {
+  pause(): boolean;
+  resume(): boolean;
+  positionMs(): number;
+}
 export type SessionRunner = (
   request: StartSessionRequest,
   signal: AbortSignal,
   state: (value: 'playing' | 'stopping') => void,
+  attach?: (control: SessionPlayerControl) => void,
 ) => Promise<SessionOutcome>;
 interface Entry {
   snapshot: PlaybackSession;
   controller: AbortController;
   task: Promise<void>;
   finalized: boolean;
+  control?: SessionPlayerControl;
+  position: number;
+  lastControl?: { version: number; paused: boolean };
   cause?: unknown;
 }
 interface CachedCommand {
@@ -105,20 +117,52 @@ export class PlaybackSessions implements PlaybackSessionsPort {
   }
   read(guildId: string): PlaybackSession | undefined {
     if (!this.guilds.has(guildId)) return undefined;
-    return (
-      this.entries.get(guildId)?.snapshot ??
-      Object.freeze({
-        runtimeId: this.runtimeId,
-        guildId,
-        revision: 0,
-        state: 'idle',
-        sessionId: null,
-        voiceChannelId: null,
-        track: null,
-        error: null,
-        cleanupComplete: null,
-      })
-    );
+    const entry = this.entries.get(guildId);
+    if (entry) {
+      const positionMs = this.sample(entry);
+      return positionMs === entry.snapshot.positionMs
+        ? entry.snapshot
+        : Object.freeze({ ...entry.snapshot, positionMs });
+    }
+    return Object.freeze({
+      runtimeId: this.runtimeId,
+      guildId,
+      revision: 0,
+      controlVersion: 0,
+      positionMs: 0,
+      state: 'idle',
+      sessionId: null,
+      voiceChannelId: null,
+      track: null,
+      error: null,
+      cleanupComplete: null,
+    });
+  }
+  private sample(entry: Entry): number {
+    if (!entry.finalized && entry.snapshot.state !== 'paused') {
+      try {
+        const value = entry.control?.positionMs();
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+          entry.position = Math.max(
+            entry.position,
+            Math.min(entry.snapshot.track!.durationSeconds * 1000, Math.floor(value)),
+          );
+      } catch {
+        /* A clock sample cannot fail the music task. */
+      }
+    }
+    return entry.position;
+  }
+  position(guildId: string): PlaybackPosition | undefined {
+    const snapshot = this.read(guildId);
+    if (!snapshot) return;
+    return Object.freeze({
+      runtimeId: snapshot.runtimeId,
+      guildId,
+      revision: snapshot.revision,
+      sessionId: snapshot.sessionId,
+      positionMs: snapshot.positionMs,
+    });
   }
   start(request: StartSessionRequest): StartSessionResult {
     if (!this.guilds.has(request.guildId)) return { status: 'rejected', code: 'GUILD_UNAVAILABLE' };
@@ -152,6 +196,8 @@ export class PlaybackSessions implements PlaybackSessionsPort {
         runtimeId: this.runtimeId,
         guildId: request.guildId,
         revision: (previous?.snapshot.revision ?? 0) + 1,
+        controlVersion: 0,
+        positionMs: 0,
         state: 'starting',
         sessionId,
         voiceChannelId: request.voiceChannelId,
@@ -162,6 +208,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       controller: new AbortController(),
       task: Promise.resolve(),
       finalized: false,
+      position: 0,
     };
     // No await between admission, reservation and task registration.
     this.entries.set(request.guildId, entry);
@@ -169,11 +216,19 @@ export class PlaybackSessions implements PlaybackSessionsPort {
     this.commands.set(key, { request: acceptedRequest, result, expires: now + 600_000 });
     entry.task = Promise.resolve()
       .then(() =>
-        this.options.run(acceptedRequest, entry.controller.signal, (state) => {
-          if (entry.finalized || this.entries.get(request.guildId) !== entry) return;
-          if (state === 'playing' && entry.snapshot.state !== 'starting') return;
-          this.change(entry, { state });
-        }),
+        this.options.run(
+          acceptedRequest,
+          entry.controller.signal,
+          (state) => {
+            if (entry.finalized || this.entries.get(request.guildId) !== entry) return;
+            if (state === 'playing' && entry.snapshot.state !== 'starting') return;
+            this.change(entry, { state });
+          },
+          (control) => {
+            if (!entry.finalized && this.entries.get(request.guildId) === entry)
+              entry.control = control;
+          },
+        ),
       )
       .then(
         (outcome) => this.finish(entry, outcome),
@@ -191,6 +246,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
   private change(entry: Entry, change: Partial<PlaybackSession>) {
     entry.snapshot = Object.freeze({
       ...entry.snapshot,
+      positionMs: this.sample(entry),
       ...change,
       revision: entry.snapshot.revision + 1,
     });
@@ -198,6 +254,9 @@ export class PlaybackSessions implements PlaybackSessionsPort {
   }
   private finish(entry: Entry, result: SessionOutcome) {
     if (entry.finalized) return;
+    this.sample(entry);
+    if (result.outcome === 'completed' && result.cleanupComplete)
+      entry.position = entry.snapshot.track!.durationSeconds * 1000;
     entry.finalized = true;
     entry.cause = result.cause;
     const failed = result.outcome === 'failed' || !result.cleanupComplete;
@@ -211,6 +270,47 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       error,
       cleanupComplete: result.cleanupComplete,
     });
+    delete entry.control;
+  }
+  setPaused(request: PauseSessionRequest): PauseSessionResult {
+    const entry = this.entries.get(request.guildId);
+    if (!entry || entry.snapshot.sessionId !== request.sessionId)
+      return { status: 'rejected', code: 'STALE_SESSION' };
+    if (this.closing || !this.options.isReady())
+      return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
+    if (entry.snapshot.cleanupComplete === false)
+      return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    const desired = request.paused ? 'paused' : 'playing';
+    if (entry.finalized || !['playing', 'paused'].includes(entry.snapshot.state) || !entry.control)
+      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    if (request.expectedControlVersion !== entry.snapshot.controlVersion) {
+      if (
+        entry.lastControl?.version === request.expectedControlVersion &&
+        entry.lastControl.paused === request.paused &&
+        entry.snapshot.state === desired
+      )
+        return { status: 'unchanged', snapshot: this.read(request.guildId)! };
+      return { status: 'rejected', code: 'STALE_CONTROL' };
+    }
+    if (entry.snapshot.state === desired)
+      return { status: 'unchanged', snapshot: this.read(request.guildId)! };
+    let accepted = false;
+    try {
+      accepted = request.paused ? entry.control.pause() : entry.control.resume();
+    } catch {
+      /* A failed control does not claim a state change. */
+    }
+    if (
+      !accepted ||
+      entry.finalized ||
+      !['playing', 'paused'].includes(entry.snapshot.state) ||
+      entry.snapshot.controlVersion !== request.expectedControlVersion ||
+      this.entries.get(request.guildId) !== entry
+    )
+      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    entry.lastControl = { version: request.expectedControlVersion, paused: request.paused };
+    this.change(entry, { state: desired, controlVersion: entry.snapshot.controlVersion + 1 });
+    return { status: 'applied', snapshot: this.read(request.guildId)! };
   }
   stop(guildId: string, sessionId: string): StopSessionResult {
     const entry = this.entries.get(guildId);

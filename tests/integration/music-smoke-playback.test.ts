@@ -53,6 +53,14 @@ function setup() {
     play: vi.fn(() => {
       player.move(AudioPlayerStatus.Buffering);
     }),
+    pause: vi.fn(() => {
+      player.move(AudioPlayerStatus.Paused);
+      return true;
+    }),
+    unpause: vi.fn(() => {
+      player.move(AudioPlayerStatus.Playing);
+      return true;
+    }),
     stop: vi.fn(() => {
       player.move(AudioPlayerStatus.Idle);
       return true;
@@ -122,6 +130,46 @@ async function ready(context: ReturnType<typeof setup>) {
 }
 
 describe('one complete music playback through the core boundary', () => {
+  it('should_keep_audio_resource_connection_and_attribution_when_paused_then_resumed', async () => {
+    //given
+    const context = setup();
+    const result = context.execute();
+    await ready(context);
+    context.resource.playbackDuration = 12_000;
+    //when
+    expect(context.port.pause()).toBe(true);
+    expect(context.port.positionMs()).toBe(12_000);
+    //then
+    expect(context.player.pause).toHaveBeenCalledWith(true);
+    expect(context.connection.destroy).not.toHaveBeenCalled();
+    expect(context.message.close).not.toHaveBeenCalled();
+    expect(context.port.resume()).toBe(true);
+    expect(createAudioPlayer).toHaveBeenCalledOnce();
+    expect(createAudioResource).toHaveBeenCalledOnce();
+    expect(context.source.open).toHaveBeenCalledOnce();
+    context.resource.playbackDuration = 190_000;
+    context.player.move(AudioPlayerStatus.Idle);
+    expect(await result).toEqual({ status: 'accepted' });
+    expect(context.message.close).toHaveBeenCalledOnce();
+    expect(context.connection.destroy).toHaveBeenCalledOnce();
+    expect(context.port.pause()).toBe(false);
+  });
+  it('should_release_audio_and_attribution_when_cancelled_during_pause', async () => {
+    //given
+    const context = setup();
+    const result = context.execute();
+    await ready(context);
+    context.port.pause();
+    //when
+    context.abort.abort(new Error('cancel during pause'));
+    //then
+    expect(await result).toMatchObject({ status: 'failed' });
+    expect(context.player.stop).toHaveBeenCalledOnce();
+    expect(context.message.close).toHaveBeenCalledOnce();
+    expect(context.connection.destroy).toHaveBeenCalledOnce();
+    expect(context.opus.close).toHaveBeenCalledOnce();
+  });
+
   it('should_bound_ffmpeg_completion_when_idle_arrives_but_process_does_not_exit', async () => {
     //given
     vi.useFakeTimers();

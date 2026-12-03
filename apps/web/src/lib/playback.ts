@@ -6,11 +6,13 @@ export interface BrowserTrack {
   readonly attribution: string;
 }
 export type PlaybackState =
-  'idle' | 'starting' | 'playing' | 'stopping' | 'completed' | 'stopped' | 'failed';
+  'idle' | 'starting' | 'playing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'failed';
 export interface BrowserPlayback {
   readonly runtimeId: string;
   readonly guildId: string;
   readonly revision: number;
+  readonly controlVersion: number;
+  readonly positionMs: number;
   readonly state: PlaybackState;
   readonly sessionId: string | null;
   readonly voiceChannelId: string | null;
@@ -39,6 +41,7 @@ const errorCodes = new Set([
   'VOICE_ACCESS_REVOKED',
   'SERVER_MUTED',
   'SOURCE_UNAVAILABLE',
+  'PAUSE_EXPIRED',
   'PLAYBACK_FAILED',
   'DISCORD_UNAVAILABLE',
   'CLEANUP_INCOMPLETE',
@@ -71,9 +74,20 @@ export function parsePlayback(value: unknown): BrowserPlayback {
     !id(value.guildId) ||
     !Number.isSafeInteger(value.revision) ||
     (value.revision as number) < 0 ||
-    !['idle', 'starting', 'playing', 'stopping', 'completed', 'stopped', 'failed'].includes(
-      value.state as string,
-    )
+    !Number.isSafeInteger(value.controlVersion) ||
+    (value.controlVersion as number) < 0 ||
+    !Number.isSafeInteger(value.positionMs) ||
+    (value.positionMs as number) < 0 ||
+    ![
+      'idle',
+      'starting',
+      'playing',
+      'paused',
+      'stopping',
+      'completed',
+      'stopped',
+      'failed',
+    ].includes(value.state as string)
   )
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
   const idle = value.state === 'idle';
@@ -83,7 +97,9 @@ export function parsePlayback(value: unknown): BrowserPlayback {
       ? value.revision !== 0 ||
         value.sessionId !== null ||
         value.voiceChannelId !== null ||
-        value.track !== null
+        value.track !== null ||
+        value.positionMs !== 0 ||
+        value.controlVersion !== 0
       : !uuid(value.sessionId) || !id(value.voiceChannelId)
   )
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
@@ -99,14 +115,19 @@ export function parsePlayback(value: unknown): BrowserPlayback {
       throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
     failure = { code: value.error.code as string, message: value.error.message };
   } else if (value.error !== null) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const currentTrack = idle ? null : track(value.track);
+  if (currentTrack && (value.positionMs as number) > currentTrack.durationSeconds * 1000)
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
   return {
     runtimeId: value.runtimeId,
     guildId: value.guildId,
     revision: value.revision as number,
+    positionMs: value.positionMs as number,
+    controlVersion: value.controlVersion as number,
     state: value.state as PlaybackState,
     sessionId: value.sessionId as string | null,
     voiceChannelId: value.voiceChannelId as string | null,
-    track: idle ? null : track(value.track),
+    track: currentTrack,
     error: failure,
     cleanupComplete: value.cleanupComplete as boolean | null,
   };
@@ -121,6 +142,39 @@ export function newerPlayback(
     incoming.revision > previous.revision
     ? incoming
     : previous;
+}
+export function applyPosition(
+  previous: BrowserPlayback | null,
+  value: unknown,
+): BrowserPlayback | null {
+  if (
+    !object(value) ||
+    !uuid(value.runtimeId) ||
+    !id(value.guildId) ||
+    !uuid(value.sessionId) ||
+    !Number.isSafeInteger(value.revision) ||
+    (value.revision as number) < 0 ||
+    !Number.isSafeInteger(value.positionMs) ||
+    (value.positionMs as number) < 0
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  if (
+    !previous ||
+    previous.runtimeId !== value.runtimeId ||
+    previous.guildId !== value.guildId ||
+    previous.sessionId !== value.sessionId ||
+    previous.revision !== value.revision
+  )
+    return previous;
+  if (!previous.track || (value.positionMs as number) > previous.track.durationSeconds * 1000)
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  if (previous.state !== 'playing' || (value.positionMs as number) <= previous.positionMs)
+    return previous;
+  return { ...previous, positionMs: value.positionMs as number };
+}
+export function formatPlaybackTime(milliseconds: number): string {
+  const seconds = Math.floor(milliseconds / 1000);
+  return String(Math.floor(seconds / 60)) + ':' + String(seconds % 60).padStart(2, '0');
 }
 async function request(
   path: string,
@@ -205,6 +259,34 @@ export async function stopPlayback(
   if (snapshot.guildId !== guildId || snapshot.sessionId !== sessionId)
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
 }
+export async function setPlaybackPaused(
+  guildId: string,
+  sessionId: string,
+  paused: boolean,
+  expectedControlVersion: number,
+  csrfToken: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await request(
+    `/api/guilds/${guildId}/playback/${sessionId}/${paused ? 'pause' : 'resume'}`,
+    signal,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({ expectedControlVersion }),
+    },
+  );
+  const value: unknown = await response.json();
+  if (response.status !== 200 || !object(value))
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const snapshot = parsePlayback(value.snapshot);
+  if (
+    snapshot.guildId !== guildId ||
+    snapshot.sessionId !== sessionId ||
+    snapshot.state !== (paused ? 'paused' : 'playing')
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+}
 export const playbackError = (code: string): string =>
   ({
     NOT_IN_VOICE_CHANNEL: 'Для управления войдите в голосовой канал воспроизведения.',
@@ -213,6 +295,9 @@ export const playbackError = (code: string): string =>
     BOT_PERMISSIONS: 'Боту не хватает прав на голосовой или текстовый канал.',
     PLAYBACK_BUSY: 'На сервере уже выполняется музыкальный сеанс.',
     STALE_SESSION: 'Сеанс уже изменился. Состояние будет обновлено.',
+    STALE_CONTROL: 'Управление изменилось в другой вкладке. Состояние будет обновлено.',
+    PLAYBACK_NOT_READY: 'Сейчас действие недоступно. Состояние будет обновлено.',
+    PAUSE_EXPIRED: 'Сеанс завершён после 10 минут непрерывной паузы.',
     CLEANUP_INCOMPLETE: 'Завершение сеанса не подтверждено. Нужна проверка backend.',
     VOICE_ACCESS_REVOKED: 'Воспроизведение завершено после потери голосовых разрешений.',
     SERVER_MUTED: 'Бот заглушён на сервере. Воспроизведение завершено.',

@@ -18,7 +18,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
     guildId: string,
     actorId: string,
     voiceChannelId: string | null,
-    action: 'start' | 'stop' | 'read',
+    action: 'start' | 'stop' | 'read' | 'pause',
   ): Promise<PlaybackAccess> {
     if (!this.isReady() || this.signal.aborted)
       return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };

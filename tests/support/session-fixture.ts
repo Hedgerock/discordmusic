@@ -32,10 +32,11 @@ export function controlledRunner() {
     signal: AbortSignal;
     state: Parameters<SessionRunner>[2];
     result: ReturnType<typeof deferred<SessionOutcome>>;
+    attach: Parameters<SessionRunner>[3];
   }[] = [];
-  const run = vi.fn<SessionRunner>((request, signal, state) => {
+  const run = vi.fn<SessionRunner>((request, signal, state, attach) => {
     const result = deferred<SessionOutcome>();
-    runs.push({ request, signal, state, result });
+    runs.push({ request, signal, state, result, attach });
     return result.promise;
   });
   return { run, runs };

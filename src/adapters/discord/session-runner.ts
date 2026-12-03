@@ -23,6 +23,8 @@ function publicFailure(cause: unknown): SessionError {
   if (cause instanceof SessionUnavailable)
     return { code: 'DISCORD_UNAVAILABLE', message: 'Discord runtime is unavailable.' };
   if (cause instanceof MusicPilotFailure) {
+    if (cause.phase === 'pause (timeout)')
+      return { code: 'PAUSE_EXPIRED', message: 'Maximum continuous pause exceeded.' };
     if (cause.phase === 'voice playback muted')
       return { code: 'SERVER_MUTED', message: 'The bot was muted by the server.' };
     if (cause.phase.startsWith('voice channel permissions'))
@@ -41,7 +43,7 @@ export function createDiscordSessionRunner(
     readonly verify?: typeof verifyFfmpeg;
   },
 ): SessionRunner {
-  return async (request, parent, onState) => {
+  return async (request, parent, onState, attach) => {
     const { controller, unlink } = combineAbort(parent);
     let player: MusicPlayback | undefined;
     let unwatch = () => {};
@@ -75,6 +77,11 @@ export function createDiscordSessionRunner(
         signal: controller.signal,
         onState,
         announce: (signal) => publishAttribution(client, guild.textChannelId, signal),
+      });
+      attach?.({
+        pause: () => player!.pause(),
+        resume: () => player!.resume(),
+        positionMs: () => player!.positionMs(),
       });
       await player.requestPlayback(request);
       controller.signal.throwIfAborted();
