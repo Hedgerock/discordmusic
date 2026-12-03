@@ -10,7 +10,8 @@ export const ffmpegSha256 = 'ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb6473
 export async function verifyFfmpeg(path: string): Promise<void> {
   const hash = createHash('sha256');
   try {
-    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+    for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 }))
+      hash.update(chunk as Buffer);
   } catch (cause: unknown) {
     throw new MusicPilotFailure('FFmpeg installation (run setup:ffmpeg)', { cause });
   }

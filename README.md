@@ -20,7 +20,11 @@ The [music test report](docs/testing/results/2026-12-02-audius-live-smoke.md) (R
 ADR-0006 selects a Next.js web panel as the primary control interface, backed by a persistent Node.js bot service.
 A Next.js workspace and responsive connection-status page are implemented with a real Node.js `/api/health` adapter.
 The production browser smoke test covers the proxy, readiness changes, connection loss, recovery, and private build markers.
-Discord sign-in, the persistent Discord runtime, playback controls, and live session updates remain planned.
+A persistent Discord backend and per-server sessions now provide internal start, stop, and state use cases.
+Offline tests cover concurrent admission, request deduplication, targeted cancellation, cleanup failures, and Gateway recovery.
+The owner confirmed runtime readiness, shutdown, full first-track playback, a three-second second session, attribution cleanup, and exit code 0.
+The [runtime acceptance report](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md) (Russian) records these checks and the observed initial audio delay.
+Discord sign-in, browser playback controls, and live page updates remain planned.
 The first web scenario will provide play and stop controls for the approved track on a configured test server.
 Search, queues, playlists, and broader music service integrations remain planned.
 
@@ -96,6 +100,31 @@ The [web smoke guide](docs/testing/web-architecture-smoke-testing.md) (Russian) 
 `build` builds both applications; `build:server` and `build:web` build them independently.
 A production web preview uses `build:web` followed by `web:start`; its API origin is selected at build time.
 
+## Run the persistent backend
+
+Populate the existing local `.env` with `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, and `DISCORD_TEXT_CHANNEL_ID`.
+`SERVER_PORT` defaults to `3001`; the backend binds to `127.0.0.1`.
+Stop `http:smoke` before starting this service on the same port.
+
+```powershell
+npm.cmd run server:start
+```
+
+`/api/health` returns `200` while the Discord runtime is ready and `503` while unavailable.
+The existing page can display this readiness. Playback routes and buttons are not implemented yet.
+Ctrl+C requests session cleanup and closes the HTTP server and Discord client.
+
+The explicit two-session diagnostic uses the same client for a complete track and a second playback stopped after three seconds.
+Stop the persistent service first, set `DISCORD_TEST_USER_ID` to the listener's own Discord user ID,
+and join `DISCORD_VOICE_CHANNEL_ID` with that account.
+
+```powershell
+npm.cmd run session:smoke
+```
+
+The [persistent runtime test guide](docs/testing/persistent-runtime-testing.md) (Russian) defines the live acceptance checks.
+The diagnostic checks real membership and channel permissions; it is a local command, not an unauthenticated HTTP playback route.
+
 ## Run the voice smoke test
 
 Follow the [voice test guide](docs/testing/discord-voice-smoke-testing.md) (Russian) to install the bot
@@ -133,6 +162,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Local development](docs/development.md) — internal documentation in Russian.
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
-- [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation is pending.
+- [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation status is recorded per stage.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).

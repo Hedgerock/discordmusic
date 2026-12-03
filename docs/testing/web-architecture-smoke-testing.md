@@ -4,7 +4,9 @@
 
 По [ADR-0006](../decisions/records/ADR-0006-web-control-and-bot-runtime.md) добавлены workspace `apps/web`, отдельная сборка Next.js и инфраструктурный HTTP-адаптер.
 Страница проверяет доступность через тот же origin и Next.js rewrite, отображает готовность, неготовность и ошибку соединения, поддерживает повторную проверку.
-Авторизация, постоянный Discord-клиент, управление музыкой и SSE ещё не реализованы.
+Архитектурный `http:smoke` не создаёт Discord-клиент.
+Постоянный backend и внутренние сеансы реализованы отдельно и проверяются по [процедуре runtime](persistent-runtime-testing.md).
+Авторизация, музыкальные HTTP-команды и SSE ещё не реализованы.
 
 `src/adapters/http/health-handler.ts` принимает `ReadinessProbe` и обслуживает только `GET`/`HEAD /api/health`.
 `src/app/create-http-server.ts` собирает настоящий Node.js HTTP-сервер; инфраструктурная готовность не добавляет модели в музыкальное ядро.

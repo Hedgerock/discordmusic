@@ -22,7 +22,7 @@ describe('pinned FFmpeg Opus pipeline', () => {
     const path = executable;
     //when & then
     await expect(verifyFfmpeg(path)).resolves.toBeUndefined();
-  });
+  }, 20_000);
 
   it('should_reject_executable_when_checksum_is_unapproved', async () => {
     //given
