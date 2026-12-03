@@ -11,6 +11,9 @@
 
 ### Added
 
+- ADR-0011 and a planned queue/history contract covering one shared voice connection, per-item cleanup, versioned mutations, previous/next behavior, and pause-preserving transitions.
+- A staged queue verification plan, bounded SSE delivery requirements, and keyboard-accessible reorder design; queue runtime and routes remain unimplemented.
+
 - Owner-confirmed pause/resume and playback-position acceptance, recorded separately from the initial automated run.
 
 - Versioned, authenticated pause/resume commands that retain the active audio resource, voice connection, and attribution.

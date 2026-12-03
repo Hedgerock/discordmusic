@@ -14,5 +14,5 @@
 | ADR-0007 | [Безопасное проксирование OAuth callback](records/ADR-0007-safe-oauth-callback-proxy.md)                  |
 | ADR-0008 | [Ограниченное управление воспроизведением через HTTP и SSE](records/ADR-0008-bounded-web-playback.md)     |
 | ADR-0009 | [Представления плеера, очередь и мини-окно](records/ADR-0009-player-views-queue-and-mini-window.md)       |
-
-| ADR-0010 | [Пауза и серверная позиция воспроизведения](records/ADR-0010-pause-and-server-position.md) |
+| ADR-0010 | [Пауза и серверная позиция воспроизведения](records/ADR-0010-pause-and-server-position.md)                |
+| ADR-0011 | [Очередь и история в одном голосовом сеансе](records/ADR-0011-playback-queue-and-history.md)              |

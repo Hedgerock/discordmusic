@@ -198,5 +198,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
 - [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation status is recorded per stage.
+- [Planned queue and history contract](docs/contracts/playback-queue-api.md) and [verification plan](docs/testing/playback-queue-testing.md) — internal design in Russian; queue runtime and routes are not implemented yet.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).
