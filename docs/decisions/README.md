@@ -16,3 +16,4 @@
 | ADR-0009 | [Представления плеера, очередь и мини-окно](records/ADR-0009-player-views-queue-and-mini-window.md)       |
 | ADR-0010 | [Пауза и серверная позиция воспроизведения](records/ADR-0010-pause-and-server-position.md)                |
 | ADR-0011 | [Очередь и история в одном голосовом сеансе](records/ADR-0011-playback-queue-and-history.md)              |
+| ADR-0012 | [Визуализация по серверным аудиопризнакам](records/ADR-0012-audio-reactive-visualization.md)              |

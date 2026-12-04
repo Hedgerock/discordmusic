@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Technical documentation now uses shorter sections and neutral verification language; the roadmap and latest queue review separate current state, evidence, and open checks.
+
 - Page activation now rechecks only the local web session, coalesces overlapping activation events, and preserves the selected server/channel and player subscription for unchanged sessions.
 - Failed channel lists offer a targeted retry; changed sessions trigger fresh catalog loading, and stale activation responses cannot restore a signed-out user.
 
@@ -23,7 +25,10 @@
 
 ### Added
 
-- Owner-confirmed page activation recovery, live permission revocation and explicit restart checks, Microsoft Edge interface verification, and successful full checks/build, recorded separately from pending queue navigation acceptance.
+- ADR-0012, a planned audio-feature SSE contract, and staged verification for real audio analysis, a WebGL2 tunnel, and a Canvas 2D spectrum.
+- A local Windows/Node.js/FFmpeg probe confirmed simultaneous Opus and PCM outputs; analysis, delivery, and rendering remain unimplemented.
+
+- Confirmed live page activation recovery, live permission revocation and explicit restart checks, Microsoft Edge interface verification, and successful full checks/build, recorded separately from pending queue navigation acceptance.
 
 - Persistent per-server web queues with bounded history, distinct occurrence IDs, versioned add/remove/reorder/next/previous commands, and one shared start/queue receipt cache.
 - Manual audio navigation in one voice connection, cleanup before each successor, pause-preserving resource preparation, and a continuous ten-minute queue pause deadline.
@@ -31,7 +36,7 @@
 - Accessible SVG queue controls, pointer and keyboard reorder, long-metadata disclosure, shared-tab recovery, and offline HTTP/audio/browser regression coverage.
 - A live web queue acceptance procedure; automated checks do not establish Discord audibility or live browser acceptance.
 
-- Owner-confirmed queue architecture acceptance: one shared voice connection, successful two-item smoke execution, and the agreed verification procedure, recorded separately from the initial automated run.
+- Confirmed live queue architecture acceptance: one shared voice connection, successful two-item smoke execution, and the agreed verification procedure, recorded separately from the initial automated run.
 
 - A pure bounded queue model, per-occurrence IDs, history navigation, independent queue/control versions, immutable snapshots, and a full-lifecycle diagnostic port.
 - Shared connection/player ownership for sequential music resources, cleanup before the next source, and a separate `queue:smoke` diagnostic with two approved-track occurrences.
@@ -40,7 +45,7 @@
 - ADR-0011 and a planned queue/history contract covering one shared voice connection, per-item cleanup, versioned mutations, previous/next behavior, and pause-preserving transitions.
 - A staged queue verification plan, bounded SSE delivery requirements, and keyboard-accessible reorder design.
 
-- Owner-confirmed pause/resume and playback-position acceptance, recorded separately from the initial automated run.
+- Confirmed live pause/resume and playback-position acceptance, recorded separately from the initial automated run.
 
 - Versioned, authenticated pause/resume commands that retain the active audio resource, voice connection, and attribution.
 - A consumed-audio clock in snapshots and bounded SSE position frames without a Discord authorization request per tick.
@@ -52,7 +57,7 @@
 - ADR-0009 and a target player design covering ordinary/tunnel views, accessible SVG controls, color options, queue/history, and optional Document Picture-in-Picture.
 - A design validation plan distinguishing the interactive demonstration from future backend and real window behavior.
 
-- Owner-confirmed web playback acceptance and successful checks, recorded separately from the initial automated run.
+- Confirmed live web playback acceptance and successful checks, recorded separately from the initial automated run.
 - Authenticated approved-track catalog, playback snapshots, start/stop commands, and bounded SSE subscriptions over the existing persistent backend.
 - Fresh action checks, a final session/cancellation guard before mutation, strict request validation, and per-user/per-server command limits.
 - A web playback panel with attribution, preparation and cleanup states, shared tab updates, and state recovery without replaying uncertain commands.
@@ -63,28 +68,28 @@
 - A sign-in panel with account, server/channel selection, access refresh, consent failure, session expiry, and logout states.
 - ADR-0007 selecting a guarded Next.js callback relay that keeps authorization codes out of proxy-failure and development request logs.
 - Unit, HTTP, SDK, and real Next.js/Chromium coverage with a substitute provider.
-- Owner-confirmed live Discord OAuth acceptance and successful full checks and build, recorded in a separate acceptance report.
+- Confirmed live live Discord OAuth acceptance and successful full checks and build, recorded in a separate acceptance report.
 
 - A persistent Node.js backend with one Discord client, real runtime readiness, graceful shutdown, and a separate `server:start` command.
 - Platform-independent start, stop, and read use cases with fresh Discord member, voice-channel, and permission checks.
 - Bounded per-server playback sessions, immutable state snapshots, ten-minute request deduplication, and cleanup-aware admission.
 - Session-specific cancellation, Gateway loss handling, independent guild failures, and explicit playback starts after recovery without automatic replay.
 - A two-session `session:smoke` diagnostic and offline unit/integration coverage.
-- Owner-confirmed persistent runtime acceptance: readiness, shutdown, complete first playback, targeted second-session stop, attribution cleanup, successful full checks and build.
+- Confirmed live persistent runtime acceptance: readiness, shutdown, complete first playback, targeted second-session stop, attribution cleanup, successful full checks and build.
 - An acceptance report recording the observed initial audio delay and keeping startup timing diagnostics as a separate follow-up.
 
 - A pinned Next.js 16.5 / React 19.3 workspace with a responsive connection-status page and same-origin API proxy.
 - A real Node.js HTTP readiness adapter and a separate local `http:smoke` entry point without Discord startup.
 - Independent server/web builds and type checks, frontend import boundary checks, and production Chromium tests using isolated builds without local environment files.
-- Explicit project-local browser setup, dependency documentation, and verification reports separating Codex environment limitations from owner-confirmed standard workspace installation.
-- Owner-confirmed acceptance of browser setup, the full check, local readiness behavior, and pre-commit review of the web architecture foundation.
+- Explicit project-local browser setup, dependency documentation, and verification reports separating Codex environment limitations from verified standard workspace installation.
+- Confirmed live acceptance of browser setup, the full check, local readiness behavior, and pre-commit review of the web architecture foundation.
 
 - ADR-0006 selecting a Next.js control panel, Discord OAuth sign-in, and a persistent Node.js backend with one playback session per server.
 - Planned HTTP and SSE contracts, user authorization rules, scoped command deduplication, and Given/When/Then acceptance scenarios for the first web-controlled track.
 - A staged roadmap for architecture verification, persistent playback, sign-in, and browser controls; browser playback controls remain planned.
 
 - ADR-0005 defining runtime permission behavior, unit and integration regression tests, and manual revocation acceptance scenarios.
-- An owner-confirmed music smoke report covering full-track audibility, attribution cleanup, voice-access cancellation with exit code 1, successful completion with exit code 0, and successful playback after permissions were restored.
+- A live-verified music smoke report covering full-track audibility, attribution cleanup, voice-access cancellation with exit code 1, successful completion with exit code 0, and successful playback after permissions were restored.
 
 - An explicit Audius music smoke command for the approved Purrple Cat track “Secret of the Forest”.
 - Fresh track admission checks, bounded HTTPS streaming, temporary Discord attribution, and a piped MP3-to-Ogg/Opus FFmpeg process.
@@ -100,7 +105,7 @@
 - Local environment validation, voice-channel permission checks, bounded lifecycle waits, cancellation, and cleanup with preserved primary failures.
 - Unit and integration checks for configuration, controlled SDK transitions and failures, compiled startup, real Opus demuxing, and native DAVE initialization.
 - Local configuration example and live voice test instructions.
-- An owner-confirmed live voice smoke report covering audibility, automatic disconnection, successful exit code 0, permission-denial failure, and successful playback after permissions were restored.
+- A live-verified live voice smoke report covering audibility, automatic disconnection, successful exit code 0, permission-denial failure, and successful playback after permissions were restored.
 
 - Initial project README and a summary of planned capabilities.
 - Development workflow covering collaboration, patches, architecture decisions, documentation, testing, and commits.

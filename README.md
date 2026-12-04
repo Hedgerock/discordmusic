@@ -4,36 +4,22 @@ A Discord bot project for shared music listening in voice channels on public and
 
 ## Status
 
-A development entry point, a TypeScript build, and automated development checks are available.
-The core playback request boundary and its automated checks are implemented.
-The entry point prints a diagnostic message and exits.
-An explicit one-shot Discord voice smoke command is implemented with a bundled synthetic Ogg/Opus fixture.
-Automated checks pass without a token or Discord connection.
-The owner confirmed live audibility, automatic disconnection, and exit code 0 on a test server.
-The owner also confirmed the permission-denial failure and successful playback after access was restored.
-The [manual test report](docs/testing/results/2026-12-02-discord-voice-smoke.md) (Russian) records the observations and their limits.
-An explicit Audius music pilot is implemented for one approved track: Purrple Cat — “Secret of the Forest”.
-The owner confirmed full-track audibility, attribution cleanup, and exit code 0 in Discord.
-The owner also confirmed voice-access cancellation, continued playback after SendMessages revocation,
-rejection of a new request without text permissions, and successful playback after access was restored.
-The [music test report](docs/testing/results/2026-12-02-audius-live-smoke.md) (Russian) records the accepted pilot scenarios and evidence limits.
-ADR-0006 selects a Next.js web panel as the primary control interface, backed by a persistent Node.js bot service.
-A Next.js workspace and responsive connection-status page are implemented with a real Node.js `/api/health` adapter.
-The production browser smoke test covers the proxy, readiness changes, connection loss, recovery, and private build markers.
-A persistent Discord backend and per-server sessions now provide internal start, stop, and state use cases.
-Offline tests cover concurrent admission, request deduplication, targeted cancellation, cleanup failures, and Gateway recovery.
-The owner confirmed runtime readiness, shutdown, full first-track playback, a three-second second session, attribution cleanup, and exit code 0.
-The [runtime acceptance report](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md) (Russian) records these checks and the observed initial audio delay.
-Discord OAuth sign-in, opaque cookie sessions, logout, and accessible server/channel lists are implemented.
-Automated tests use a substitute provider; the owner confirmed live Discord OAuth acceptance and successful full checks and build.
-The [OAuth acceptance report](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) (Russian) records the confirmation and its evidence limits.
-Browser play/stop controls and authenticated SSE snapshots are implemented for the approved track on a configured test server.
-Automated HTTP and production browser tests use substitute services; the owner confirmed the expected live web-playback behavior and successful checks.
-The [web playback acceptance report](docs/testing/results/2026-12-03-web-playback-acceptance.md) (Russian) records the confirmation and its limits.
-A bounded per-server web queue and navigation history are implemented for repeated occurrences of the approved track.
-Next/previous, remove, drag-and-drop, and keyboard reorder share the server order across tabs; live queue acceptance is pending.
-Search, saved playlists, and broader music service integrations remain planned.
-The [next player design](docs/design/player-experience.md) (Russian) defines the broader ordinary/tunnel player and mini-window concept; visualization and window features remain planned. Queue/history behavior is documented in the implemented queue contract.
+The primary interface is a Next.js web panel backed by a persistent Node.js Discord service.
+Playback currently uses one approved Audius track: Purrple Cat — “Secret of the Forest”. Repeated queue entries have separate occurrence IDs.
+
+| Capability                                            | State                                                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Discord OAuth and server/channel selection            | Implemented; live verification recorded                                                          |
+| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                                                          |
+| Per-server queue, history, next/previous, and reorder | Implemented; complete queue navigation acceptance remains pending                                |
+| Tunnel, ordinary spectrum, and color controls         | Planned in [ADR-0012](docs/decisions/records/ADR-0012-audio-reactive-visualization.md) (Russian) |
+| Search, saved playlists, seeking, and mini-window     | Planned                                                                                          |
+
+Automated HTTP/browser tests use substitute services; local FFmpeg tests exercise real audio conversion.
+Live observations and their limits are recorded in the [music](docs/testing/results/2026-12-02-audius-live-smoke.md), [runtime](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md), and [OAuth](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) reports (Russian).
+
+The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-acceptance.md) and [queue review](docs/testing/results/2026-12-04-web-queue-precommit-review.md) distinguish passed checks from open scenarios.
+The [player design](docs/design/player-experience.md) defines the tunnel as the primary view and retains the ordinary player as an alternative.
 
 ## Planned capabilities
 
@@ -75,7 +61,7 @@ The checks cover core request handling, dependency boundaries, compiled entry po
 controlled voice lifecycle failures, real offline Opus packet reading / native DAVE initialization,
 and a production Next.js page running in Chromium against the actual HTTP adapter.
 The web test builds an isolated project without local `.env` files.
-The owner confirmed standard workspace installation, browser setup, the full check, and local page behavior.
+Standard workspace installation, browser setup, the full check, and local page behavior passed verification.
 The [acceptance report](docs/testing/results/2026-12-03-web-architecture-acceptance.md) distinguishes those results from the earlier Codex environment limitations.
 
 ## Run the development entry point
@@ -156,7 +142,6 @@ Refreshing the same session keeps the active player subscription; a backend rest
 Temporary access failures can be retried with the refresh control; playback commands are not replayed.
 Returning to the page rechecks the local sign-in without reloading the same account's server/channel lists.
 Use access refresh after moving voice channels in Discord; a failed channel list also offers a channel-only retry.
-
 
 Select a server and voice channel, join that channel in Discord, and use the play, pause/resume, and stop controls.
 The page shows preparation, playback, cleanup, connection status, and the bot's last confirmed audio position.
