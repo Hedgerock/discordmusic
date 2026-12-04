@@ -1,5 +1,13 @@
 export type SessionState =
-  'idle' | 'starting' | 'playing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'failed';
+  | 'idle'
+  | 'starting'
+  | 'playing'
+  | 'paused'
+  | 'transitioning'
+  | 'stopping'
+  | 'completed'
+  | 'stopped'
+  | 'failed';
 export interface SessionTrack {
   readonly trackReference: string;
   readonly title: string;
@@ -8,6 +16,7 @@ export interface SessionTrack {
   readonly attribution: string;
 }
 export type SessionErrorCode =
+  | 'TEXT_ACCESS_REVOKED'
   | 'PAUSE_EXPIRED'
   | 'VOICE_ACCESS_REVOKED'
   | 'SERVER_MUTED'
@@ -19,11 +28,25 @@ export interface SessionError {
   readonly code: SessionErrorCode;
   readonly message: string;
 }
+export interface QueueItem {
+  readonly itemId: string;
+  readonly trackReference: string;
+}
+export interface QueueHistory extends QueueItem {
+  readonly outcome: 'completed' | 'skipped';
+  readonly positionMs: number;
+}
 export interface PlaybackSession {
   readonly runtimeId: string;
   readonly guildId: string;
   readonly revision: number;
   readonly controlVersion: number;
+  readonly currentItemId: string | null;
+  readonly queueVersion: number;
+  readonly pauseRequested: boolean;
+  readonly upcoming: readonly QueueItem[];
+  readonly history: readonly QueueHistory[];
+  readonly tracks: readonly SessionTrack[];
   readonly positionMs: number;
   readonly state: SessionState;
   readonly sessionId: string | null;
@@ -47,6 +70,7 @@ export interface StopSessionRequest extends SessionActor {
   readonly sessionId: string;
 }
 export interface PauseSessionRequest extends StopSessionRequest {
+  readonly currentItemId?: string;
   readonly paused: boolean;
   readonly expectedControlVersion: number;
 }
@@ -55,9 +79,14 @@ export type PauseSessionResult =
   | SessionRejection;
 export type PlaybackPosition = Pick<
   PlaybackSession,
-  'runtimeId' | 'guildId' | 'revision' | 'sessionId' | 'positionMs'
+  'runtimeId' | 'guildId' | 'revision' | 'sessionId' | 'currentItemId' | 'positionMs'
 >;
 export type SessionRejectionCode =
+  | 'STALE_QUEUE'
+  | 'STALE_ITEM'
+  | 'QUEUE_FULL'
+  | 'NO_NEXT_TRACK'
+  | 'NO_PREVIOUS_TRACK'
   | 'INVALID_REQUEST'
   | 'GUILD_UNAVAILABLE'
   | 'DISCORD_UNAVAILABLE'

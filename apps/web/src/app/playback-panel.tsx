@@ -1,8 +1,10 @@
 'use client';
 
+import QueuePanel from './queue-panel';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserSession } from '../lib/auth';
 import {
+  changeQueue,
   applyPosition,
   formatPlaybackTime,
   setPlaybackPaused,
@@ -15,7 +17,7 @@ import {
   startPlayback,
   stopPlayback,
 } from '../lib/playback';
-import type { BrowserPlayback, BrowserTrack, PlaybackState } from '../lib/playback';
+import type { BrowserPlayback, BrowserTrack, PlaybackState, QueueOperation } from '../lib/playback';
 
 const uncertain = 'Ответ команды не получен. Повторная отправка не выполняется.';
 const recovered = 'Состояние обновлено после потери ответа. Повторная команда не отправлялась.';
@@ -24,12 +26,17 @@ const labels: Record<PlaybackState, string> = {
   starting: 'Готовим трек к воспроизведению…',
   playing: 'Трек воспроизводится',
   paused: 'Воспроизведение на паузе',
+  transitioning: 'Готовим следующий трек…',
   stopping: 'Останавливаем и освобождаем ресурсы…',
   completed: 'Трек завершён',
   stopped: 'Воспроизведение остановлено',
   failed: 'Сеанс завершился с ошибкой',
 };
-function ControlIcon({ kind }: { readonly kind: 'play' | 'pause' | 'stop' }) {
+function ControlIcon({
+  kind,
+}: {
+  readonly kind: 'play' | 'pause' | 'stop' | 'previous' | 'next' | 'add';
+}) {
   return (
     <svg
       width="22"
@@ -39,7 +46,14 @@ function ControlIcon({ kind }: { readonly kind: 'play' | 'pause' | 'stop' }) {
       focusable="false"
       fill="currentColor"
     >
-      {kind === 'play' ? (
+      {kind === 'previous' || kind === 'next' ? (
+        <>
+          <path d={kind === 'next' ? 'M5 5v14l10-7z' : 'M19 5v14L9 12z'} />
+          <rect x={kind === 'next' ? 17 : 4} y="5" width="3" height="14" />
+        </>
+      ) : kind === 'add' ? (
+        <path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" />
+      ) : kind === 'play' ? (
         <path d="M8 5v14l11-7z" />
       ) : kind === 'pause' ? (
         <>
@@ -178,20 +192,24 @@ export default function PlaybackPanel({
       clearTimeout(retry);
     };
   }, [guildId, session.csrfToken]);
-  const run = async (action: 'start' | 'stop' | 'pause' | 'resume') => {
-    if (command.current || connection !== 'live') return;
+  const run = async (
+    action: 'start' | 'stop' | 'pause' | 'resume' | 'queue',
+    operation?: QueueOperation,
+  ) => {
+    if (command.current || connection !== 'live') return false;
     const current = latest.current;
     if (
       !current ||
       (action === 'start' && (!catalog || !channelId)) ||
       (action !== 'start' && !current.sessionId)
     )
-      return;
+      return false;
     const controller = new AbortController();
     command.current = controller;
     setPending(true);
     setMessage('Отправляем команду…');
     let timedOut = false;
+    let accepted = false;
     const deadline = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -206,6 +224,8 @@ export default function PlaybackPanel({
           session.csrfToken,
           controller.signal,
         );
+      else if (action === 'queue')
+        await changeQueue(current, operation!, session.csrfToken, controller.signal);
       else if (action === 'stop')
         await stopPlayback(guildId, current.sessionId!, session.csrfToken, controller.signal);
       else
@@ -214,9 +234,11 @@ export default function PlaybackPanel({
           current.sessionId!,
           action === 'pause',
           current.controlVersion,
+          current.currentItemId!,
           session.csrfToken,
           controller.signal,
         );
+      accepted = true;
       if (mounted.current)
         setMessage(
           action === 'start'
@@ -225,10 +247,12 @@ export default function PlaybackPanel({
               ? 'Запрос на остановку принят.'
               : action === 'pause'
                 ? 'Пауза подтверждена.'
-                : 'Продолжение подтверждено.',
+                : action === 'queue'
+                  ? 'Команда очереди принята.'
+                  : 'Продолжение подтверждено.',
         );
     } catch (cause: unknown) {
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       if (cause instanceof PlaybackApiFailure && cause.status === 401) auth.current();
       else
         setMessage(
@@ -242,14 +266,20 @@ export default function PlaybackPanel({
       if (command.current === controller) command.current = null;
       if (mounted.current) setPending(false);
     }
+    return accepted;
   };
   const busy =
-    snapshot !== null && ['starting', 'playing', 'paused', 'stopping'].includes(snapshot.state);
+    snapshot !== null &&
+    ['starting', 'transitioning', 'playing', 'paused', 'stopping'].includes(snapshot.state);
   const confirmed = connection === 'live';
   const selected = snapshot?.track ?? catalog;
   return (
     <section className="playback-card" aria-labelledby="playback-heading">
-      <h3 id="playback-heading">Музыка на сервере</h3>
+      <h3 id="playback-heading">
+        {snapshot && ['completed', 'stopped', 'failed'].includes(snapshot.state)
+          ? 'Последний трек'
+          : 'Музыка на сервере'}
+      </h3>
       {selected && (
         <>
           <p className="track-title">{selected.title}</p>
@@ -310,6 +340,26 @@ export default function PlaybackPanel({
       <div className="playback-actions">
         <button
           className="player-button"
+          aria-label="Предыдущий трек"
+          disabled={
+            !confirmed ||
+            pending ||
+            !snapshot ||
+            !['playing', 'paused'].includes(snapshot.state) ||
+            !snapshot.history.length
+          }
+          onClick={() => {
+            void run('queue', { action: 'previous' });
+          }}
+        >
+          <ControlIcon kind="previous" />
+          <span className="control-tooltip" aria-hidden="true">
+            Предыдущий
+          </span>
+        </button>
+
+        <button
+          className="player-button"
           aria-label="Включить трек"
           disabled={
             !confirmed ||
@@ -345,6 +395,25 @@ export default function PlaybackPanel({
         </button>
         <button
           className="player-button"
+          aria-label="Следующий трек"
+          disabled={
+            !confirmed ||
+            pending ||
+            !snapshot ||
+            !['playing', 'paused'].includes(snapshot.state) ||
+            !snapshot.upcoming.length
+          }
+          onClick={() => {
+            void run('queue', { action: 'next' });
+          }}
+        >
+          <ControlIcon kind="next" />
+          <span className="control-tooltip" aria-hidden="true">
+            Следующий
+          </span>
+        </button>
+        <button
+          className="player-button"
           aria-label="Остановить"
           disabled={!confirmed || pending || !busy || snapshot?.state === 'stopping'}
           onClick={() => {
@@ -357,6 +426,39 @@ export default function PlaybackPanel({
           </span>
         </button>
       </div>
+
+      {snapshot && snapshot.upcoming.length > 0 && (
+        <p className="clock-note">Остановка очищает следующие треки.</p>
+      )}
+      <div className="queue-add">
+        <button
+          className="player-button"
+          aria-label="Добавить в очередь"
+          disabled={
+            !confirmed ||
+            pending ||
+            !snapshot ||
+            !['starting', 'transitioning', 'playing', 'paused'].includes(snapshot.state) ||
+            !catalog ||
+            snapshot.upcoming.length >= 50
+          }
+          onClick={() => {
+            void run('queue', { action: 'add', trackReference: catalog!.trackReference });
+          }}
+        >
+          <ControlIcon kind="add" />
+          <span>Добавить в очередь</span>
+        </button>
+        {!busy && <p>Сначала включите трек.</p>}
+      </div>
+      {snapshot && (
+        <QueuePanel
+          snapshot={snapshot}
+          online={connection !== 'offline'}
+          disabled={!confirmed || pending}
+          onCommand={(operation) => run('queue', operation)}
+        />
+      )}
       {message && (
         <p className="account-message" aria-live="polite">
           {message}

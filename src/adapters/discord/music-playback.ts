@@ -38,6 +38,8 @@ export interface MusicPlaybackOptions {
   readonly announce: (signal: AbortSignal) => Promise<SessionAttribution>;
   readonly signal: AbortSignal;
   readonly voiceSession?: MusicVoiceSession;
+  readonly waitForPlay?: (signal: AbortSignal) => Promise<void>;
+  readonly externalPauseLimit?: boolean;
   readonly onComplete?: () => void;
   readonly onState?: (state: 'playing' | 'stopping') => void;
 }
@@ -47,6 +49,9 @@ export class MusicPlayback implements PlaybackPort {
   private currentPlayer: AudioPlayer | undefined;
   private currentResource: AudioResource | undefined;
   private lastPosition = 0;
+  detachResource(): void {
+    if (this.currentResource) this.options.voiceSession?.releaseResource(this.currentResource);
+  }
   pause(): boolean {
     return this.currentPlayer?.pause(true) ?? false;
   }
@@ -194,6 +199,8 @@ export class MusicPlayback implements PlaybackPort {
         if (!connection!.subscribe(player)) throw new MusicPilotFailure('voice subscription');
       }
       this.currentPlayer = player!;
+      if (this.options.waitForPlay) await this.options.waitForPlay(signal);
+      signal.throwIfAborted();
       player!.play(resource);
       await wait(
         entersState(player!, AudioPlayerStatus.Playing, signal),
@@ -201,7 +208,12 @@ export class MusicPlayback implements PlaybackPort {
         'audio start',
       );
       notify('playing');
-      await waitForPlaybackEnd(player!, signal, (track.duration + 15) * 1000);
+      await waitForPlaybackEnd(
+        player!,
+        signal,
+        (track.duration + 15) * 1000,
+        this.options.externalPauseLimit ? null : undefined,
+      );
       await wait(opus.completed, musicLimits.exit, 'FFmpeg completion');
       if (!resource.ended || Math.abs(resource.playbackDuration - track.duration * 1_000) > 3_000) {
         throw new MusicPilotFailure('full track consumption');
@@ -212,10 +224,11 @@ export class MusicPlayback implements PlaybackPort {
       failure ??= { cause: signal.aborted ? signal.reason : cause };
     } finally {
       this.positionMs();
+      closing = true;
+      this.detachResource();
       this.currentPlayer = undefined;
       this.currentResource = undefined;
       this.playbackFailed = failure !== undefined;
-      closing = true;
       notify('stopping');
       controller.abort();
       const release = async (operation: () => unknown | Promise<unknown>) => {

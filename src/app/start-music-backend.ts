@@ -3,10 +3,14 @@ import type { Client, Guild } from 'discord.js';
 import type { AddressInfo } from 'node:net';
 import { verifyFfmpeg } from '../adapters/audio/ffmpeg-opus.js';
 import { DiscordPlaybackAccess } from '../adapters/discord/playback-access.js';
-import { createDiscordSessionRunner, sessionTrack } from '../adapters/discord/session-runner.js';
+import { sessionTrack } from '../adapters/discord/session-runner.js';
 import { bounded } from '../adapters/music/pilot-control.js';
-import { PlaybackSessions, SessionUnavailable } from '../adapters/session/playback-sessions.js';
-import type { SessionRunner } from '../adapters/session/playback-sessions.js';
+import { SessionUnavailable } from '../adapters/session/playback-sessions.js';
+import { QueueSessions } from '../adapters/session/queue-sessions.js';
+import type { QueueRuntimeFactory } from '../adapters/session/queue-sessions.js';
+import { DiscordQueuePlayback } from '../adapters/discord/queue-playback.js';
+import { ChangeQueue } from '../core/use-case/change-queue.js';
+import type { QueueCommandsPort } from '../core/port/queue-commands-port.js';
 import type { PlaybackAccessPort } from '../core/port/playback-access-port.js';
 import type { PlaybackSessionsPort } from '../core/port/playback-sessions-port.js';
 import { DiscordOAuth } from '../adapters/auth/discord-oauth.js';
@@ -29,7 +33,7 @@ export interface BackendDependencies {
   readonly createClient?: () => Client;
   readonly verify?: typeof verifyFfmpeg;
   readonly webAuth?: Pick<WebAuthOptions, 'provider' | 'directory' | 'store'>;
-  readonly createRunner?: (client: Client) => SessionRunner;
+  readonly createRunner?: (client: Client) => QueueRuntimeFactory;
   readonly createAccess?: (
     client: Client,
     isReady: () => boolean,
@@ -61,11 +65,19 @@ export async function startMusicBackend(
   let invalidated = false;
   const isReady = () =>
     !closing && !invalidated && !lifecycle.signal.aborted && gatewayReady && client.isReady();
-  const sessions = new PlaybackSessions({
+  const sessions = new QueueSessions({
     guildIds: config.guilds.map((guild) => guild.guildId),
     tracks: [sessionTrack],
     isReady,
-    run: dependencies.createRunner?.(client) ?? createDiscordSessionRunner(client, config),
+    createRuntime:
+      dependencies.createRunner?.(client) ??
+      ((queue, signal, changed) =>
+        new DiscordQueuePlayback(client, {
+          ...config,
+          queue,
+          signal,
+          onSnapshot: () => changed(),
+        })),
   });
   const createCommands = (signal: AbortSignal, assertCurrent?: () => void) => {
     const combined = AbortSignal.any([lifecycle.signal, signal]);
@@ -76,7 +88,11 @@ export async function startMusicBackend(
       assertCurrent?.();
       combined.throwIfAborted();
     };
-    const guarded: PlaybackSessionsPort = {
+    const guarded: PlaybackSessionsPort & QueueCommandsPort = {
+      mutateQueue: (request) => {
+        assertMutation();
+        return sessions.mutateQueue(request);
+      },
       read: (guildId) => sessions.read(guildId),
       start: (request) => {
         assertMutation();
@@ -92,6 +108,7 @@ export async function startMusicBackend(
       },
     };
     return {
+      queue: new ChangeQueue(access, assertCurrent ? guarded : sessions),
       start: new StartPlayback(access, assertCurrent ? guarded : sessions),
       stop: new StopPlayback(access, assertCurrent ? guarded : sessions),
       read: new ReadPlayback(access, sessions),

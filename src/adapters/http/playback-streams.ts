@@ -21,6 +21,10 @@ interface Stream {
   readonly sessionKey: string;
   readonly close: () => void;
 }
+export class PlaybackPayloadFailure extends Error {
+  readonly code = 'SNAPSHOT_TOO_LARGE';
+  readonly status = 503;
+}
 export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
   return {
     runtimeId: snapshot.runtimeId,
@@ -28,6 +32,25 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
     revision: snapshot.revision,
     positionMs: snapshot.positionMs,
     controlVersion: snapshot.controlVersion,
+    currentItemId: snapshot.currentItemId,
+    queueVersion: snapshot.queueVersion,
+    pauseRequested: snapshot.pauseRequested,
+    upcoming: snapshot.upcoming.map(({ itemId, trackReference }) => ({ itemId, trackReference })),
+    history: snapshot.history.map(({ itemId, trackReference, outcome, positionMs }) => ({
+      itemId,
+      trackReference,
+      outcome,
+      positionMs,
+    })),
+    tracks: snapshot.tracks.map(
+      ({ trackReference, title, artist, durationSeconds, attribution }) => ({
+        trackReference,
+        title,
+        artist,
+        durationSeconds,
+        attribution,
+      }),
+    ),
     state: snapshot.state,
     sessionId: snapshot.sessionId,
     voiceChannelId: snapshot.voiceChannelId,
@@ -77,10 +100,14 @@ export class PlaybackStreams {
     let clock: ReturnType<typeof setInterval> | undefined;
     let authorized: PlaybackSession | undefined;
     let lastPosition = -1;
+    let backpressured = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const close = () => {
       if (ended) return;
       ended = true;
       controller.abort();
+      clearTimeout(drainTimer);
+      response.off('drain', drained);
       clearInterval(interval);
       clearInterval(heartbeat);
       clearInterval(clock);
@@ -91,18 +118,41 @@ export class PlaybackStreams {
       response.off('close', close);
       response.off('error', close);
       this.streams.delete(entry);
-      if (opened && !response.destroyed) response.end();
+      try {
+        if (opened && !response.destroyed) {
+          if (backpressured) response.destroy();
+          else response.end();
+        }
+      } catch {
+        /* The socket is already closed. */
+      }
     };
     const entry: Stream = { sessionKey: context.session.key, close };
     this.streams.add(entry);
+    const drained = () => {
+      clearTimeout(drainTimer);
+      backpressured = false;
+      changed();
+    };
     const write = (value: string) => {
-      if (ended || response.destroyed || !response.write(value)) {
+      if (ended || backpressured) return;
+      if (response.destroyed) {
         close();
-        if (!response.destroyed) response.destroy();
+        return;
+      }
+      try {
+        if (!response.write(value)) {
+          backpressured = true;
+          response.once('drain', drained);
+          drainTimer = setTimeout(close, 5000);
+        }
+      } catch {
+        close();
       }
     };
     const sendPosition = () => {
-      if (ended || running || !opened || !authorized || !this.options.position) return;
+      if (ended || backpressured || running || !opened || !authorized || !this.options.position)
+        return;
       try {
         context.assertCurrent();
         const sample = this.options.position(guildId);
@@ -112,6 +162,7 @@ export class PlaybackStreams {
           sample.guildId !== authorized.guildId ||
           sample.runtimeId !== authorized.runtimeId ||
           sample.sessionId !== authorized.sessionId ||
+          sample.currentItemId !== authorized.currentItemId ||
           sample.revision !== authorized.revision ||
           sample.positionMs === lastPosition
         )
@@ -123,15 +174,17 @@ export class PlaybackStreams {
       }
     };
     const pump = async () => {
-      if (running || ended) return;
+      if (running || ended || backpressured) return;
       running = true;
       try {
-        while (dirty && !ended) {
+        while (dirty && !ended && !backpressured) {
           dirty = false;
           const snapshot = await context.read(signal);
           if (ended || signal.aborted) return;
           context.assertCurrent();
           authorized = snapshot;
+          const payload = JSON.stringify(publicSnapshot(snapshot));
+          if (Buffer.byteLength(payload, 'utf8') > 64 * 1024) throw new PlaybackPayloadFailure();
           if (!opened) {
             response.writeHead(200, {
               'Content-Type': 'text/event-stream; charset=utf-8',
@@ -146,9 +199,7 @@ export class PlaybackStreams {
             runtimeId = snapshot.runtimeId;
             revision = snapshot.revision;
             lastPosition = snapshot.positionMs;
-            write(
-              `id: ${runtimeId}:${revision}\nevent: playback\ndata: ${JSON.stringify(publicSnapshot(snapshot))}\n\n`,
-            );
+            write(`id: ${runtimeId}:${revision}\nevent: playback\ndata: ${payload}\n\n`);
           }
         }
       } finally {

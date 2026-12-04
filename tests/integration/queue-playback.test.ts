@@ -84,6 +84,14 @@ function setup(count = 2) {
   });
   const player = Object.assign(new ControlledState(AudioPlayerStatus.Idle), {
     play: vi.fn(() => player.move(AudioPlayerStatus.Buffering)),
+    pause: vi.fn(() => {
+      player.move(AudioPlayerStatus.Paused);
+      return true;
+    }),
+    unpause: vi.fn(() => {
+      player.move(AudioPlayerStatus.Playing);
+      return true;
+    }),
     stop: vi.fn(() => {
       player.move(AudioPlayerStatus.Idle);
       return true;
@@ -181,6 +189,143 @@ function setup(count = 2) {
   };
 }
 describe('one voice connection across queue item lifecycles', () => {
+  it('should_cancel_only_current_item_when_next_is_requested_during_playback', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    app.resources[0]!.playbackDuration = 5_000;
+    const current = app.snapshots.at(-1)!;
+    //when
+    const changed = app.adapter.transition(
+      'next',
+      {
+        currentItemId: current.currentItemId,
+        expectedQueueVersion: current.queueVersion,
+        expectedControlVersion: current.controlVersion,
+      },
+      'unused',
+      'unused2',
+    );
+    await app.ready(1);
+    app.finish(1);
+    const final = await result;
+    //then
+    expect(changed.status).toBe('applied');
+    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
+    expect(final.history[0]).toMatchObject({ outcome: 'skipped', positionMs: 5_000 });
+    expect(app.adapter.diagnostics().connections).toBe(1);
+  });
+  it('should_prepare_silent_resource_when_next_is_requested_on_pause', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    const initial = app.snapshots.at(-1)!;
+    const pause = app.adapter.setPaused({
+      currentItemId: initial.currentItemId,
+      expectedControlVersion: initial.controlVersion,
+      paused: true,
+    });
+    if (pause.status === 'rejected') throw new Error(pause.code);
+    //when
+    app.adapter.transition(
+      'next',
+      {
+        currentItemId: pause.snapshot.currentItemId,
+        expectedQueueVersion: pause.snapshot.queueVersion,
+        expectedControlVersion: pause.snapshot.controlVersion,
+      },
+      'unused',
+      'unused2',
+    );
+    await vi.waitFor(() =>
+      expect(app.snapshots.at(-1)).toMatchObject({ state: 'paused', positionMs: 0 }),
+    );
+    //then
+    expect(app.player.play).toHaveBeenCalledOnce();
+    expect(createAudioResource).toHaveBeenCalledTimes(2);
+    const held = app.snapshots.at(-1)!;
+    expect(
+      app.adapter.setPaused({
+        currentItemId: held.currentItemId,
+        expectedControlVersion: held.controlVersion,
+        paused: false,
+      }).status,
+    ).toBe('applied');
+    await app.ready(1);
+    app.controller.abort(new SessionStop());
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+  });
+  it('should_keep_original_pause_deadline_when_selected_item_changes', async () => {
+    //given
+    vi.useFakeTimers();
+    const app = setup();
+    const result = app.execute();
+    await app.ready(0);
+    const initial = app.snapshots.at(-1)!;
+    const paused = app.adapter.setPaused({
+      currentItemId: initial.currentItemId,
+      expectedControlVersion: initial.controlVersion,
+      paused: true,
+    });
+    if (paused.status === 'rejected') throw new Error(paused.code);
+    await vi.advanceTimersByTimeAsync(590_000);
+    //when
+    app.adapter.transition(
+      'next',
+      {
+        currentItemId: paused.snapshot.currentItemId,
+        expectedQueueVersion: paused.snapshot.queueVersion,
+        expectedControlVersion: paused.snapshot.controlVersion,
+      },
+      'unused',
+      'unused2',
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.snapshots.at(-1)?.state).toBe('paused');
+    await vi.advanceTimersByTimeAsync(10_000);
+    //then
+    expect(await result).toMatchObject({
+      state: 'failed',
+      cleanupComplete: true,
+      error: { code: 'PAUSE_EXPIRED' },
+    });
+    expect(app.player.play).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('should_replay_previous_and_return_current_to_front_without_reconnect', async () => {
+    //given
+    const app = setup(3);
+    const result = app.execute();
+    await app.ready(0);
+    app.finish(0);
+    await app.ready(1);
+    const current = app.snapshots.at(-1)!;
+    //when
+    const changed = app.adapter.transition(
+      'previous',
+      {
+        currentItemId: current.currentItemId,
+        expectedQueueVersion: current.queueVersion,
+        expectedControlVersion: current.controlVersion,
+      },
+      'replayed',
+      'returned',
+    );
+    if (changed.status === 'rejected') throw new Error(changed.code);
+    //then
+    expect(changed.snapshot).toMatchObject({
+      currentItemId: 'replayed',
+      positionMs: 0,
+      history: [],
+    });
+    expect(changed.snapshot.upcoming[0]?.itemId).toBe('returned');
+    await app.ready(2);
+    app.controller.abort(new SessionStop());
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+    expect(app.adapter.diagnostics().connections).toBe(1);
+  });
   it('should_reject_unknown_source_before_preparation_when_request_is_not_allowlisted', async () => {
     //given
     const app = setup();
@@ -329,6 +474,34 @@ describe('one voice connection across queue item lifecycles', () => {
     app.finish(1);
     //then
     expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
+  });
+  it('should_keep_successor_alive_when_completed_resource_emits_sdk_error_during_local_abort', async () => {
+    //given
+    const app = setup();
+    let index = 0;
+    vi.mocked(transcodeMp3).mockImplementation((_input, _path, signal) => {
+      const current = index++;
+      signal.addEventListener(
+        'abort',
+        () =>
+          app.player.emit(
+            'error',
+            Object.assign(new Error('closed resource'), { resource: app.resources[current] }),
+          ),
+        { once: true },
+      );
+      return app.processes[current]!;
+    });
+    const result = app.execute();
+    await app.ready(0);
+    //when
+    app.finish(0);
+    await app.ready(1);
+    app.finish(1);
+    //then
+    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
+    expect(joinVoiceChannel).toHaveBeenCalledOnce();
+    expect(app.messages.every((message) => message.close.mock.calls.length === 1)).toBe(true);
   });
   it('should_cancel_entire_queue_when_voice_permissions_change', async () => {
     //given

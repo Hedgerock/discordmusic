@@ -11,7 +11,10 @@ export interface BrowserChannel extends BrowserGuild {
   readonly isCurrent: boolean;
 }
 export class ApiFailure extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code: string = 'REQUEST_FAILED',
+  ) {
     super('The request could not be completed.');
   }
 }
@@ -25,16 +28,68 @@ const named = (value: unknown): value is BrowserGuild =>
   typeof value.name === 'string' &&
   value.name.length > 0 &&
   Array.from(value.name).length <= 100;
-async function json(path: string, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(path, {
-    signal,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    redirect: 'error',
-  });
-  if (!response.ok) throw new ApiFailure(response.status);
-  return response.json() as Promise<unknown>;
+// Backend reads have a 20-second operation budget; allow transport and JSON consumption.
+export const authReadTimeoutMs = 25_000;
+async function json(path: string, parent: AbortSignal): Promise<unknown> {
+  const timeout = new AbortController();
+  const signal = AbortSignal.any([parent, timeout.signal]);
+  const deadline = setTimeout(
+    () => timeout.abort(new ApiFailure(504, 'REQUEST_TIMEOUT')),
+    authReadTimeoutMs,
+  );
+  try {
+    signal.throwIfAborted();
+    const response = await fetch(path, {
+      signal,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      let code = 'REQUEST_FAILED';
+      try {
+        const body: unknown = await response.json();
+        if (
+          object(body) &&
+          object(body.error) &&
+          typeof body.error.code === 'string' &&
+          /^[A-Z_]{1,64}$/.test(body.error.code)
+        )
+          code = body.error.code;
+      } catch {
+        signal.throwIfAborted();
+      }
+      signal.throwIfAborted();
+      throw new ApiFailure(response.status, code);
+    }
+    let value: unknown;
+    try {
+      value = await response.json();
+    } catch {
+      signal.throwIfAborted();
+      throw new ApiFailure(503, 'INVALID_RESPONSE');
+    }
+    signal.throwIfAborted();
+    return value;
+  } finally {
+    clearTimeout(deadline);
+  }
 }
+export function authErrorDescription(cause: unknown): string {
+  const code = cause instanceof ApiFailure ? cause.code : 'REQUEST_FAILED';
+  return (
+    {
+      AUTH_CAPACITY: 'Сервис занят проверками доступа. Повторите чуть позже.',
+      AUTH_UNAVAILABLE: 'Не удалось подтвердить доступ через Discord. Повторите проверку.',
+      DISCORD_UNAVAILABLE: 'Discord временно не подтвердил доступ. Повторите проверку.',
+      REQUEST_TIMEOUT: 'Проверка доступа не завершилась вовремя. Повторите проверку.',
+      INVALID_RESPONSE: 'Получен некорректный ответ сервиса. Повторите проверку.',
+      FORBIDDEN: 'Доступ больше не подтверждён. Обновите доступ или проверьте разрешения.',
+      GUILD_UNAVAILABLE: 'Сервер больше недоступен для этой учётной записи.',
+    }[code] ?? 'Не удалось получить подтверждённый ответ. Повторите проверку.'
+  );
+}
+
 export async function readSession(signal: AbortSignal): Promise<BrowserSession | null> {
   let value: unknown;
   try {
@@ -56,7 +111,7 @@ export async function readSession(signal: AbortSignal): Promise<BrowserSession |
     !Number.isSafeInteger(value.expiresAt) ||
     value.expiresAt <= 0
   )
-    throw new ApiFailure(503);
+    throw new ApiFailure(503, 'INVALID_RESPONSE');
   return {
     user: { id: value.user.id, displayName: value.user.displayName },
     csrfToken: value.csrfToken,
@@ -71,7 +126,7 @@ export async function readGuilds(signal: AbortSignal): Promise<readonly BrowserG
     value.guilds.length > 1000 ||
     !value.guilds.every(named)
   )
-    throw new ApiFailure(503);
+    throw new ApiFailure(503, 'INVALID_RESPONSE');
   return value.guilds.map(({ id, name }: BrowserGuild) => ({ id, name }));
 }
 export async function readChannels(
@@ -89,7 +144,7 @@ export async function readChannels(
         named(channel) && 'isCurrent' in channel && typeof channel.isCurrent === 'boolean',
     )
   )
-    throw new ApiFailure(503);
+    throw new ApiFailure(503, 'INVALID_RESPONSE');
   return value.channels.map(({ id, name, isCurrent }: BrowserChannel) => ({ id, name, isCurrent }));
 }
 export async function logoutSession(csrfToken: string, signal: AbortSignal): Promise<void> {

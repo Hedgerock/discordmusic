@@ -438,3 +438,138 @@ main,
 .player-button:focus-visible .control-tooltip {
   visibility: visible;
 }
+
+.queue-panel {
+  margin-top: 1.5rem;
+  min-width: 0;
+}
+.queue-panel h4 {
+  font-size: 0.95rem;
+  margin: 1.25rem 0 0.75rem;
+}
+.queue-panel h4 span,
+.queue-duration,
+.queue-number {
+  color: #a4afa7;
+  font-size: 0.75rem;
+}
+.queue-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.queue-row {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto auto;
+  gap: 0.5rem;
+  align-items: start;
+  border: 1px solid #ffffff18;
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: #131c17;
+}
+.queue-metadata {
+  min-width: 0;
+}
+.queue-panel .queue-title,
+.queue-panel .queue-artist {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.queue-panel .queue-title {
+  color: #eef2ed;
+  font-weight: 600;
+}
+.queue-panel .queue-artist {
+  font-size: 0.8rem;
+}
+.queue-metadata details {
+  font-size: 0.75rem;
+  margin-top: 0.4rem;
+}
+.queue-metadata summary {
+  cursor: pointer;
+  color: #b8efb3;
+}
+.queue-metadata summary:focus-visible {
+  outline: 2px solid #b8efb3;
+  outline-offset: 3px;
+}
+.queue-metadata details p {
+  overflow-wrap: anywhere;
+}
+.queue-row-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.queue-button {
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+}
+.queue-button[draggable='true'] {
+  cursor: grab;
+}
+.queue-panel .queue-empty,
+.queue-panel .queue-notice,
+.queue-move p {
+  font-size: 0.8rem;
+}
+.queue-move {
+  padding: 0.75rem;
+  border: 1px solid #b8efb360;
+  border-radius: 10px;
+  margin-top: 0.75rem;
+}
+.drop-before {
+  border-top: 3px solid #b8efb3;
+}
+.queue-drop-end {
+  padding: 0.75rem;
+  border: 1px dashed #b8efb3;
+  margin-top: 0.5rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+}
+.queue-history {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.queue-add button {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.75rem;
+}
+.queue-add p {
+  font-size: 0.75rem;
+}
+@media (max-width: 600px) {
+  .queue-row {
+    grid-template-columns: 1rem minmax(0, 1fr) auto;
+  }
+  .queue-row-actions {
+    grid-column: 2 / -1;
+  }
+  .queue-history {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .playback-actions {
+    gap: 0.45rem;
+  }
+  .playback-actions .player-button {
+    flex-basis: 40px;
+    width: 40px;
+    height: 44px;
+  }
+}

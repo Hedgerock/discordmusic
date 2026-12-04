@@ -9,8 +9,9 @@ import {
   NoSubscriberBehavior,
   StreamType,
 } from '@discordjs/voice';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { transcodeMp3, verifyFfmpeg } from '../../src/adapters/audio/ffmpeg-opus.js';
+import { bounded, musicLimits } from '../../src/adapters/music/pilot-control.js';
 
 const executable = fileURLToPath(
   new URL('../../tools/ffmpeg/ffmpeg-9.1-essentials_build/bin/ffmpeg.exe', import.meta.url),
@@ -38,26 +39,34 @@ describe('pinned FFmpeg Opus pipeline', () => {
       new URL('../../fixtures/audio/music-pilot.mp3', import.meta.url),
     );
     const opus = transcodeMp3(source, executable, abort.signal);
-    const resource = createAudioResource(opus.stream, { inputType: StreamType.OggOpus });
-    let count = 0;
-    try {
-      //when
-      for await (const packet of resource.playStream) {
-        expect((packet as Buffer).length).toBeGreaterThan(0);
-        count++;
-      }
-      await opus.completed;
-      //then
-      expect(count).toBeGreaterThanOrEqual(95);
-      expect(count).toBeLessThanOrEqual(110);
-      expect(resource.encoder).toBeUndefined();
-    } finally {
-      resource.playStream.destroy();
+    let packets: Readable | undefined = undefined;
+    onTestFinished(async () => {
+      packets?.destroy();
+      abort.abort();
       await opus.close();
-    }
-    expect(source.destroyed).toBe(true);
-    expect(opus.stream.destroyed).toBe(true);
-  });
+      expect(source.destroyed).toBe(true);
+      expect(opus.stream.destroyed).toBe(true);
+    }, musicLimits.exit * 2);
+    const resource = createAudioResource(opus.stream, { inputType: StreamType.OggOpus });
+    packets = resource.playStream;
+    let count = 0;
+    //when
+    await bounded(
+      (async () => {
+        for await (const packet of resource.playStream) {
+          expect((packet as Buffer).length).toBeGreaterThan(0);
+          count++;
+        }
+      })(),
+      musicLimits.start,
+      'test FFmpeg Opus packet reading',
+    );
+    await bounded(opus.completed, musicLimits.exit, 'test FFmpeg process completion');
+    //then
+    expect(count).toBeGreaterThanOrEqual(95);
+    expect(count).toBeLessThanOrEqual(110);
+    expect(resource.encoder).toBeUndefined();
+  }, 30_000);
 
   it('should_finish_real_player_when_ffmpeg_output_is_played_offline', async () => {
     //given

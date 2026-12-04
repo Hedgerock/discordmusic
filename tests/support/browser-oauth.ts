@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { AuthFailure } from '../../src/adapters/auth/auth-types.js';
 import { WebAuthRoutes } from '../../src/adapters/http/web-auth-handler.js';
 import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
 import type { OAuthProvider } from '../../src/adapters/auth/auth-types.js';
@@ -20,6 +21,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
     failDirectory: false,
     clockOffset: 0,
     exchanges: 0,
+    guildReads: 0,
+    failGuildReadAt: 0,
   };
   const providerServer = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? '/', 'http://127.0.0.1');
@@ -54,7 +57,12 @@ export async function createBrowserOAuth(publicOrigin: string) {
         expiresAt: Date.now() + 3_600_000,
       };
     },
-    guildIds: async () => [request.guildId],
+    guildIds: async () => {
+      controls.guildReads++;
+      if (controls.guildReads === controls.failGuildReadAt)
+        throw new AuthFailure('AUTH_UNAVAILABLE', 503);
+      return [request.guildId];
+    },
   };
   const reset = (track = sessionTrack) => {
     void routes?.close();
@@ -67,6 +75,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
     controls.failDirectory = false;
     controls.clockOffset = 0;
     controls.exchanges = 0;
+    controls.guildReads = 0;
+    controls.failGuildReadAt = 0;
     routes = new WebAuthRoutes({
       config: {
         publicOrigin,

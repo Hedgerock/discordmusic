@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   logoutSession,
+  authErrorDescription,
+  authReadTimeoutMs,
   readChannels,
   readGuilds,
   readSession,
@@ -9,7 +11,104 @@ const id = '456789012345678901';
 const csrf = 'x'.repeat(43);
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 describe('browser authentication response boundary', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  it.each(['AUTH_UNAVAILABLE', 'DISCORD_UNAVAILABLE', 'AUTH_CAPACITY'])(
+    'should_preserve_safe_code_without_private_message_when_server_returns_%s',
+    async (code) => {
+      //given
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            response({ error: { code, message: 'private-provider-detail' } }, 503),
+          ),
+      );
+      //when
+      const result = await readChannels(id, new AbortController().signal).catch(
+        (cause: unknown) => cause,
+      );
+      //then
+      expect(result).toMatchObject({ status: 503, code });
+      expect((result as Error).message).not.toContain('private-provider-detail');
+      expect(authErrorDescription(result)).not.toContain('private-provider-detail');
+    },
+  );
+  it.each([
+    null,
+    { error: { code: 'private-secret' } },
+    { error: { code: 'X'.repeat(65) } },
+    { error: { code: 123 } },
+  ])('should_use_generic_failure_when_error_code_is_not_safe', async (body) => {
+    //given
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(body, 503)));
+    //when & then
+    await expect(readGuilds(new AbortController().signal)).rejects.toMatchObject({
+      status: 503,
+      code: 'REQUEST_FAILED',
+    });
+  });
+  it('should_abort_only_timed_out_read_and_release_timer_when_deadline_expires', async () => {
+    //given
+    vi.useFakeTimers();
+    let used: AbortSignal | undefined;
+    const fetcher = vi.fn(
+      (_path, options: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          used = options.signal!;
+          used.addEventListener('abort', () => reject(used!.reason), { once: true });
+        }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const parent = new AbortController();
+    const result = expect(readGuilds(parent.signal)).rejects.toMatchObject({
+      status: 504,
+      code: 'REQUEST_TIMEOUT',
+    });
+    //when
+    await vi.advanceTimersByTimeAsync(authReadTimeoutMs);
+    //then
+    await result;
+    expect(used!.aborted).toBe(true);
+    expect(parent.signal.aborted).toBe(false);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('should_preserve_parent_cancellation_and_release_deadline_when_refresh_is_replaced', async () => {
+    //given
+    vi.useFakeTimers();
+    const parent = new AbortController();
+    const cancelled = new Error('replaced');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_path, options: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            options.signal!.addEventListener('abort', () => reject(options.signal!.reason), {
+              once: true,
+            });
+          }),
+      ),
+    );
+    const result = expect(readChannels(id, parent.signal)).rejects.toBe(cancelled);
+    //when
+    parent.abort(cancelled);
+    //then
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('should_report_invalid_response_when_success_body_is_not_json', async () => {
+    //given
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('not JSON', { status: 200 })));
+    //when & then
+    await expect(readGuilds(new AbortController().signal)).rejects.toMatchObject({
+      status: 503,
+      code: 'INVALID_RESPONSE',
+    });
+  });
   it('should_select_public_fields_when_session_response_contains_additional_data', async () => {
     //given
     const request = vi.fn<typeof fetch>().mockResolvedValue(

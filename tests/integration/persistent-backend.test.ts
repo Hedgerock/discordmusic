@@ -1,3 +1,5 @@
+import { queueRuntimeFromRunner } from '../support/queue-runtime.js';
+import type { QueueRuntimeFactory } from '../../src/adapters/session/queue-sessions.js';
 import { Client, Events } from 'discord.js';
 import { randomUUID } from 'node:crypto';
 import type { Guild } from 'discord.js';
@@ -65,7 +67,13 @@ function setup() {
     ...runner,
     verify,
     createClient,
-    dependencies: { createClient, verify, createRunner: () => run, createAccess: () => access },
+    dependencies: {
+      createClient,
+      verify,
+      createRunner: (): QueueRuntimeFactory => (queue, signal, changed) =>
+        queueRuntimeFromRunner(queue, signal, changed, run),
+      createAccess: () => access,
+    },
   };
 }
 const opened: MusicBackend[] = [];

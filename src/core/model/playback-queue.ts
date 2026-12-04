@@ -1,4 +1,6 @@
 import type {
+  PlaybackSession,
+  QueueItem,
   SessionError,
   SessionRejectionCode,
   SessionState,
@@ -6,36 +8,17 @@ import type {
 } from './playback-session.js';
 
 export type QueueState = Exclude<SessionState, 'idle'> | 'transitioning';
-export interface QueueItem {
-  readonly itemId: string;
-  readonly trackReference: string;
-}
-export interface QueueHistory extends QueueItem {
-  readonly outcome: 'completed' | 'skipped';
-  readonly positionMs: number;
-}
+export type { QueueItem, QueueHistory } from './playback-session.js';
 export interface QueueError {
-  readonly code: SessionError['code'] | 'TEXT_ACCESS_REVOKED';
+  readonly code: SessionError['code'];
   readonly message: string;
 }
-export interface QueueSnapshot {
-  readonly runtimeId: string;
-  readonly guildId: string;
+export interface QueueSnapshot extends PlaybackSession {
   readonly sessionId: string;
   readonly voiceChannelId: string;
-  readonly revision: number;
-  readonly queueVersion: number;
-  readonly controlVersion: number;
-  readonly state: QueueState;
   readonly currentItemId: string;
-  readonly pauseRequested: boolean;
   readonly track: SessionTrack;
-  readonly positionMs: number;
-  readonly upcoming: readonly QueueItem[];
-  readonly history: readonly QueueHistory[];
-  readonly tracks: readonly SessionTrack[];
-  readonly error: QueueError | null;
-  readonly cleanupComplete: boolean | null;
+  readonly state: QueueState;
 }
 export type QueueRejectionCode =
   | SessionRejectionCode
@@ -62,6 +45,7 @@ export class PlaybackQueue {
   private readonly catalog: ReadonlyMap<string, SessionTrack>;
   private lastPause: { version: number; paused: boolean } | undefined;
   constructor(input: {
+    revision?: number;
     runtimeId: string;
     guildId: string;
     sessionId: string;
@@ -106,7 +90,7 @@ export class PlaybackQueue {
       guildId: input.guildId,
       sessionId: input.sessionId,
       voiceChannelId: input.voiceChannelId,
-      revision: 1,
+      revision: input.revision ?? 1,
       queueVersion: 1,
       controlVersion: 0,
       state: 'starting',
@@ -307,7 +291,7 @@ export class PlaybackQueue {
     if (this.value.pauseRequested) this.update({ state: 'paused' });
     return true;
   }
-  setPaused(itemId: string, version: number, paused: boolean): QueueMutation {
+  pauseCheck(itemId: string, version: number, paused: boolean): QueueMutation | undefined {
     if (itemId !== this.value.currentItemId) return rejected('STALE_ITEM');
     if (!Number.isSafeInteger(version) || version < 0 || typeof paused !== 'boolean')
       return rejected('INVALID_REQUEST');
@@ -322,12 +306,25 @@ export class PlaybackQueue {
       return rejected('STALE_CONTROL');
     }
     if (this.value.pauseRequested === paused) return { status: 'unchanged', snapshot: this.value };
+    return undefined;
+  }
+  setPaused(itemId: string, version: number, paused: boolean): QueueMutation {
+    const denied = this.pauseCheck(itemId, version, paused);
+    if (denied) return denied;
     this.lastPause = { version, paused };
     return this.update(
       { pauseRequested: paused, state: paused ? 'paused' : 'playing' },
       false,
       true,
     );
+  }
+  buffering(itemId: string): void {
+    if (
+      this.value.currentItemId === itemId &&
+      this.value.state === 'playing' &&
+      !this.value.pauseRequested
+    )
+      this.update({ state: 'transitioning' });
   }
   position(itemId: string, positionMs: number): boolean {
     if (

@@ -78,7 +78,11 @@ async function setup(
     fetch(`${origin}${path}`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json', ...extra },
-      body: JSON.stringify(body),
+      body: JSON.stringify(
+        /\/(pause|resume)$/.test(path) && body && typeof body === 'object' && !Array.isArray(body)
+          ? { ...body, currentItemId: playback.sessions.read(request.guildId)?.currentItemId }
+          : body,
+      ),
     });
   const body = {
     requestId: randomUUID(),
@@ -123,6 +127,226 @@ describe('authenticated playback HTTP and SSE', () => {
         entry.server.close((error) => (error ? reject(error) : resolve())),
       );
     }
+  });
+
+  it('should_share_order_and_cache_exact_receipts_when_queue_is_edited', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    const initial = app.sessions.read(request.guildId)!;
+    const prefix = `${app.base}/${initial.sessionId}`;
+    const add = {
+      requestId: randomUUID(),
+      expectedQueueVersion: initial.queueVersion,
+      trackReference: request.trackReference,
+    };
+    //when
+    const firstResponse = await app.post(add, `${prefix}/queue/items`);
+    const first = (await firstResponse.json()) as { itemId: string };
+    const repeat = await app.post(add, `${prefix}/queue/items`);
+    const second = (await (
+      await app.post(
+        {
+          ...add,
+          requestId: randomUUID(),
+          expectedQueueVersion: app.sessions.read(request.guildId)!.queueVersion,
+        },
+        `${prefix}/queue/items`,
+      )
+    ).json()) as { itemId: string };
+    const move = {
+      requestId: randomUUID(),
+      expectedQueueVersion: app.sessions.read(request.guildId)!.queueVersion,
+      beforeItemId: first.itemId,
+    };
+    const moved = await app.post(move, `${prefix}/queue/items/${second.itemId}/move`);
+    //then
+    expect(firstResponse.status).toBe(201);
+    expect(repeat.status).toBe(201);
+    expect(await repeat.json()).toEqual(first);
+    expect(first.itemId).not.toBe(second.itemId);
+    expect(moved.status).toBe(200);
+    expect(app.sessions.read(request.guildId)!.upcoming.map((x) => x.itemId)).toEqual([
+      second.itemId,
+      first.itemId,
+    ]);
+    expect((await app.post(move, `${prefix}/queue/items/${second.itemId}/move`)).status).toBe(200);
+    const removed = await app.get(`${prefix}/queue/items/${first.itemId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        expectedQueueVersion: app.sessions.read(request.guildId)!.queueVersion,
+      }),
+    });
+    expect(removed.status).toBe(200);
+    expect(app.sessions.read(request.guildId)!.upcoming.map((x) => x.itemId)).toEqual([
+      second.itemId,
+    ]);
+    expect(app.controls.starts).toBe(1);
+  });
+  it('should_reject_stale_reorder_without_overwriting_another_tab', async () => {
+    //given
+    const app = await setup();
+    await app.post(app.body);
+    const initial = app.sessions.read(request.guildId)!;
+    const path = `${app.base}/${initial.sessionId}/queue/items`;
+    const first = (await (
+      await app.post(
+        {
+          requestId: randomUUID(),
+          expectedQueueVersion: initial.queueVersion,
+          trackReference: request.trackReference,
+        },
+        path,
+      )
+    ).json()) as { itemId: string };
+    //when
+    const stale = await app.post(
+      { requestId: randomUUID(), expectedQueueVersion: initial.queueVersion, beforeItemId: null },
+      `${path}/${first.itemId}/move`,
+    );
+    //then
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: 'STALE_QUEUE' } });
+    expect(app.sessions.read(request.guildId)!.upcoming).toHaveLength(1);
+  });
+  it('should_address_current_occurrence_when_next_previous_and_pause_race', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    let current = app.sessions.read(request.guildId)!;
+    const prefix = `${app.base}/${current.sessionId}`;
+    await app.post(
+      {
+        requestId: randomUUID(),
+        expectedQueueVersion: current.queueVersion,
+        trackReference: request.trackReference,
+      },
+      `${prefix}/queue/items`,
+    );
+    current = app.sessions.read(request.guildId)!;
+    //when
+    const next = await app.post(
+      {
+        requestId: randomUUID(),
+        expectedQueueVersion: current.queueVersion,
+        expectedControlVersion: current.controlVersion,
+        currentItemId: current.currentItemId,
+      },
+      `${prefix}/next`,
+    );
+    await vi.waitFor(() => expect(app.sessions.read(request.guildId)?.state).toBe('playing'));
+    const stalePause = await fetch(`${app.origin}${prefix}/pause`, {
+      method: 'POST',
+      headers: { ...app.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedControlVersion: current.controlVersion,
+        currentItemId: current.currentItemId,
+      }),
+    });
+    //then
+    expect(next.status).toBe(202);
+    expect(stalePause.status).toBe(409);
+    expect(app.controls.pauses).toBe(0);
+    const selected = app.sessions.read(request.guildId)!;
+    expect(selected.currentItemId).not.toBe(current.currentItemId);
+    expect(selected.history[0]?.outcome).toBe('skipped');
+    const previous = await app.post(
+      {
+        requestId: randomUUID(),
+        expectedQueueVersion: selected.queueVersion,
+        expectedControlVersion: selected.controlVersion,
+        currentItemId: selected.currentItemId,
+      },
+      `${prefix}/previous`,
+    );
+    expect(previous.status).toBe(202);
+    await vi.waitFor(() => expect(app.sessions.read(request.guildId)?.state).toBe('playing'));
+    expect(app.sessions.read(request.guildId)!.history).toEqual([]);
+    expect(app.sessions.read(request.guildId)!.upcoming).toHaveLength(1);
+  });
+  it('should_require_csrf_origin_and_membership_when_delete_mutates_queue', async () => {
+    //given
+    const app = await setup();
+    await app.post(app.body);
+    const current = app.sessions.read(request.guildId)!;
+    const prefix = `${app.base}/${current.sessionId}`;
+    const added = (await (
+      await app.post(
+        {
+          requestId: randomUUID(),
+          expectedQueueVersion: current.queueVersion,
+          trackReference: request.trackReference,
+        },
+        `${prefix}/queue/items`,
+      )
+    ).json()) as { itemId: string };
+    const path = `${prefix}/queue/items/${added.itemId}`;
+    const input = {
+      requestId: randomUUID(),
+      expectedQueueVersion: app.sessions.read(request.guildId)!.queueVersion,
+    };
+    const deleting = (headers: Record<string, string>) =>
+      app.get(path, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(input),
+      });
+    //when & then
+    expect((await deleting({ 'X-CSRF-Token': 'wrong' })).status).toBe(403);
+    expect((await deleting({ Origin: 'https://untrusted.example' })).status).toBe(403);
+    app.controls.control = false;
+    expect((await deleting({})).status).toBe(403);
+    expect(app.sessions.read(request.guildId)!.upcoming).toHaveLength(1);
+  });
+  it('should_not_mutate_queue_when_logout_finishes_during_fresh_authorization', async () => {
+    //given
+    const app = await setup();
+    await app.post(app.body);
+    const current = app.sessions.read(request.guildId)!;
+    const access = deferred<Awaited<ReturnType<typeof app.check>>>();
+    app.check.mockClear();
+    app.check.mockReturnValueOnce(access.promise);
+    const sending = app.post(
+      {
+        requestId: randomUUID(),
+        expectedQueueVersion: current.queueVersion,
+        trackReference: request.trackReference,
+      },
+      `${app.base}/${current.sessionId}/queue/items`,
+    );
+    await vi.waitFor(() => expect(app.check).toHaveBeenCalled());
+    //when
+    app.store.logout(app.session.session);
+    access.resolve({
+      status: 'available',
+      canView: true,
+      canConnect: true,
+      botCanPlay: true,
+      actorVoiceChannelId: request.voiceChannelId,
+    });
+    //then
+    expect((await sending).status).toBe(401);
+    expect(app.sessions.read(request.guildId)!.upcoming).toEqual([]);
+  });
+  it('should_reject_pause_without_item_id_before_audio_effects', async () => {
+    //given
+    const app = await setup();
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    const current = app.sessions.read(request.guildId)!;
+    //when
+    const response = await fetch(`${app.origin}${app.base}/${current.sessionId}/pause`, {
+      method: 'POST',
+      headers: { ...app.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedControlVersion: current.controlVersion }),
+    });
+    //then
+    expect(response.status).toBe(400);
+    expect(app.controls.pauses).toBe(0);
   });
   it('should_pause_resume_and_reject_stale_control_when_tabs_share_one_session', async () => {
     //given
@@ -225,6 +449,7 @@ describe('authenticated playback HTTP and SSE', () => {
         runtimeId: current.runtimeId,
         guildId: current.guildId,
         sessionId: current.sessionId,
+        currentItemId: current.currentItemId,
         revision: current.revision,
         positionMs,
       });

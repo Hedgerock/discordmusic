@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyPosition,
+  changeQueue,
   setPlaybackPaused,
   formatPlaybackTime,
   newerPlayback,
@@ -21,6 +22,12 @@ const idle = {
   controlVersion: 0,
   positionMs: 0,
   state: 'idle',
+  currentItemId: null,
+  queueVersion: 0,
+  pauseRequested: false,
+  upcoming: [],
+  history: [],
+  tracks: [],
   sessionId: null,
   voiceChannelId: null,
   track: null,
@@ -31,6 +38,9 @@ const playing = {
   ...idle,
   revision: 2,
   state: 'playing',
+  currentItemId: sessionId,
+  queueVersion: 1,
+  tracks: [sessionTrack],
   sessionId,
   voiceChannelId: sessionRequest.voiceChannelId,
   track: sessionTrack,
@@ -45,6 +55,7 @@ describe('browser playback contract and ordering', () => {
       runtimeId,
       guildId: current.guildId,
       sessionId,
+      currentItemId: sessionId,
       revision: current.revision,
       positionMs: 5_000,
       private: 'ignored',
@@ -59,7 +70,12 @@ describe('browser playback contract and ordering', () => {
       { positionMs: 3_000 },
     ])
       expect(applyPosition(current, { ...frame, ...change })).toBe(current);
-    const paused = parsePlayback({ ...playing, state: 'paused', controlVersion: 1 });
+    const paused = parsePlayback({
+      ...playing,
+      state: 'paused',
+      pauseRequested: true,
+      controlVersion: 1,
+    });
     expect(applyPosition(paused, frame)).toBe(paused);
   });
   it.each([-1, NaN, 1.5, 190_001])(
@@ -73,6 +89,7 @@ describe('browser playback contract and ordering', () => {
           runtimeId,
           guildId: current.guildId,
           sessionId,
+          currentItemId: sessionId,
           revision: current.revision,
           positionMs,
         }),
@@ -85,15 +102,100 @@ describe('browser playback contract and ordering', () => {
     vi.stubGlobal('fetch', sending);
     //when & then
     await expect(
-      setPlaybackPaused(playing.guildId, sessionId, true, 3, 'csrf', new AbortController().signal),
+      setPlaybackPaused(
+        playing.guildId,
+        sessionId,
+        true,
+        3,
+        sessionId,
+        'csrf',
+        new AbortController().signal,
+      ),
     ).rejects.toThrow('lost');
     expect(sending).toHaveBeenCalledOnce();
     expect(sending.mock.calls[0]![0]).toContain('/' + sessionId + '/pause');
     expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
       expectedControlVersion: 3,
+      currentItemId: sessionId,
     });
     expect(sending.mock.calls[0]![1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
     expect(formatPlaybackTime(65_999)).toBe('1:05');
+  });
+
+  it.each([
+    { action: 'add' as const, trackReference: sessionTrack.trackReference },
+    { action: 'remove' as const, itemId: runtimeId },
+    { action: 'move' as const, itemId: runtimeId, beforeItemId: null, expectedQueueVersion: 7 },
+    { action: 'next' as const },
+    { action: 'previous' as const },
+  ])('should_send_one_versioned_queue_command_when_$action_response_is_lost', async (operation) => {
+    //given
+    const sending = vi.fn().mockRejectedValue(new TypeError('lost'));
+    vi.stubGlobal('fetch', sending);
+    const snapshot = parsePlayback({ ...playing, queueVersion: 3, controlVersion: 4 });
+    //when
+    await expect(
+      changeQueue(snapshot, operation, 'csrf', new AbortController().signal),
+    ).rejects.toThrow('lost');
+    //then
+    expect(sending).toHaveBeenCalledOnce();
+    const options = sending.mock.calls[0]![1];
+    const body = JSON.parse(options.body as string);
+    expect(options).toMatchObject({
+      method: operation.action === 'remove' ? 'DELETE' : 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+      headers: { 'X-CSRF-Token': 'csrf' },
+    });
+    expect(body).toMatchObject({
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      expectedQueueVersion: operation.action === 'move' ? 7 : 3,
+    });
+    if (operation.action === 'next' || operation.action === 'previous')
+      expect(body).toMatchObject({ currentItemId: sessionId, expectedControlVersion: 4 });
+    if (operation.action === 'move') expect(body.beforeItemId).toBeNull();
+  });
+  it('should_accept_held_transition_and_reject_duplicate_or_unknown_items_when_decoding_queue', () => {
+    //given
+    const item = { itemId: runtimeId, trackReference: sessionTrack.trackReference };
+    //when & then
+    expect(
+      parsePlayback({ ...playing, state: 'transitioning', pauseRequested: true, upcoming: [item] })
+        .state,
+    ).toBe('transitioning');
+    for (const upcoming of [
+      [item, item],
+      [{ ...item, itemId: sessionId }],
+      [{ ...item, trackReference: 'audius:unknown' }],
+    ])
+      expect(() => parsePlayback({ ...playing, upcoming })).toThrow();
+  });
+  it('should_keep_clock_monotonic_for_same_item_and_reset_for_successor_when_structural_snapshot_arrives', () => {
+    //given
+    const current = parsePlayback({ ...playing, positionMs: 8000 });
+    //when & then
+    expect(
+      newerPlayback(
+        current,
+        parsePlayback({ ...playing, revision: 3, queueVersion: 2, positionMs: 7000 }),
+      )?.positionMs,
+    ).toBe(8000);
+    expect(
+      newerPlayback(
+        current,
+        parsePlayback({ ...playing, revision: 3, currentItemId: runtimeId, positionMs: 0 }),
+      )?.positionMs,
+    ).toBe(0);
+    expect(
+      applyPosition(current, {
+        runtimeId,
+        guildId: playing.guildId,
+        sessionId,
+        currentItemId: runtimeId,
+        revision: 2,
+        positionMs: 9000,
+      }),
+    ).toBe(current);
   });
 
   it('should_drop_private_fields_when_a_snapshot_is_decoded', () => {

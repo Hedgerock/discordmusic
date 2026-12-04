@@ -151,6 +151,9 @@ export class SetPlaybackPaused {
     } catch {
       return unavailable;
     }
-    return this.sessions.setPaused(request);
+    return this.sessions.setPaused({
+      ...request,
+      currentItemId: request.currentItemId ?? snapshot.currentItemId!,
+    });
   }
 }

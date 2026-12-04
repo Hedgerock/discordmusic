@@ -8,7 +8,7 @@ export function waitForPlaybackEnd(
   player: AudioPlayer,
   signal: AbortSignal,
   activeBudgetMs: number,
-  pauseBudgetMs = maximumPauseMs,
+  pauseBudgetMs: number | null = maximumPauseMs,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let remaining = activeBudgetMs;
@@ -30,9 +30,10 @@ export function waitForPlaybackEnd(
     };
     const schedule = () => {
       clearTimeout(timer);
+      if (paused && pauseBudgetMs === null) return;
       timer = setTimeout(
         () => finish(new MusicPilotFailure(paused ? 'pause (timeout)' : 'audio finish (timeout)')),
-        paused ? pauseBudgetMs : Math.max(0, remaining),
+        paused ? pauseBudgetMs! : Math.max(0, remaining),
       );
     };
     const changed = (_previous: AudioPlayerState, next: AudioPlayerState) => {

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'discord.js';
 import { PlaybackQueue } from '../../core/model/playback-queue.js';
-import type { QueueError, QueueSnapshot } from '../../core/model/playback-queue.js';
+import type {
+  QueueError,
+  QueueSnapshot,
+  QueueMutation,
+  QueueTransition,
+} from '../../core/model/playback-queue.js';
 import type {
   QueuePlaybackPort,
   QueuePlaybackRequest,
@@ -19,13 +24,121 @@ import { prepareSessionChannels } from './session-channels.js';
 import type { GuildPlaybackConfig } from './session-channels.js';
 import { publicFailure, sessionTrack } from './session-runner.js';
 
-/** Full-lifecycle architecture probe. It does not register HTTP queue commands. */
+class QueueItemSkip extends Error {}
+/** Shared audio runtime used by persistent sessions and the standalone diagnostic. */
 export class DiscordQueuePlayback implements QueuePlaybackPort {
   private used = false;
+  private queue: PlaybackQueue | undefined;
+  private active: MusicPlayback | undefined;
+  private activeItemId: string | undefined;
+  private itemCancellation: AbortController | undefined;
+  private rootCancellation: AbortController | undefined;
+  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  private held: { itemId: string; release: () => void } | undefined;
+  position() {
+    return { itemId: this.activeItemId, positionMs: this.active?.positionMs() ?? 0 };
+  }
+  setPaused(input: {
+    currentItemId?: string;
+    expectedControlVersion: number;
+    paused: boolean;
+  }): QueueMutation {
+    const queue = this.queue;
+    if (!queue || !input.currentItemId) return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    const denied = queue.pauseCheck(
+      input.currentItemId,
+      input.expectedControlVersion,
+      input.paused,
+    );
+    if (denied) return denied;
+    if (this.rootCancellation?.signal.aborted)
+      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    if (this.activeItemId !== input.currentItemId)
+      return { status: 'rejected', code: 'STALE_ITEM' };
+    queue.position(input.currentItemId, this.active?.positionMs() ?? 0);
+    const held = this.held?.itemId === input.currentItemId;
+    if (!held) {
+      let accepted = false;
+      try {
+        accepted = (input.paused ? this.active?.pause() : this.active?.resume()) ?? false;
+      } catch {
+        this.rootCancellation?.abort(new MusicPilotFailure('audio control'));
+      }
+      if (!accepted) return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    }
+    const result = queue.setPaused(input.currentItemId, input.expectedControlVersion, input.paused);
+    if (input.paused) this.startPauseTimer();
+    else {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = undefined;
+      if (held) {
+        queue.buffering(input.currentItemId);
+        this.held?.release();
+      }
+    }
+    return result.status === 'rejected' ? result : { ...result, snapshot: queue.snapshot() };
+  }
+  transition(
+    action: 'next' | 'previous',
+    input: QueueTransition,
+    firstId: string,
+    returnedId: string,
+  ): QueueMutation {
+    const queue = this.queue;
+    if (!queue || this.rootCancellation?.signal.aborted)
+      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    if (this.activeItemId) queue.position(this.activeItemId, this.active?.positionMs() ?? 0);
+    const result =
+      action === 'next' ? queue.next(input) : queue.previous(input, firstId, returnedId);
+    if (result.status === 'applied') {
+      this.active?.detachResource();
+      this.itemCancellation?.abort(new QueueItemSkip());
+    }
+    return result;
+  }
+  private startPauseTimer() {
+    if (this.pauseTimer) return;
+    this.pauseTimer = setTimeout(
+      () => this.rootCancellation?.abort(new MusicPilotFailure('pause (timeout)')),
+      10 * 60_000,
+    );
+  }
+  private async waitForPlay(itemId: string, signal: AbortSignal): Promise<void> {
+    const queue = this.queue!;
+    queue.prepared(itemId);
+    if (!queue.snapshot().pauseRequested) return;
+    this.startPauseTimer();
+    await new Promise<void>((resolve, reject) => {
+      const aborted = () => {
+        signal.removeEventListener('abort', aborted);
+        reject(signal.reason);
+      };
+      this.held = {
+        itemId,
+        release: () => {
+          signal.removeEventListener('abort', aborted);
+          resolve();
+        },
+      };
+      if (signal.aborted) aborted();
+      else {
+        signal.addEventListener('abort', aborted, { once: true });
+        try {
+          this.options.onSnapshot?.(queue.snapshot());
+        } catch {
+          /* Observer isolation. */
+        }
+      }
+    }).finally(() => {
+      if (this.held?.itemId === itemId) this.held = undefined;
+    });
+  }
+
   private voice: MusicVoiceSession | undefined;
   constructor(
     private readonly client: Client,
     private readonly options: {
+      queue?: PlaybackQueue;
       guilds: readonly GuildPlaybackConfig[];
       ffmpegPath: string;
       apiKey?: string;
@@ -49,19 +162,23 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
     )
       throw new MusicPilotFailure('queue admission');
     this.options.signal.throwIfAborted();
-    const queue = new PlaybackQueue({
-      runtimeId: randomUUID(),
-      sessionId: randomUUID(),
-      guildId: request.guildId,
-      voiceChannelId: request.voiceChannelId,
-      first: { itemId: randomUUID(), trackReference: sessionTrack.trackReference },
-      tracks: [sessionTrack],
-    });
-    for (const reference of request.trackReferences.slice(1)) {
+    const queue =
+      this.options.queue ??
+      new PlaybackQueue({
+        runtimeId: randomUUID(),
+        sessionId: randomUUID(),
+        guildId: request.guildId,
+        voiceChannelId: request.voiceChannelId,
+        first: { itemId: randomUUID(), trackReference: sessionTrack.trackReference },
+        tracks: [sessionTrack],
+      });
+    this.queue = queue;
+    for (const reference of this.options.queue ? [] : request.trackReferences.slice(1)) {
       if (queue.add(reference, randomUUID(), queue.snapshot().queueVersion).status === 'rejected')
         throw new MusicPilotFailure('queue admission');
     }
     const { controller, unlink } = combineAbort(this.options.signal);
+    this.rootCancellation = controller;
     let unwatch = () => {};
     let playback: MusicPlayback | undefined;
     let playingItemId = queue.snapshot().currentItemId;
@@ -86,6 +203,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
       while (['starting', 'transitioning'].includes(queue.snapshot().state)) {
         controller.signal.throwIfAborted();
         playback = undefined;
+        this.active = undefined;
         playingItemId = queue.snapshot().currentItemId;
         await bounded(
           (this.options.verify ?? verifyFfmpeg)(this.options.ffmpegPath),
@@ -112,6 +230,8 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         }
         controller.signal.throwIfAborted();
         const itemId = playingItemId;
+        this.activeItemId = itemId;
+        this.itemCancellation = new AbortController();
         playback = new MusicPlayback({
           guildId: request.guildId,
           voiceChannelId: request.voiceChannelId,
@@ -119,23 +239,36 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
           ffmpegPath: this.options.ffmpegPath,
           adapterCreator: channels.voice.guild.voiceAdapterCreator,
           source,
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, this.itemCancellation.signal]),
+          externalPauseLimit: true,
+          waitForPlay: (signal) => this.waitForPlay(itemId, signal),
           voiceSession: this.voice,
           announce: (signal) => publishAttribution(this.client, guild.textChannelId, signal),
           onState: (state) => {
             if (state === 'playing' && queue.playing(itemId)) emit();
           },
           onComplete: () => {
-            if (!queue.complete(itemId)) throw new MusicPilotFailure('queue completion ownership');
+            if (!queue.complete(itemId) && queue.snapshot().currentItemId === itemId)
+              throw new MusicPilotFailure('queue completion ownership');
             emit();
           },
         });
+        this.active = playback;
         try {
           await playback.requestPlayback({
             guildId: request.guildId,
             voiceChannelId: request.voiceChannelId,
             trackReference: sessionTrack.trackReference,
           });
+        } catch (cause: unknown) {
+          if (
+            cause instanceof QueueItemSkip &&
+            !playback.cleanupIncomplete &&
+            queue.snapshot().currentItemId !== itemId &&
+            !controller.signal.aborted
+          )
+            continue;
+          throw cause;
         } finally {
           complete = complete && !playback.cleanupIncomplete;
         }
@@ -147,6 +280,11 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
       queue.stopping(failure.cause instanceof SessionStop);
       emit();
     } finally {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = undefined;
+      this.held = undefined;
+      this.active = undefined;
+      this.activeItemId = undefined;
       // Do not let our own final abort replace the actual result.
       controller.signal.removeEventListener('abort', aborted);
       complete = (this.voice?.close() ?? true) && complete;

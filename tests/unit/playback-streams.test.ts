@@ -19,6 +19,47 @@ function signedIn() {
 }
 describe('bounded playback observers', () => {
   afterEach(() => vi.useRealTimers());
+  it('should_reject_oversized_initial_snapshot_before_headers_and_release_subscription', async () => {
+    //given
+    const { store, created } = signedIn();
+    const playback = createWebPlayback();
+    playback.sessions.start(sessionRequest);
+    const snapshot = playback.sessions.read(sessionRequest.guildId)!;
+    const unsubscribe = vi.fn();
+    const streams = new PlaybackStreams({ subscribe: () => unsubscribe, maxStreams: 1 });
+    const response = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: vi.fn(),
+      end: vi.fn(),
+    });
+    //when & then
+    await expect(
+      streams.open(
+        new EventEmitter() as IncomingMessage,
+        response as unknown as ServerResponse,
+        sessionRequest.guildId,
+        {
+          session: created.session,
+          signal: new AbortController().signal,
+          assertCurrent: () => {},
+          read: async () => ({
+            ...snapshot,
+            track: { ...snapshot.track!, attribution: 'x'.repeat(65536) },
+          }),
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_TOO_LARGE', status: 503 });
+    expect(response.writeHead).not.toHaveBeenCalled();
+    expect(response.write).not.toHaveBeenCalled();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(streams.hasCapacity(created.session.key)).toBe(true);
+    expect(playback.sessions.read(sessionRequest.guildId)!.state).toBe('starting');
+    streams.close();
+    store.close();
+    await playback.sessions.close();
+  });
   it('should_notify_rotation_and_logout_when_another_observer_throws', () => {
     //given
     const { store, created } = signedIn();
@@ -74,6 +115,7 @@ describe('bounded playback observers', () => {
   });
   it('should_drop_slow_stream_and_release_slot_when_socket_buffer_is_full', async () => {
     //given
+    vi.useFakeTimers();
     const { store, created } = signedIn();
     const playback = createWebPlayback();
     const unsubscribe = vi.fn();
@@ -100,12 +142,100 @@ describe('bounded playback observers', () => {
       },
     );
     //then
+    expect(response.destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(response.destroy).toHaveBeenCalledOnce();
     expect(unsubscribe).toHaveBeenCalledOnce();
     expect(subscriptions.hasCapacity(created.session.key)).toBe(true);
     subscriptions.close();
     store.close();
     await playback.sessions.close();
+  });
+
+  it('should_reauthorize_latest_snapshot_after_drain_without_buffering_intermediate_frames', async () => {
+    //given
+    vi.useFakeTimers();
+    const { store, created } = signedIn();
+    const playback = createWebPlayback();
+    playback.controls.autoPlaying = true;
+    const read = vi.fn(async () => playback.sessions.read(sessionRequest.guildId)!);
+    const streams = new PlaybackStreams({ subscribe: playback.options.subscribe });
+    const response = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: vi.fn().mockReturnValue(false),
+      end: vi.fn(),
+      destroy: vi.fn(),
+    });
+    await streams.open(
+      new EventEmitter() as IncomingMessage,
+      response as unknown as ServerResponse,
+      sessionRequest.guildId,
+      {
+        session: created.session,
+        signal: new AbortController().signal,
+        assertCurrent: () => {},
+        read,
+      },
+    );
+    //when
+    playback.sessions.start(sessionRequest);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledOnce();
+    expect(response.write).toHaveBeenCalledOnce();
+    response.write.mockReturnValue(true);
+    response.emit('drain');
+    await vi.advanceTimersByTimeAsync(0);
+    //then
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(response.write).toHaveBeenCalledTimes(2);
+    expect(response.write.mock.calls[1]![0]).toContain('"state":"playing"');
+    streams.close();
+    store.close();
+    await playback.sessions.close();
+    expect(response.listenerCount('drain')).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('should_destroy_buffered_stream_immediately_when_session_is_revoked', async () => {
+    //given
+    vi.useFakeTimers();
+    const { store, created } = signedIn();
+    const playback = createWebPlayback();
+    const streams = new PlaybackStreams({ subscribe: playback.options.subscribe });
+    store.onInvalidated((key) => streams.revoke(key));
+    const response = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      writeHead: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: vi.fn().mockReturnValue(false),
+      end: vi.fn(),
+      destroy: vi.fn(),
+    });
+    await streams.open(
+      new EventEmitter() as IncomingMessage,
+      response as unknown as ServerResponse,
+      sessionRequest.guildId,
+      {
+        session: created.session,
+        signal: new AbortController().signal,
+        assertCurrent: () => {},
+        read: async () => playback.sessions.read(sessionRequest.guildId)!,
+      },
+    );
+    //when
+    store.logout(created.session);
+    response.emit('drain');
+    await vi.advanceTimersByTimeAsync(5_000);
+    //then
+    expect(response.destroy).toHaveBeenCalledOnce();
+    expect(response.end).not.toHaveBeenCalled();
+    expect(response.write).toHaveBeenCalledOnce();
+    expect(response.listenerCount('drain')).toBe(0);
+    streams.close();
+    store.close();
+    await playback.sessions.close();
+    expect(vi.getTimerCount()).toBe(0);
   });
   it('should_check_intervening_revision_when_state_changes_during_initial_authorization', async () => {
     //given

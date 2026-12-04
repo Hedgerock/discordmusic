@@ -1,3 +1,6 @@
+import type { ChangeQueue } from '../../core/use-case/change-queue.js';
+import type { QueueAction } from '../../core/port/queue-commands-port.js';
+import { PlaybackPayloadFailure } from './playback-streams.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type {
   StartPlayback,
@@ -23,6 +26,7 @@ export interface WebPlaybackOptions extends PlaybackStreamOptions {
     readonly stop: Pick<StopPlayback, 'execute'>;
     readonly read: Pick<ReadPlayback, 'execute'>;
     readonly pause: Pick<SetPlaybackPaused, 'execute'>;
+    readonly queue: Pick<ChangeQueue, 'execute'>;
   };
   readonly now?: () => number;
   readonly userLimit?: number;
@@ -37,7 +41,9 @@ export interface PlaybackHttpContext {
 }
 export const playbackPath = (path: string) =>
   path === '/api/catalog' ||
-  /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume))?$/.test(path);
+  /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
+    path,
+  );
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -47,6 +53,11 @@ const statusFor = (code: SessionRejectionCode): number => {
   if (['FORBIDDEN', 'NOT_IN_VOICE_CHANNEL', 'BOT_PERMISSIONS'].includes(code)) return 403;
   if (
     [
+      'STALE_QUEUE',
+      'STALE_ITEM',
+      'QUEUE_FULL',
+      'NO_NEXT_TRACK',
+      'NO_PREVIOUS_TRACK',
       'PLAYBACK_BUSY',
       'STALE_SESSION',
       'REQUEST_CONFLICT',
@@ -105,7 +116,8 @@ export class WebPlaybackRoutes {
     try {
       await this.execute(request, response, path, context);
     } catch (cause: unknown) {
-      if (!(cause instanceof PlaybackFailure)) throw cause;
+      if (!(cause instanceof PlaybackFailure) && !(cause instanceof PlaybackPayloadFailure))
+        throw cause;
       if (response.destroyed || response.writableEnded) return;
       if (cause.status === 429) response.setHeader('Retry-After', '60');
       response.writeHead(cause.status, { 'Content-Type': 'application/json; charset=utf-8' }).end(
@@ -123,18 +135,24 @@ export class WebPlaybackRoutes {
   ) {
     if (!this.options || !this.streams) throw new PlaybackFailure('PLAYBACK_UNAVAILABLE', 503);
     const match = path.match(
-      /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume))?$/,
+      /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume|next|previous|queue\/items)(?:\/([^/]+)(?:\/(move))?)?)?$/,
     );
-    const method = match?.[3] ? 'POST' : match && !match[2] ? 'GET, POST' : 'GET';
+    const action =
+      match?.[4] === 'queue/items' ? (match[6] ? 'move' : match[5] ? 'remove' : 'add') : match?.[4];
+    if (match?.[5] && match[4] !== 'queue/items') throw new PlaybackFailure('INVALID_REQUEST', 400);
+    const method =
+      action === 'remove' ? 'DELETE' : action ? 'POST' : match && !match[2] ? 'GET, POST' : 'GET';
     if (!method.split(', ').includes(request.method ?? '')) {
       response.writeHead(405, { Allow: method }).end();
       return;
     }
     const send = (status: number, body: unknown) => {
       context.assertCurrent();
+      const payload = JSON.stringify(body);
+      if (Buffer.byteLength(payload, 'utf8') > 64 * 1024) throw new PlaybackPayloadFailure();
       response
         .writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-        .end(JSON.stringify(body));
+        .end(payload);
     };
     if (path === '/api/catalog') {
       const { trackReference, title, artist, durationSeconds, attribution } = this.options.track;
@@ -164,52 +182,111 @@ export class WebPlaybackRoutes {
     }
     context.assertMutation();
     const body = await context.invoke(
-      (signal) => playbackBody(request, signal, Boolean(match?.[3])),
+      (signal) => playbackBody(request, signal, action === 'stop'),
       context.signal,
     );
     context.assertCurrent();
-    if (match?.[3]) {
-      if (!uuid(match[3])) throw new AuthFailure('INVALID_REQUEST', 400);
-      if (
-        match[4] === 'stop'
-          ? Object.keys(body).length !== 0
-          : Object.keys(body).length !== 1 ||
-            !Object.hasOwn(body, 'expectedControlVersion') ||
-            !Number.isSafeInteger(body.expectedControlVersion) ||
-            (body.expectedControlVersion as number) < 0
-      )
-        throw new AuthFailure('INVALID_REQUEST', 400);
+    const exact = (keys: string[]) =>
+      Object.keys(body).length === keys.length && keys.every((key) => Object.hasOwn(body, key));
+    const version = (key: string) => Number.isSafeInteger(body[key]) && (body[key] as number) >= 0;
+    if (action) {
+      if (!uuid(match?.[3])) throw new AuthFailure('INVALID_REQUEST', 400);
+      if (action === 'stop') {
+        if (!exact([])) throw new AuthFailure('INVALID_REQUEST', 400);
+      } else if (action === 'pause' || action === 'resume') {
+        if (
+          !exact(['expectedControlVersion', 'currentItemId']) ||
+          !version('expectedControlVersion') ||
+          !uuid(body.currentItemId)
+        )
+          throw new AuthFailure('INVALID_REQUEST', 400);
+      } else {
+        const extra =
+          action === 'add'
+            ? ['trackReference']
+            : action === 'move'
+              ? ['beforeItemId']
+              : action === 'next' || action === 'previous'
+                ? ['currentItemId', 'expectedControlVersion']
+                : [];
+        if (
+          !exact(['requestId', 'expectedQueueVersion', ...extra]) ||
+          !uuid(body.requestId) ||
+          !version('expectedQueueVersion')
+        )
+          throw new AuthFailure('INVALID_REQUEST', 400);
+        if ((action === 'move' || action === 'remove') && !uuid(match?.[5]))
+          throw new AuthFailure('INVALID_REQUEST', 400);
+        if (action === 'add' && body.trackReference !== this.options.track.trackReference)
+          throw new AuthFailure('INVALID_REQUEST', 400);
+        if (action === 'move' && body.beforeItemId !== null && !uuid(body.beforeItemId))
+          throw new AuthFailure('INVALID_REQUEST', 400);
+        if (
+          (action === 'next' || action === 'previous') &&
+          (!uuid(body.currentItemId) || !version('expectedControlVersion'))
+        )
+          throw new AuthFailure('INVALID_REQUEST', 400);
+      }
     } else if (
-      Object.keys(body).length !== 3 ||
-      !Object.keys(body).every((key) =>
-        ['requestId', 'voiceChannelId', 'trackReference'].includes(key),
-      ) ||
+      !exact(['requestId', 'voiceChannelId', 'trackReference']) ||
       !uuid(body.requestId) ||
+      !isDiscordId(String(body.voiceChannelId ?? '')) ||
       typeof body.voiceChannelId !== 'string' ||
-      !isDiscordId(body.voiceChannelId) ||
       body.trackReference !== this.options.track.trackReference
     )
       throw new AuthFailure('INVALID_REQUEST', 400);
     this.charge(actor.actorId, actor.guildId);
     await context.invoke(async (signal) => {
       const commands = this.options!.commands(signal, context.assertCurrent);
-      if (match?.[3] && match[4] !== 'stop') {
+      const sessionId = match?.[3]?.toLowerCase();
+      if (action === 'pause' || action === 'resume') {
         const result = await commands.pause.execute({
           ...actor,
-          sessionId: match[3].toLowerCase(),
-          paused: match[4] === 'pause',
+          sessionId: sessionId!,
+          currentItemId: (body.currentItemId as string).toLowerCase(),
+          paused: action === 'pause',
           expectedControlVersion: body.expectedControlVersion as number,
         });
         if (result.status === 'rejected')
           throw new PlaybackFailure(result.code, statusFor(result.code));
         send(200, { snapshot: publicSnapshot(result.snapshot) });
-      } else if (match?.[3]) {
-        const result = await commands.stop.execute({ ...actor, sessionId: match[3].toLowerCase() });
+      } else if (action === 'stop') {
+        const result = await commands.stop.execute({ ...actor, sessionId: sessionId! });
         if (result.status === 'rejected')
           throw new PlaybackFailure(result.code, statusFor(result.code));
         send(result.status === 'accepted' ? 202 : 200, {
           snapshot: publicSnapshot(result.snapshot),
         });
+      } else if (action) {
+        let operation: QueueAction;
+        if (action === 'add') operation = { action, trackReference: body.trackReference as string };
+        else if (action === 'remove') operation = { action, itemId: match![5]!.toLowerCase() };
+        else if (action === 'move')
+          operation = {
+            action,
+            itemId: match![5]!.toLowerCase(),
+            beforeItemId:
+              body.beforeItemId === null ? null : (body.beforeItemId as string).toLowerCase(),
+          };
+        else
+          operation = {
+            action: action as 'next' | 'previous',
+            currentItemId: (body.currentItemId as string).toLowerCase(),
+            expectedControlVersion: body.expectedControlVersion as number,
+          };
+        const result = await commands.queue.execute({
+          ...actor,
+          ...operation,
+          sessionId: sessionId!,
+          requestId: (body.requestId as string).toLowerCase(),
+          expectedQueueVersion: body.expectedQueueVersion as number,
+        });
+        if (result.status === 'rejected')
+          throw new PlaybackFailure(result.code, statusFor(result.code));
+        send(
+          action === 'add' ? 201 : action === 'next' || action === 'previous' ? 202 : 200,
+          result.receipt,
+        );
       } else {
         const result = await commands.start.execute({
           ...actor,

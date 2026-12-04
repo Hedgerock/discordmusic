@@ -1,3 +1,4 @@
+import { ChangeQueue } from '../../src/core/use-case/change-queue.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlaybackSessions } from '../../src/adapters/session/playback-sessions.js';
 import { sessionTrack } from '../../src/adapters/discord/session-runner.js';
@@ -49,6 +50,10 @@ function setup(firstFails = false) {
     }),
   };
   const commands = {
+    queue: new ChangeQueue(access, {
+      read: (id) => sessions.read(id),
+      mutateQueue: () => ({ status: 'rejected', code: 'PLAYBACK_NOT_READY' }),
+    }),
     pause: new SetPlaybackPaused(access, sessions),
     start: new StartPlayback(access, sessions),
     stop: new StopPlayback(access, sessions),

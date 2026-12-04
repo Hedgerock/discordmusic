@@ -1,9 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ApiFailure, logoutSession, readChannels, readGuilds, readSession } from '../lib/auth';
+import {
+  ApiFailure,
+  authErrorDescription,
+  logoutSession,
+  readChannels,
+  readGuilds,
+  readSession,
+} from '../lib/auth';
 import type { BrowserChannel, BrowserGuild, BrowserSession } from '../lib/auth';
 import PlaybackPanel from './playback-panel';
+const sessionCheckWarning =
+  'Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.';
+
 type View =
   | { readonly kind: 'loading' | 'anonymous' | 'unavailable' }
   | { readonly kind: 'authenticated' | 'ending'; readonly session: BrowserSession };
@@ -13,15 +23,41 @@ export default function AuthPanel() {
   const [guilds, setGuilds] = useState<readonly BrowserGuild[]>([]);
   const [guildsState, setGuildsState] = useState<'loading' | 'ready' | 'failed'>('ready');
   const [guildId, setGuildId] = useState('');
+  const [validatedRefresh, setValidatedRefresh] = useState<number | null>(null);
+  const [accessError, setAccessError] = useState('');
+  const [channelsError, setChannelsError] = useState('');
   const [channels, setChannels] = useState<readonly BrowserChannel[]>([]);
   const [channelsState, setChannelsState] = useState<'idle' | 'loading' | 'ready' | 'failed'>(
     'idle',
   );
   const [channelId, setChannelId] = useState('');
+  const [channelReload, setChannelReload] = useState(0);
   const [message, setMessage] = useState('');
   const active = useRef<AbortController | null>(null);
   const logout = useRef<AbortController | null>(null);
   const ending = useRef(false);
+  const confirmedSession = useRef<BrowserSession | null>(null);
+  const focusRead = useRef<AbortController | null>(null);
+  const fullRead = useRef(false);
+  const accessVersion = useRef(0);
+  const clearAccess = () => {
+    accessVersion.current++;
+    active.current?.abort();
+    focusRead.current?.abort();
+    fullRead.current = false;
+    confirmedSession.current = null;
+    setGuilds([]);
+    setGuildId('');
+    setChannels([]);
+    setChannelId('');
+    setChannelsState('idle');
+    setValidatedRefresh(null);
+    setAccessError('');
+    setChannelsError('');
+    setView({ kind: 'anonymous' });
+    setMessage((current) => (current === sessionCheckWarning ? '' : current));
+  };
+
   useEffect(() => {
     const reason = new URL(window.location.href).searchParams.get('auth');
     if (reason) {
@@ -35,119 +71,180 @@ export default function AuthPanel() {
       window.history.replaceState(window.history.state, '', window.location.pathname);
     }
     const focus = () => {
-      if (!ending.current) setRefresh((value) => value + 1);
+      if (
+        ending.current ||
+        fullRead.current ||
+        focusRead.current ||
+        document.visibilityState !== 'visible'
+      )
+        return;
+      const controller = new AbortController();
+      focusRead.current = controller;
+      const version = accessVersion.current;
+      void readSession(controller.signal)
+        .then((session) => {
+          if (controller.signal.aborted || version !== accessVersion.current || ending.current)
+            return;
+          const previous = confirmedSession.current;
+          if (!session || session.expiresAt <= Date.now()) {
+            clearAccess();
+            if (previous) setMessage('Сессия больше не действует. Войдите снова.');
+            return;
+          }
+          if (
+            !previous ||
+            previous.csrfToken !== session.csrfToken ||
+            previous.user.id !== session.user.id
+          ) {
+            clearAccess();
+            setView({ kind: 'loading' });
+            setRefresh((value) => value + 1);
+            return;
+          }
+          confirmedSession.current = session;
+          setView((current) =>
+            current.kind !== 'authenticated'
+              ? current
+              : current.session.csrfToken === session.csrfToken &&
+                  current.session.user.id === session.user.id &&
+                  current.session.user.displayName === session.user.displayName &&
+                  current.session.expiresAt === session.expiresAt
+                ? current
+                : { kind: 'authenticated', session },
+          );
+          setMessage((current) => (current === sessionCheckWarning ? '' : current));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted && version === accessVersion.current && !ending.current)
+            setMessage(sessionCheckWarning);
+        })
+        .finally(() => {
+          if (focusRead.current === controller) focusRead.current = null;
+        });
+    };
+    const visible = () => {
+      if (document.visibilityState === 'visible') focus();
     };
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) focus();
     };
     window.addEventListener('focus', focus);
     window.addEventListener('pageshow', restored);
+    document.addEventListener('visibilitychange', visible);
     return () => {
       window.removeEventListener('focus', focus);
       window.removeEventListener('pageshow', restored);
+      document.removeEventListener('visibilitychange', visible);
+      focusRead.current?.abort();
       logout.current?.abort();
     };
   }, []);
+  const expiresAt =
+    view.kind === 'authenticated' || view.kind === 'ending' ? view.session.expiresAt : null;
+  useEffect(() => {
+    if (expiresAt === null) return;
+    const expiry = setTimeout(
+      () => {
+        clearAccess();
+        setMessage('Срок входа истёк. Войдите снова.');
+      },
+      Math.max(0, expiresAt - Date.now()),
+    );
+    return () => clearTimeout(expiry);
+  }, [expiresAt]);
   useEffect(() => {
     const controller = new AbortController();
+    accessVersion.current++;
+    focusRead.current?.abort();
+    fullRead.current = true;
     active.current = controller;
     let current = true;
     let signedIn = false;
-    let expiry: ReturnType<typeof setTimeout> | undefined;
-    const deadline = setTimeout(() => {
-      controller.abort();
-      if (current) {
-        if (signedIn) setGuildsState('failed');
-        else setView({ kind: 'unavailable' });
-      }
-    }, 5_000);
-    setView({ kind: 'loading' });
+    const anonymous = () => clearAccess();
+    setGuildsState('loading');
+    setAccessError('');
+    setView((previous) => (previous.kind === 'authenticated' ? previous : { kind: 'loading' }));
     void (async () => {
       const session = await readSession(controller.signal);
-      if (controller.signal.aborted) return;
+      if (!current || controller.signal.aborted) return;
       if (!session || session.expiresAt <= Date.now()) {
-        setGuilds([]);
-        setGuildId('');
-        setChannels([]);
-        setChannelId('');
-        setView({ kind: 'anonymous' });
+        anonymous();
         return;
       }
+      confirmedSession.current = session;
+      setMessage((current) => (current === sessionCheckWarning ? '' : current));
       setView({ kind: 'authenticated', session });
       signedIn = true;
-      setGuildsState('loading');
-      expiry = setTimeout(() => {
-        if (!current) return;
-        controller.abort();
-        setGuilds([]);
-        setGuildId('');
-        setChannels([]);
-        setChannelId('');
-        setView({ kind: 'anonymous' });
-        setMessage('Срок входа истёк. Войдите снова.');
-      }, session.expiresAt - Date.now());
       const available = await readGuilds(controller.signal);
-      if (!controller.signal.aborted) {
-        setGuilds(available);
-        setGuildId((current) => (available.some((guild) => guild.id === current) ? current : ''));
-        setGuildsState('ready');
-      }
+      if (!current || controller.signal.aborted) return;
+      setGuilds(available);
+      setGuildId((previous) => (available.some((guild) => guild.id === previous) ? previous : ''));
+      setGuildsState('ready');
+      setAccessError('');
+      setValidatedRefresh(refresh);
     })()
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted) {
-          if (cause instanceof ApiFailure && cause.status === 401) setView({ kind: 'anonymous' });
-          else if (signedIn) setGuildsState('failed');
-          else setView({ kind: 'unavailable' });
+        if (!current || controller.signal.aborted) return;
+        if (cause instanceof ApiFailure && cause.status === 401) anonymous();
+        else {
+          setAccessError(authErrorDescription(cause));
+          if (signedIn) setGuildsState('failed');
+          else {
+            confirmedSession.current = null;
+            setView({ kind: 'unavailable' });
+          }
         }
       })
-      .finally(() => clearTimeout(deadline));
+      .finally(() => {
+        if (active.current === controller) fullRead.current = false;
+      });
     return () => {
       current = false;
-      clearTimeout(deadline);
-      clearTimeout(expiry);
       controller.abort();
+      if (active.current === controller) fullRead.current = false;
     };
   }, [refresh]);
   useEffect(() => {
     setChannels([]);
-    if (!guildId) {
-      setChannelId('');
+    setChannelsError('');
+    if (!guildId || validatedRefresh !== refresh) {
+      if (!guildId) setChannelId('');
       setChannelsState('idle');
       return;
     }
     const controller = new AbortController();
     let current = true;
-    const deadline = setTimeout(() => {
-      controller.abort();
-      if (current) setChannelsState('failed');
-    }, 5_000);
     setChannelsState('loading');
     void readChannels(guildId, controller.signal)
       .then((available) => {
-        if (!controller.signal.aborted) {
-          setChannels(available);
-          setChannelId((current) =>
-            available.some((channel) => channel.id === current) ? current : '',
-          );
-          setChannelsState('ready');
-        }
+        if (!current || controller.signal.aborted) return;
+        setChannels(available);
+        setChannelId((previous) =>
+          available.some((channel) => channel.id === previous) ? previous : '',
+        );
+        setChannelsState('ready');
+        setChannelsError('');
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted) {
-          if (cause instanceof ApiFailure && cause.status === 401) setRefresh((value) => value + 1);
-          else setChannelsState('failed');
+        if (!current || controller.signal.aborted) return;
+        if (cause instanceof ApiFailure && cause.status === 401) setRefresh((value) => value + 1);
+        else {
+          setChannelsError(authErrorDescription(cause));
+          setChannelsState('failed');
         }
-      })
-      .finally(() => clearTimeout(deadline));
+      });
     return () => {
       current = false;
-      clearTimeout(deadline);
       controller.abort();
     };
-  }, [guildId, refresh]);
+  }, [guildId, refresh, validatedRefresh, channelReload]);
+
   const leave = async () => {
     if (view.kind !== 'authenticated' || ending.current) return;
     ending.current = true;
+    accessVersion.current++;
+    focusRead.current?.abort();
+    confirmedSession.current = null;
     active.current?.abort();
     setGuildId('');
     setChannels([]);
@@ -185,6 +282,7 @@ export default function AuthPanel() {
       {view.kind === 'unavailable' && (
         <>
           <p>Вход временно недоступен. Попробуйте позже.</p>
+          {accessError && <p>{accessError}</p>}
           <button onClick={() => setRefresh((value) => value + 1)}>Повторить проверку входа</button>
         </>
       )}
@@ -202,7 +300,10 @@ export default function AuthPanel() {
           {guildsState === 'loading' ? (
             <p aria-live="polite">Получаем доступные серверы…</p>
           ) : guildsState === 'failed' ? (
-            <p aria-live="polite">Не удалось обновить доступ. Попробуйте ещё раз.</p>
+            <div aria-live="polite">
+              <p>Не удалось обновить доступ. Попробуйте ещё раз.</p>
+              {accessError && <p>{accessError}</p>}
+            </div>
           ) : guilds.length === 0 ? (
             <p>Доступных серверов пока нет.</p>
           ) : (
@@ -225,7 +326,16 @@ export default function AuthPanel() {
               </select>
               {channelsState === 'loading' && <p aria-live="polite">Получаем голосовые каналы…</p>}
               {channelsState === 'failed' && (
-                <p aria-live="polite">Не удалось получить каналы. Обновите доступ.</p>
+                <div aria-live="polite">
+                  <p>Не удалось получить каналы. Обновите доступ.</p>
+                  {channelsError && <p>{channelsError}</p>}
+                  <button
+                    disabled={view.kind === 'ending' || validatedRefresh !== refresh}
+                    onClick={() => setChannelReload((value) => value + 1)}
+                  >
+                    Повторить загрузку каналов
+                  </button>
+                </div>
               )}
               {channelsState === 'ready' &&
                 (channels.length === 0 ? (
@@ -249,6 +359,7 @@ export default function AuthPanel() {
                         </option>
                       ))}
                     </select>
+                    <p>После смены канала в Discord обновите доступ.</p>
                   </>
                 ))}
             </>

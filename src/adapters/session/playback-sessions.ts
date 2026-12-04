@@ -130,6 +130,12 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       revision: 0,
       controlVersion: 0,
       positionMs: 0,
+      currentItemId: null,
+      queueVersion: 0,
+      pauseRequested: false,
+      upcoming: Object.freeze([]),
+      history: Object.freeze([]),
+      tracks: Object.freeze([]),
       state: 'idle',
       sessionId: null,
       voiceChannelId: null,
@@ -161,6 +167,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       guildId,
       revision: snapshot.revision,
       sessionId: snapshot.sessionId,
+      currentItemId: snapshot.currentItemId,
       positionMs: snapshot.positionMs,
     });
   }
@@ -198,6 +205,12 @@ export class PlaybackSessions implements PlaybackSessionsPort {
         revision: (previous?.snapshot.revision ?? 0) + 1,
         controlVersion: 0,
         positionMs: 0,
+        currentItemId: sessionId,
+        queueVersion: 1,
+        pauseRequested: false,
+        upcoming: Object.freeze([]),
+        history: Object.freeze([]),
+        tracks: Object.freeze([track]),
         state: 'starting',
         sessionId,
         voiceChannelId: request.voiceChannelId,
@@ -248,6 +261,7 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       ...entry.snapshot,
       positionMs: this.sample(entry),
       ...change,
+      pauseRequested: (change.state ?? entry.snapshot.state) === 'paused',
       revision: entry.snapshot.revision + 1,
     });
     this.publish(entry.snapshot.guildId);
@@ -280,6 +294,11 @@ export class PlaybackSessions implements PlaybackSessionsPort {
       return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
     if (entry.snapshot.cleanupComplete === false)
       return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    if (
+      request.currentItemId !== undefined &&
+      request.currentItemId !== entry.snapshot.currentItemId
+    )
+      return { status: 'rejected', code: 'STALE_ITEM' };
     const desired = request.paused ? 'paused' : 'playing';
     if (entry.finalized || !['playing', 'paused'].includes(entry.snapshot.state) || !entry.control)
       return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };

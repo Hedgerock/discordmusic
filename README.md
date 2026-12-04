@@ -30,8 +30,10 @@ The [OAuth acceptance report](docs/testing/results/2026-12-03-discord-oauth-acce
 Browser play/stop controls and authenticated SSE snapshots are implemented for the approved track on a configured test server.
 Automated HTTP and production browser tests use substitute services; the owner confirmed the expected live web-playback behavior and successful checks.
 The [web playback acceptance report](docs/testing/results/2026-12-03-web-playback-acceptance.md) (Russian) records the confirmation and its limits.
-Search, queues, playlists, and broader music service integrations remain planned.
-The [next player design](docs/design/player-experience.md) (Russian) defines ordinary/tunnel views, queue/history, and a mini-window; these are planned capabilities.
+A bounded per-server web queue and navigation history are implemented for repeated occurrences of the approved track.
+Next/previous, remove, drag-and-drop, and keyboard reorder share the server order across tabs; live queue acceptance is pending.
+Search, saved playlists, and broader music service integrations remain planned.
+The [next player design](docs/design/player-experience.md) (Russian) defines the broader ordinary/tunnel player and mini-window concept; visualization and window features remain planned. Queue/history behavior is documented in the implemented queue contract.
 
 ## Planned capabilities
 
@@ -149,10 +151,22 @@ WEB_ALLOW_INSECURE_HTTP=true
 
 Run `server:start` and `web:dev` in separate terminals and open `http://127.0.0.1:3000`.
 The page supports sign-in, server/channel selection, access refresh, and logout.
+Access refresh confirms the session and server list before loading channels, with a separate bounded deadline for each read.
+Refreshing the same session keeps the active player subscription; a backend restart requires signing in again.
+Temporary access failures can be retried with the refresh control; playback commands are not replayed.
+Returning to the page rechecks the local sign-in without reloading the same account's server/channel lists.
+Use access refresh after moving voice channels in Discord; a failed channel list also offers a channel-only retry.
+
+
 Select a server and voice channel, join that channel in Discord, and use the play, pause/resume, and stop controls.
 The page shows preparation, playback, cleanup, connection status, and the bot's last confirmed audio position.
 Pause retains the current track and voice connection. A continuous pause is limited to ten minutes; source or permission failures may end it earlier.
-The position bar is read-only. Queue, seeking, visualizations, and a mini-player remain planned.
+The position bar is read-only. Use the add control to append occurrences, next/previous to navigate, and row controls to remove or reorder upcoming items.
+A pointer drag previews placement; keyboard move uses arrows/Home/End, Enter to confirm, and Escape to cancel. The confirmed server order is shared across tabs.
+Tracks advance in one voice connection. A transition made while paused sends no new music until explicit resume; it does not reset the continuous pause deadline.
+Stop clears upcoming items; failure retains unplayed items for display. History is held in memory, with at most 50 upcoming and 20 prior occurrences.
+Seeking, visualizations, saved playlists, and a mini-player remain planned.
+The [queue acceptance procedure](docs/testing/playback-queue-testing.md) (Russian) defines the pending live scenarios.
 Current Google Chrome and Microsoft Edge are the primary browser targets.
 Closing the page or signing out preserves music.
 The [pause and position procedure](docs/testing/player-pause-testing.md) (Russian) defines live acceptance.
@@ -172,8 +186,8 @@ npm.cmd run queue:smoke
 This separate diagnostic plays two occurrences of the approved track in one voice connection.
 The first plays completely; the second stops three seconds after playback starts, then attribution and the connection are cleaned up.
 The console shows preparation and item transitions. Confirm audibility and connection continuity with a listener.
-The pure queue model and automatic audio transition are implemented; web queue controls, manual audio navigation, and drag-and-drop remain planned.
-The existing web player and `session:smoke` keep their previous single-track and two-session behavior.
+The diagnostic retains its two-item behavior alongside the implemented persistent web queue.
+`session:smoke` still checks two independent single-track sessions. The [queue implementation report](docs/testing/results/2026-12-04-web-queue.md) (Russian) separates automated evidence from pending live acceptance.
 
 ## Run the voice smoke test
 
@@ -213,6 +227,6 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Project roadmap](docs/roadmap/general-roadmap.md) — internal documentation in Russian.
 - [Architecture decisions](docs/decisions/README.md) — internal documentation in Russian.
 - [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation status is recorded per stage.
-- [Planned queue and history contract](docs/contracts/playback-queue-api.md) and [verification plan](docs/testing/playback-queue-testing.md) — internal design in Russian; the architecture diagnostic is implemented, while queue web routes and controls remain planned.
+- [Queue and history contract](docs/contracts/playback-queue-api.md), [architecture](docs/architecture/queue-playback.md), and [verification procedure](docs/testing/playback-queue-testing.md) — internal documentation in Russian; live web queue acceptance is pending.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Changelog](docs/CHANGELOG.md).

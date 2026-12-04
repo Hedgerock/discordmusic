@@ -1,5 +1,8 @@
 import { vi } from 'vitest';
-import { PlaybackSessions } from '../../src/adapters/session/playback-sessions.js';
+import { QueueSessions } from '../../src/adapters/session/queue-sessions.js';
+import { queueRuntimeFromRunner } from './queue-runtime.js';
+import { ChangeQueue } from '../../src/core/use-case/change-queue.js';
+import type { QueueCommandsPort } from '../../src/core/port/queue-commands-port.js';
 import {
   ReadPlayback,
   StartPlayback,
@@ -11,7 +14,10 @@ import type { PlaybackSessionsPort } from '../../src/core/port/playback-sessions
 import type { WebPlaybackOptions } from '../../src/adapters/http/web-playback-handler.js';
 import { controlledRunner, sessionRequest, sessionTrack } from './session-fixture.js';
 
-export function createWebPlayback(track = sessionTrack) {
+export function createWebPlayback(
+  track = sessionTrack,
+  settings: { commandCapacity?: number; now?: () => number } = {},
+) {
   const runner = controlledRunner();
   const controls = {
     read: true,
@@ -26,40 +32,53 @@ export function createWebPlayback(track = sessionTrack) {
     starts: 0,
     stops: 0,
   };
-  const sessions = new PlaybackSessions({
+  const sessions = new QueueSessions({
+    ...settings,
     guildIds: [sessionRequest.guildId],
     tracks: [track],
     isReady: () => controls.ready,
-    run: (request, signal, state, attach) => {
-      attach?.({
-        pause: () => {
-          controls.pauses++;
-          return true;
+    createRuntime: (queue, parent, changed) =>
+      queueRuntimeFromRunner(
+        queue,
+        parent,
+        changed,
+        (request, signal, state, attach) => {
+          attach?.({
+            pause: () => {
+              controls.pauses++;
+              return true;
+            },
+            resume: () => {
+              controls.resumes++;
+              return true;
+            },
+            positionMs: () => controls.positionMs,
+          });
+          controls.starts++;
+          const promise = runner.run(request, signal, state, attach);
+          const current = runner.runs.at(-1)!;
+          const stop = () => {
+            controls.stops++;
+            current.result.resolve({
+              outcome: 'stopped',
+              cleanupComplete: controls.cleanupComplete,
+            });
+          };
+          signal.addEventListener('abort', stop, { once: true });
+          if (signal.aborted) stop();
+          if (controls.autoPlaying) state('playing');
+          if (controls.sourceFailure)
+            current.result.resolve({
+              outcome: 'failed',
+              cleanupComplete: true,
+              error: { code: 'SOURCE_UNAVAILABLE', message: 'Source unavailable.' },
+            });
+          return promise.finally(() => signal.removeEventListener('abort', stop));
         },
-        resume: () => {
-          controls.resumes++;
-          return true;
+        () => {
+          controls.positionMs = 0;
         },
-        positionMs: () => controls.positionMs,
-      });
-      controls.starts++;
-      const promise = runner.run(request, signal, state, attach);
-      const current = runner.runs.at(-1)!;
-      const stop = () => {
-        controls.stops++;
-        current.result.resolve({ outcome: 'stopped', cleanupComplete: controls.cleanupComplete });
-      };
-      signal.addEventListener('abort', stop, { once: true });
-      if (signal.aborted) stop();
-      if (controls.autoPlaying) state('playing');
-      if (controls.sourceFailure)
-        current.result.resolve({
-          outcome: 'failed',
-          cleanupComplete: true,
-          error: { code: 'SOURCE_UNAVAILABLE', message: 'Source unavailable.' },
-        });
-      return promise.finally(() => signal.removeEventListener('abort', stop));
-    },
+      ),
   });
   const check = vi
     .fn<PlaybackAccessPort['check']>()
@@ -82,7 +101,11 @@ export function createWebPlayback(track = sessionTrack) {
         assertCurrent();
         signal.throwIfAborted();
       };
-      const port: PlaybackSessionsPort = {
+      const port: PlaybackSessionsPort & QueueCommandsPort = {
+        mutateQueue: (request) => {
+          guard();
+          return sessions.mutateQueue(request);
+        },
         read: (guildId) => sessions.read(guildId),
         start: (input) => {
           guard();
@@ -98,6 +121,7 @@ export function createWebPlayback(track = sessionTrack) {
         },
       };
       return {
+        queue: new ChangeQueue({ check }, port),
         start: new StartPlayback({ check }, port),
         stop: new StopPlayback({ check }, port),
         read: new ReadPlayback({ check }, port),

@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- Page activation now rechecks only the local web session, coalesces overlapping activation events, and preserves the selected server/channel and player subscription for unchanged sessions.
+- Failed channel lists offer a targeted retry; changed sessions trigger fresh catalog loading, and stale activation responses cannot restore a signed-out user.
+
+- Access refresh loads channels only after the current session/server checks succeed and uses a separate 25-second deadline for each read instead of one five-second aggregate limit.
+- Refreshing unchanged account access retains the active player subscription; session expiry remains enforced during pending reads, and controlled API error codes provide safe recovery guidance.
+
+- The real FFmpeg packet-demux integration test now has bounded packet/exit waits and timeout-safe cleanup, with a dedicated 30-second test budget instead of the general 10-second limit.
+
+- Completed audio resources detach from the shared player guard before local cancellation, so cleanup errors from an old resource cannot abort its successor.
+
 - Late audio streams are destroyed and bounded during cleanup after cancellation; queue preparation failures keep the unplayed item's position at zero.
 
 - FFmpeg checksum verification reads in 1 MiB chunks; its integration test uses the existing 20-second application budget instead of the general 10-second test limit.
@@ -13,14 +23,22 @@
 
 ### Added
 
+- Owner-confirmed page activation recovery, live permission revocation and explicit restart checks, Microsoft Edge interface verification, and successful full checks/build, recorded separately from pending queue navigation acceptance.
+
+- Persistent per-server web queues with bounded history, distinct occurrence IDs, versioned add/remove/reorder/next/previous commands, and one shared start/queue receipt cache.
+- Manual audio navigation in one voice connection, cleanup before each successor, pause-preserving resource preparation, and a continuous ten-minute queue pause deadline.
+- Full bounded queue snapshots, item-specific clocks, and SSE backpressure handling with fresh authorization after drain and immediate revocation cleanup.
+- Accessible SVG queue controls, pointer and keyboard reorder, long-metadata disclosure, shared-tab recovery, and offline HTTP/audio/browser regression coverage.
+- A live web queue acceptance procedure; automated checks do not establish Discord audibility or live browser acceptance.
+
 - Owner-confirmed queue architecture acceptance: one shared voice connection, successful two-item smoke execution, and the agreed verification procedure, recorded separately from the initial automated run.
 
 - A pure bounded queue model, per-occurrence IDs, history navigation, independent queue/control versions, immutable snapshots, and a full-lifecycle diagnostic port.
 - Shared connection/player ownership for sequential music resources, cleanup before the next source, and a separate `queue:smoke` diagnostic with two approved-track occurrences.
-- Offline queue/model/application tests and a live architecture verification guide; web queue mutations and manual audio navigation remain planned.
+- Offline queue/model/application tests and a live architecture verification guide.
 
 - ADR-0011 and a planned queue/history contract covering one shared voice connection, per-item cleanup, versioned mutations, previous/next behavior, and pause-preserving transitions.
-- A staged queue verification plan, bounded SSE delivery requirements, and keyboard-accessible reorder design; queue runtime and routes remain unimplemented.
+- A staged queue verification plan, bounded SSE delivery requirements, and keyboard-accessible reorder design.
 
 - Owner-confirmed pause/resume and playback-position acceptance, recorded separately from the initial automated run.
 

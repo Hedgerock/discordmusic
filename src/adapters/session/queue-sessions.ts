@@ -1,0 +1,360 @@
+import { randomUUID } from 'node:crypto';
+import { PlaybackQueue } from '../../core/model/playback-queue.js';
+import type {
+  QueueMutation,
+  QueueTransition,
+  QueueSnapshot,
+} from '../../core/model/playback-queue.js';
+import type { PlaybackSessionsPort } from '../../core/port/playback-sessions-port.js';
+import type { QueuePlaybackRequest } from '../../core/port/queue-playback-port.js';
+import type {
+  QueueCommandsPort,
+  QueueCommandRequest,
+  QueueCommandResult,
+  QueueReceipt,
+} from '../../core/port/queue-commands-port.js';
+import type {
+  PlaybackSession,
+  SessionTrack,
+  StartSessionRequest,
+  StartSessionResult,
+  PauseSessionRequest,
+  PauseSessionResult,
+  StopSessionResult,
+} from '../../core/model/playback-session.js';
+import { SessionStop } from './playback-sessions.js';
+
+export interface QueueRuntime {
+  requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot>;
+  setPaused(request: PauseSessionRequest): QueueMutation;
+  transition(
+    action: 'next' | 'previous',
+    request: QueueTransition,
+    firstId: string,
+    returnedId: string,
+  ): QueueMutation;
+  position(): { itemId: string | undefined; positionMs: number };
+}
+export type QueueRuntimeFactory = (
+  queue: PlaybackQueue,
+  signal: AbortSignal,
+  changed: () => void,
+) => QueueRuntime;
+interface Entry {
+  queue: PlaybackQueue;
+  controller: AbortController;
+  runtime: QueueRuntime;
+  task: Promise<void>;
+}
+type Cached = {
+  fingerprint: string;
+  expires: number;
+  result: StartSessionResult | QueueCommandResult;
+};
+export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
+  private readonly runtimeId: string;
+  private readonly entries = new Map<string, Entry>();
+  private readonly commands = new Map<string, Cached>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private closing = false;
+  private closeResult: Promise<boolean> | undefined;
+  constructor(
+    private readonly options: {
+      guildIds: readonly string[];
+      tracks: readonly SessionTrack[];
+      isReady: () => boolean;
+      createRuntime: QueueRuntimeFactory;
+      now?: () => number;
+      createId?: () => string;
+      commandCapacity?: number;
+    },
+  ) {
+    this.runtimeId = this.id();
+  }
+  private id() {
+    return (this.options.createId ?? randomUUID)();
+  }
+  private publish(guildId: string) {
+    for (const fn of this.listeners.get(guildId) ?? [])
+      try {
+        fn();
+      } catch {
+        /* Observers do not own audio. */
+      }
+  }
+  subscribe(guildId: string, fn: () => void): () => void {
+    if (this.closing || !this.options.guildIds.includes(guildId)) return () => {};
+    const set = this.listeners.get(guildId) ?? new Set();
+    set.add(fn);
+    this.listeners.set(guildId, set);
+    return () => {
+      set.delete(fn);
+      if (!set.size) this.listeners.delete(guildId);
+    };
+  }
+  read(guildId: string): PlaybackSession | undefined {
+    if (!this.options.guildIds.includes(guildId)) return;
+    const entry = this.entries.get(guildId);
+    if (entry) {
+      try {
+        const sample = entry.runtime.position();
+        if (sample.itemId) entry.queue.position(sample.itemId, sample.positionMs);
+      } catch {
+        /* A clock cannot fail audio. */
+      }
+      return entry.queue.snapshot();
+    }
+    return Object.freeze({
+      runtimeId: this.runtimeId,
+      guildId,
+      revision: 0,
+      controlVersion: 0,
+      currentItemId: null,
+      queueVersion: 0,
+      pauseRequested: false,
+      upcoming: Object.freeze([]),
+      history: Object.freeze([]),
+      tracks: Object.freeze([]),
+      positionMs: 0,
+      state: 'idle',
+      sessionId: null,
+      voiceChannelId: null,
+      track: null,
+      error: null,
+      cleanupComplete: null,
+    });
+  }
+  position(guildId: string) {
+    const s = this.read(guildId);
+    return s
+      ? {
+          runtimeId: s.runtimeId,
+          guildId: s.guildId,
+          sessionId: s.sessionId,
+          currentItemId: s.currentItemId,
+          revision: s.revision,
+          positionMs: s.positionMs,
+        }
+      : undefined;
+  }
+  private key(input: { guildId: string; actorId: string; requestId: string }) {
+    return JSON.stringify([input.guildId, input.actorId, input.requestId]);
+  }
+  private expire() {
+    const now = (this.options.now ?? Date.now)();
+    for (const [key, value] of this.commands) if (value.expires <= now) this.commands.delete(key);
+    return now;
+  }
+  private available() {
+    return !this.closing && this.options.isReady();
+  }
+  start(request: StartSessionRequest): StartSessionResult {
+    if (!this.options.guildIds.includes(request.guildId))
+      return { status: 'rejected', code: 'GUILD_UNAVAILABLE' };
+    if (!this.available()) return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
+    const now = this.expire(),
+      key = this.key(request),
+      fingerprint = JSON.stringify(['start', request.voiceChannelId, request.trackReference]);
+    const cached = this.commands.get(key);
+    if (cached)
+      return cached.fingerprint === fingerprint
+        ? (cached.result as StartSessionResult)
+        : { status: 'rejected', code: 'REQUEST_CONFLICT' };
+    const previous = this.entries.get(request.guildId)?.queue.snapshot();
+    if (previous?.cleanupComplete === null) return { status: 'rejected', code: 'PLAYBACK_BUSY' };
+    if (previous?.cleanupComplete === false)
+      return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    if (!this.options.tracks.some((x) => x.trackReference === request.trackReference))
+      return { status: 'rejected', code: 'TRACK_NOT_ALLOWED' };
+    if (this.commands.size >= (this.options.commandCapacity ?? 1000))
+      return { status: 'rejected', code: 'COMMAND_CAPACITY' };
+    const sessionId = this.id(),
+      controller = new AbortController();
+    const queue = new PlaybackQueue({
+      runtimeId: this.runtimeId,
+      guildId: request.guildId,
+      voiceChannelId: request.voiceChannelId,
+      sessionId,
+      revision: (previous?.revision ?? 0) + 1,
+      first: { itemId: this.id(), trackReference: request.trackReference },
+      tracks: this.options.tracks,
+    });
+    let runtime: QueueRuntime;
+    try {
+      runtime = this.options.createRuntime(queue, controller.signal, () =>
+        this.publish(request.guildId),
+      );
+    } catch {
+      controller.abort();
+      return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
+    }
+    const entry: Entry = { queue, controller, runtime, task: Promise.resolve() };
+    this.entries.set(request.guildId, entry);
+    const result: StartSessionResult = Object.freeze({
+      status: 'accepted',
+      requestId: request.requestId,
+      sessionId,
+    });
+    this.commands.set(key, { fingerprint, expires: now + 600_000, result });
+    const accepted = Object.freeze({
+      ...request,
+      trackReferences: Object.freeze([request.trackReference]),
+    });
+    entry.task = Promise.resolve()
+      .then(() => {
+        if (controller.signal.aborted) {
+          queue.finish(
+            controller.signal.reason instanceof SessionStop ? 'stopped' : 'failed',
+            true,
+            controller.signal.reason instanceof SessionStop
+              ? null
+              : { code: 'DISCORD_UNAVAILABLE', message: 'Discord runtime unavailable.' },
+          );
+          return;
+        }
+        return runtime.requestQueue(accepted);
+      })
+      .then(
+        () => this.publish(request.guildId),
+        (cause: unknown) => {
+          if (cause instanceof SessionStop) queue.finish('stopped', true);
+          else
+            queue.finish('failed', false, {
+              code: 'PLAYBACK_FAILED',
+              message: 'Queue execution failed.',
+            });
+          this.publish(request.guildId);
+        },
+      );
+    this.publish(request.guildId);
+    return result;
+  }
+  setPaused(request: PauseSessionRequest): PauseSessionResult {
+    const entry = this.entries.get(request.guildId);
+    if (!entry || entry.queue.snapshot().sessionId !== request.sessionId)
+      return { status: 'rejected', code: 'STALE_SESSION' };
+    if (!this.available()) return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
+    if (entry.queue.snapshot().cleanupComplete === false)
+      return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    const result = entry.runtime.setPaused({
+      ...request,
+      currentItemId: request.currentItemId ?? entry.queue.snapshot().currentItemId,
+    });
+    if (result.status === 'applied') this.publish(request.guildId);
+    return result;
+  }
+  mutateQueue(request: QueueCommandRequest): QueueCommandResult {
+    const entry = this.entries.get(request.guildId);
+    if (!entry || entry.queue.snapshot().sessionId !== request.sessionId)
+      return { status: 'rejected', code: 'STALE_SESSION' };
+    if (!this.available()) return { status: 'rejected', code: 'DISCORD_UNAVAILABLE' };
+    if (entry.queue.snapshot().cleanupComplete === false)
+      return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    const now = this.expire(),
+      key = this.key(request);
+    const parameters =
+      request.action === 'add'
+        ? [request.trackReference]
+        : request.action === 'remove'
+          ? [request.itemId]
+          : request.action === 'move'
+            ? [request.itemId, request.beforeItemId]
+            : [request.currentItemId, request.expectedControlVersion];
+    const fingerprint = JSON.stringify([
+      request.action,
+      request.sessionId,
+      request.expectedQueueVersion,
+      ...parameters,
+    ]);
+    const cached = this.commands.get(key);
+    if (cached)
+      return cached.fingerprint === fingerprint
+        ? (cached.result as QueueCommandResult)
+        : { status: 'rejected', code: 'REQUEST_CONFLICT' };
+    if (this.commands.size >= (this.options.commandCapacity ?? 1000))
+      return { status: 'rejected', code: 'COMMAND_CAPACITY' };
+    let mutation: QueueMutation;
+    let itemId: string | undefined;
+    switch (request.action) {
+      case 'add':
+        itemId = this.id();
+        mutation = entry.queue.add(request.trackReference, itemId, request.expectedQueueVersion);
+        break;
+      case 'remove':
+        mutation = entry.queue.remove(request.itemId, request.expectedQueueVersion);
+        break;
+      case 'move':
+        mutation = entry.queue.move(
+          request.itemId,
+          request.beforeItemId,
+          request.expectedQueueVersion,
+        );
+        break;
+      default:
+        mutation = entry.runtime.transition(request.action, request, this.id(), this.id());
+    }
+    if (mutation.status === 'rejected') return mutation;
+    const receipt: QueueReceipt = Object.freeze({
+      requestId: request.requestId,
+      sessionId: request.sessionId,
+      revision: mutation.snapshot.revision,
+      ...(itemId ? { itemId } : {}),
+    });
+    const result: QueueCommandResult = Object.freeze({ status: 'applied', receipt });
+    this.commands.set(key, { fingerprint, expires: now + 600_000, result });
+    if (mutation.status === 'applied') this.publish(request.guildId);
+    return result;
+  }
+  stop(guildId: string, sessionId: string): StopSessionResult {
+    const entry = this.entries.get(guildId);
+    if (!entry || entry.queue.snapshot().sessionId !== sessionId)
+      return { status: 'rejected', code: 'STALE_SESSION' };
+    const current = entry.queue.snapshot();
+    if (current.cleanupComplete === false)
+      return { status: 'rejected', code: 'CLEANUP_INCOMPLETE' };
+    if (current.cleanupComplete === true) return { status: 'terminal', snapshot: current };
+    entry.queue.stopping(true);
+    entry.controller.abort(new SessionStop());
+    this.publish(guildId);
+    return { status: 'accepted', snapshot: entry.queue.snapshot() };
+  }
+  cancel(guildId: string, cause: unknown) {
+    const entry = this.entries.get(guildId);
+    if (entry?.queue.snapshot().cleanupComplete === null) {
+      entry.queue.stopping(false);
+      entry.controller.abort(cause);
+      this.publish(guildId);
+    }
+  }
+  cancelAll(cause: unknown) {
+    for (const guildId of this.options.guildIds) this.cancel(guildId, cause);
+  }
+  close(timeoutMs = 45_000): Promise<boolean> {
+    this.closeResult ??= this.closeOnce(timeoutMs);
+    return this.closeResult;
+  }
+  private async closeOnce(timeoutMs: number) {
+    this.closing = true;
+    this.cancelAll(new SessionStop());
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = await Promise.race([
+      Promise.all([...this.entries.values()].map((x) => x.task)).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!settled)
+      for (const entry of this.entries.values())
+        if (entry.queue.snapshot().cleanupComplete === null)
+          entry.queue.finish('failed', false, {
+            code: 'DISCORD_UNAVAILABLE',
+            message: 'Queue shutdown was not confirmed.',
+          });
+    this.listeners.clear();
+    return (
+      settled &&
+      [...this.entries.values()].every((x) => x.queue.snapshot().cleanupComplete !== false)
+    );
+  }
+}

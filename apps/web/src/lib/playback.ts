@@ -6,12 +6,34 @@ export interface BrowserTrack {
   readonly attribution: string;
 }
 export type PlaybackState =
-  'idle' | 'starting' | 'playing' | 'paused' | 'stopping' | 'completed' | 'stopped' | 'failed';
+  | 'idle'
+  | 'starting'
+  | 'playing'
+  | 'paused'
+  | 'transitioning'
+  | 'stopping'
+  | 'completed'
+  | 'stopped'
+  | 'failed';
+export interface BrowserQueueItem {
+  readonly itemId: string;
+  readonly trackReference: string;
+}
+export interface BrowserHistory extends BrowserQueueItem {
+  readonly outcome: 'completed' | 'skipped';
+  readonly positionMs: number;
+}
 export interface BrowserPlayback {
   readonly runtimeId: string;
   readonly guildId: string;
   readonly revision: number;
   readonly controlVersion: number;
+  readonly currentItemId: string | null;
+  readonly queueVersion: number;
+  readonly pauseRequested: boolean;
+  readonly upcoming: readonly BrowserQueueItem[];
+  readonly history: readonly BrowserHistory[];
+  readonly tracks: readonly BrowserTrack[];
   readonly positionMs: number;
   readonly state: PlaybackState;
   readonly sessionId: string | null;
@@ -38,6 +60,7 @@ const uuid = (value: unknown): value is string =>
 const text = (value: unknown, length: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= length;
 const errorCodes = new Set([
+  'TEXT_ACCESS_REVOKED',
   'VOICE_ACCESS_REVOKED',
   'SERVER_MUTED',
   'SOURCE_UNAVAILABLE',
@@ -83,6 +106,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
       'starting',
       'playing',
       'paused',
+      'transitioning',
       'stopping',
       'completed',
       'stopped',
@@ -116,6 +140,66 @@ export function parsePlayback(value: unknown): BrowserPlayback {
     failure = { code: value.error.code as string, message: value.error.message };
   } else if (value.error !== null) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
   const currentTrack = idle ? null : track(value.track);
+  if (
+    !Number.isSafeInteger(value.queueVersion) ||
+    (value.queueVersion as number) < (idle ? 0 : 1) ||
+    typeof value.pauseRequested !== 'boolean' ||
+    (idle
+      ? value.currentItemId !== null || value.queueVersion !== 0 || value.pauseRequested
+      : !uuid(value.currentItemId)) ||
+    (value.state === 'paused' && !value.pauseRequested) ||
+    (value.state === 'playing' && value.pauseRequested) ||
+    (terminal && value.pauseRequested) ||
+    !Array.isArray(value.upcoming) ||
+    value.upcoming.length > 50 ||
+    !Array.isArray(value.history) ||
+    value.history.length > 20 ||
+    !Array.isArray(value.tracks) ||
+    value.tracks.length > (idle ? 0 : 1)
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const tracks = value.tracks.map(track);
+  if (
+    new Set(tracks.map((x) => x.trackReference)).size !== tracks.length ||
+    (!idle &&
+      (!currentTrack || !tracks.some((x) => JSON.stringify(x) === JSON.stringify(currentTrack))))
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  const decodeItem = (item: unknown): BrowserQueueItem => {
+    if (
+      !object(item) ||
+      !uuid(item.itemId) ||
+      !tracks.some((x) => x.trackReference === item.trackReference)
+    )
+      throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+    return { itemId: item.itemId, trackReference: item.trackReference as string };
+  };
+  const upcoming = value.upcoming.map(decodeItem);
+  const history = value.history.map((item: unknown): BrowserHistory => {
+    const parsed = decodeItem(item);
+    if (
+      !object(item) ||
+      !['completed', 'skipped'].includes(item.outcome as string) ||
+      !Number.isSafeInteger(item.positionMs) ||
+      (item.positionMs as number) < 0 ||
+      (item.positionMs as number) >
+        tracks.find((x) => x.trackReference === parsed.trackReference)!.durationSeconds * 1000
+    )
+      throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+    return {
+      ...parsed,
+      outcome: item.outcome as 'completed' | 'skipped',
+      positionMs: item.positionMs as number,
+    };
+  });
+  const ids = [
+    ...(idle ? [] : [value.currentItemId]),
+    ...upcoming.map((x) => x.itemId),
+    ...history.map((x) => x.itemId),
+  ];
+  if (new Set(ids).size !== ids.length || (idle && (upcoming.length || history.length)))
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+
   if (currentTrack && (value.positionMs as number) > currentTrack.durationSeconds * 1000)
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
   return {
@@ -124,6 +208,12 @@ export function parsePlayback(value: unknown): BrowserPlayback {
     revision: value.revision as number,
     positionMs: value.positionMs as number,
     controlVersion: value.controlVersion as number,
+    currentItemId: value.currentItemId as string | null,
+    queueVersion: value.queueVersion as number,
+    pauseRequested: value.pauseRequested,
+    upcoming,
+    history,
+    tracks,
     state: value.state as PlaybackState,
     sessionId: value.sessionId as string | null,
     voiceChannelId: value.voiceChannelId as string | null,
@@ -137,11 +227,20 @@ export function newerPlayback(
   incoming: BrowserPlayback,
 ): BrowserPlayback | null {
   if (!previous) return incoming;
-  return incoming.guildId === previous.guildId &&
-    incoming.runtimeId === previous.runtimeId &&
-    incoming.revision > previous.revision
-    ? incoming
-    : previous;
+  if (
+    incoming.guildId !== previous.guildId ||
+    incoming.runtimeId !== previous.runtimeId ||
+    incoming.revision <= previous.revision
+  )
+    return previous;
+  // A structural snapshot may have been sampled before an already received clock frame.
+  if (
+    incoming.sessionId === previous.sessionId &&
+    incoming.currentItemId === previous.currentItemId &&
+    incoming.positionMs < previous.positionMs
+  )
+    return { ...incoming, positionMs: previous.positionMs };
+  return incoming;
 }
 export function applyPosition(
   previous: BrowserPlayback | null,
@@ -152,6 +251,7 @@ export function applyPosition(
     !uuid(value.runtimeId) ||
     !id(value.guildId) ||
     !uuid(value.sessionId) ||
+    !uuid(value.currentItemId) ||
     !Number.isSafeInteger(value.revision) ||
     (value.revision as number) < 0 ||
     !Number.isSafeInteger(value.positionMs) ||
@@ -163,6 +263,7 @@ export function applyPosition(
     previous.runtimeId !== value.runtimeId ||
     previous.guildId !== value.guildId ||
     previous.sessionId !== value.sessionId ||
+    previous.currentItemId !== value.currentItemId ||
     previous.revision !== value.revision
   )
     return previous;
@@ -264,6 +365,7 @@ export async function setPlaybackPaused(
   sessionId: string,
   paused: boolean,
   expectedControlVersion: number,
+  currentItemId: string,
   csrfToken: string,
   signal: AbortSignal,
 ): Promise<void> {
@@ -273,7 +375,7 @@ export async function setPlaybackPaused(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-      body: JSON.stringify({ expectedControlVersion }),
+      body: JSON.stringify({ expectedControlVersion, currentItemId }),
     },
   );
   const value: unknown = await response.json();
@@ -283,7 +385,68 @@ export async function setPlaybackPaused(
   if (
     snapshot.guildId !== guildId ||
     snapshot.sessionId !== sessionId ||
-    snapshot.state !== (paused ? 'paused' : 'playing')
+    (paused
+      ? snapshot.state !== 'paused'
+      : !['playing', 'transitioning'].includes(snapshot.state) || snapshot.pauseRequested)
+  )
+    throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+}
+export type QueueOperation =
+  | { readonly action: 'add'; readonly trackReference: string }
+  | { readonly action: 'remove'; readonly itemId: string }
+  | {
+      readonly action: 'move';
+      readonly itemId: string;
+      readonly beforeItemId: string | null;
+      readonly expectedQueueVersion: number;
+    }
+  | { readonly action: 'next' | 'previous' };
+export async function changeQueue(
+  snapshot: BrowserPlayback,
+  operation: QueueOperation,
+  csrfToken: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const requestId = crypto.randomUUID();
+  const base = `/api/guilds/${snapshot.guildId}/playback/${snapshot.sessionId}`;
+  const suffix =
+    operation.action === 'add'
+      ? '/queue/items'
+      : operation.action === 'remove'
+        ? `/queue/items/${operation.itemId}`
+        : operation.action === 'move'
+          ? `/queue/items/${operation.itemId}/move`
+          : `/${operation.action}`;
+  const extra =
+    operation.action === 'add'
+      ? { trackReference: operation.trackReference }
+      : operation.action === 'move'
+        ? { beforeItemId: operation.beforeItemId }
+        : operation.action === 'next' || operation.action === 'previous'
+          ? {
+              currentItemId: snapshot.currentItemId,
+              expectedControlVersion: snapshot.controlVersion,
+            }
+          : {};
+  const response = await request(base + suffix, signal, {
+    method: operation.action === 'remove' ? 'DELETE' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({
+      requestId,
+      expectedQueueVersion:
+        operation.action === 'move' ? operation.expectedQueueVersion : snapshot.queueVersion,
+      ...extra,
+    }),
+  });
+  const value: unknown = await response.json();
+  if (
+    ![200, 201, 202].includes(response.status) ||
+    !object(value) ||
+    value.requestId !== requestId ||
+    value.sessionId !== snapshot.sessionId ||
+    !Number.isSafeInteger(value.revision) ||
+    (value.revision as number) < 0 ||
+    (operation.action === 'add' && !uuid(value.itemId))
   )
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
 }
@@ -294,6 +457,12 @@ export const playbackError = (code: string): string =>
     GUILD_UNAVAILABLE: 'Сервер больше недоступен. Обновите доступ.',
     BOT_PERMISSIONS: 'Боту не хватает прав на голосовой или текстовый канал.',
     PLAYBACK_BUSY: 'На сервере уже выполняется музыкальный сеанс.',
+    STALE_QUEUE: 'Очередь уже изменилась. Состояние будет обновлено.',
+    STALE_ITEM: 'Текущий трек уже сменился. Состояние будет обновлено.',
+    QUEUE_FULL: 'Очередь заполнена: не более 50 следующих треков.',
+    NO_NEXT_TRACK: 'Следующего трека нет.',
+    NO_PREVIOUS_TRACK: 'Предыдущего трека нет.',
+    TEXT_ACCESS_REVOKED: 'Не хватает текстовых прав для следующего трека.',
     STALE_SESSION: 'Сеанс уже изменился. Состояние будет обновлено.',
     STALE_CONTROL: 'Управление изменилось в другой вкладке. Состояние будет обновлено.',
     PLAYBACK_NOT_READY: 'Сейчас действие недоступно. Состояние будет обновлено.',

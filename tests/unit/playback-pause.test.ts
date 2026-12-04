@@ -83,6 +83,7 @@ describe('versioned pause and the consumed audio clock', () => {
       runtimeId: app.sessions.read(request.guildId)!.runtimeId,
       guildId: request.guildId,
       sessionId: app.input.sessionId,
+      currentItemId: app.sessions.read(request.guildId)!.currentItemId,
       revision,
       positionMs: 190_000,
     });
