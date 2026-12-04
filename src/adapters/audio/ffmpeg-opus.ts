@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { bounded, musicLimits, MusicPilotFailure } from '../music/pilot-control.js';
+import type { PcmObserver } from './audio-analysis.js';
 
 export const ffmpegSha256 = 'ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07';
 
@@ -28,6 +29,7 @@ export function transcodeMp3(
   source: Readable,
   executable: string,
   signal: AbortSignal,
+  observer?: PcmObserver,
 ): OpusProcess {
   signal.throwIfAborted();
   const child = spawn(
@@ -43,8 +45,14 @@ export function transcodeMp3(
       'mp3',
       '-i',
       'pipe:0',
+      ...(observer
+        ? [
+            '-filter_complex',
+            '[0:a:0]aresample=48000,aformat=channel_layouts=stereo,asplit=2[opus][analysis];[analysis]pan=mono|c0=0.5*c0+0.5*c1[mono]',
+          ]
+        : []),
       '-map',
-      '0:a:0',
+      observer ? '[opus]' : '0:a:0',
       '-vn',
       '-ar',
       '48000',
@@ -65,9 +73,58 @@ export function transcodeMp3(
       '-f',
       'ogg',
       'pipe:1',
+      ...(observer
+        ? [
+            '-map',
+            '[mono]',
+            '-vn',
+            '-ar',
+            '48000',
+            '-ac',
+            '1',
+            '-c:a',
+            'pcm_f32le',
+            '-flush_packets',
+            '1',
+            '-f',
+            'f32le',
+            'pipe:3',
+          ]
+        : []),
     ],
-    { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false },
+    {
+      stdio: ['pipe', 'pipe', 'pipe', ...(observer ? ['pipe' as const] : [])],
+      windowsHide: true,
+      shell: false,
+    },
   );
+  const pcm = observer ? (child.stdio[3] as Readable) : undefined;
+  let activeObserver = observer;
+  const analysisFailed = () => {
+    const current = activeObserver;
+    activeObserver = undefined;
+    try {
+      current?.fail();
+    } catch {
+      /* Analysis does not own audio. */
+    }
+  };
+  // Always drain the pipe, including after an observer failure or capacity denial.
+  pcm?.on('data', (chunk: Buffer) => {
+    try {
+      activeObserver?.push(chunk);
+    } catch {
+      analysisFailed();
+    }
+  });
+  pcm?.once('end', () => {
+    try {
+      activeObserver?.end();
+    } catch {
+      analysisFailed();
+    }
+  });
+  pcm?.on('error', analysisFailed);
   let closed = false;
   let release: Promise<void> | undefined;
   const ended = new Promise<void>((resolve) => {
@@ -91,6 +148,7 @@ export function transcodeMp3(
     source.destroy();
     child.stdin.destroy();
     child.stdout.destroy();
+    pcm?.destroy();
     if (!closed) child.kill('SIGKILL');
   };
   signal.addEventListener('abort', cancel, { once: true });

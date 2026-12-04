@@ -25,6 +25,13 @@
 
 ### Added
 
+- Confirmed local acceptance of the audio-analysis architecture probe: full checks/build, 20 feature frames without drops, bounded position age, and successful CLI cleanup with exit code 0.
+
+- An offline audio-analysis architecture probe with a real FFmpeg PCM branch, bounded Worker processing, RMS/peak/spectrum features, and a packed position-indexed timeline.
+- `analysis:smoke` verifies local packet consumption, pause/resume, feature coverage, and cleanup without Discord or an external source.
+- ADR-0013 expands the bounded PCM queue to 128 blocks after real decode-ahead measurements exposed gaps with the original two-block limit.
+- Unit and integration coverage for worker faults, capacity, deadlines, cancellation, split PCM, and preserved audio completion.
+
 - ADR-0012, a planned audio-feature SSE contract, and staged verification for real audio analysis, a WebGL2 tunnel, and a Canvas 2D spectrum.
 - A local Windows/Node.js/FFmpeg probe confirmed simultaneous Opus and PCM outputs; analysis, delivery, and rendering remain unimplemented.
 

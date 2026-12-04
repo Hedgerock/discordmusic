@@ -21,6 +21,8 @@ Live observations and their limits are recorded in the [music](docs/testing/resu
 The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-acceptance.md) and [queue review](docs/testing/results/2026-12-04-web-queue-precommit-review.md) distinguish passed checks from open scenarios.
 The [player design](docs/design/player-experience.md) defines the tunnel as the primary view and retains the ordinary player as an alternative.
 
+The offline audio analysis architecture probe is implemented; production feature delivery and rendering remain planned. See the [analysis procedure](docs/testing/audio-analysis-smoke-testing.md) (Russian).
+
 ## Planned capabilities
 
 - Sign in with Discord and control playback from a dedicated web page.
@@ -158,6 +160,18 @@ The [pause and position procedure](docs/testing/player-pause-testing.md) (Russia
 The [web playback procedure](docs/testing/web-playback-testing.md) (Russian) describes manual acceptance.
 Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
 The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.
+
+## Run the offline audio analysis probe
+
+The probe uses the bundled synthetic MP3, pinned FFmpeg, a Worker, and local SDK packet consumption. It does not produce speaker or Discord audio and needs no token or `.env`.
+
+```powershell
+npm.cmd run analysis:smoke
+$LASTEXITCODE
+```
+
+Expect 20 feature frames, no dropped blocks, pause/resume verification, confirmed cleanup, and exit code 0.
+The [analysis architecture](docs/architecture/audio-analysis.md) and [verification procedure](docs/testing/audio-analysis-smoke-testing.md) (Russian) describe limits and evidence.
 
 ## Run the queue architecture smoke test
 
