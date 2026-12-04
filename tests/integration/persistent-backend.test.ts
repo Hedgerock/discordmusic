@@ -339,6 +339,43 @@ describe('persistent Discord client and session assembly', () => {
     expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
     expect(context.client.listenerCount(Events.GuildUnavailable)).toBe(0);
   });
+  it('should_close_shared_analysis_pool_once_when_backend_shutdown_repeats', async () => {
+    //given
+    const context = setup();
+    const analysis = { open: vi.fn(), close: vi.fn().mockResolvedValue(true) };
+    const backend = await startMusicBackend(config, { ...context.dependencies, analysis });
+    opened.push(backend);
+    await backend.commands.start.execute(request);
+    //when
+    const first = backend.close();
+    const second = backend.close();
+    //then
+    expect(second).toBe(first);
+    expect(await first).toBe(true);
+    expect(analysis.close).toHaveBeenCalledOnce();
+    expect(backend.readSnapshot(request.guildId)?.cleanupComplete).toBe(true);
+  });
+  it('should_preserve_audio_cleanup_result_when_optional_analysis_shutdown_is_unconfirmed', async () => {
+    //given
+    const context = setup();
+    const analysis = { open: vi.fn(), close: vi.fn().mockResolvedValue(false) };
+    const backend = await startMusicBackend(config, { ...context.dependencies, analysis });
+    opened.push(backend);
+    await backend.commands.start.execute(request);
+    context.runs[0]!.result.resolve({ outcome: 'completed', cleanupComplete: true });
+    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('completed'));
+    expect(analysis.close).not.toHaveBeenCalled();
+    //when
+    const clean = await backend.close();
+    //then
+    expect(clean).toBe(false);
+    expect(backend.readSnapshot(request.guildId)).toMatchObject({
+      state: 'completed',
+      cleanupComplete: true,
+    });
+    expect(analysis.close).toHaveBeenCalledOnce();
+    expect(context.client.destroy).toHaveBeenCalledOnce();
+  });
   it('should_avoid_client_when_ffmpeg_verification_fails', async () => {
     //given
     const context = setup();

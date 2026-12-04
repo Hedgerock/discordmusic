@@ -21,7 +21,8 @@ Live observations and their limits are recorded in the [music](docs/testing/resu
 The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-acceptance.md) and [queue review](docs/testing/results/2026-12-04-web-queue-precommit-review.md) distinguish passed checks from open scenarios.
 The [player design](docs/design/player-experience.md) defines the tunnel as the primary view and retains the ordinary player as an alternative.
 
-The offline audio analysis architecture probe is implemented; production feature delivery and rendering remain planned. See the [analysis procedure](docs/testing/audio-analysis-smoke-testing.md) (Russian).
+Audio analysis is connected to backend sessions through one bounded shared pool. Authorized `visualization` events use the existing playback SSE subscription.
+Rendering remains planned; the current page ignores these additional events. See the [delivery architecture](docs/architecture/visualization-sse.md), [accepted server-stage results](docs/testing/results/2026-12-05-visualization-sse-acceptance.md), and [SSE regression procedure](docs/testing/visualization-sse-testing.md) (Russian).
 
 ## Planned capabilities
 
@@ -228,4 +229,5 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Web architecture and implementation status](docs/architecture/web-control.md), [API contract](docs/contracts/web-playback-api.md), and [test plan](docs/testing/web-control-testing.md) — internal documentation in Russian; implementation status is recorded per stage.
 - [Queue and history contract](docs/contracts/playback-queue-api.md), [architecture](docs/architecture/queue-playback.md), and [verification procedure](docs/testing/playback-queue-testing.md) — internal documentation in Russian; live web queue acceptance is pending.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
+- [Visualization event contract](docs/contracts/visualization-events.md), [delivery architecture](docs/architecture/visualization-sse.md), and [verification procedure](docs/testing/visualization-sse-testing.md) — internal documentation in Russian; server-stage acceptance is recorded in the [acceptance report](docs/testing/results/2026-12-05-visualization-sse-acceptance.md).
 - [Changelog](docs/CHANGELOG.md).

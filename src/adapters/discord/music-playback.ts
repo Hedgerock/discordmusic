@@ -23,6 +23,8 @@ import type { AudiusSource } from '../audius/audius-source.js';
 import { waitForPlaybackEnd } from '../music/playback-wait.js';
 import { transcodeMp3 } from '../audio/ffmpeg-opus.js';
 import type { OpusProcess } from '../audio/ffmpeg-opus.js';
+import type { AnalysisLease, AnalysisPool } from '../audio/audio-analysis.js';
+import type { FeatureReading } from '../audio/audio-features.js';
 import { bounded, combineAbort, musicLimits, MusicPilotFailure } from '../music/pilot-control.js';
 
 export interface SessionAttribution {
@@ -40,6 +42,7 @@ export interface MusicPlaybackOptions {
   readonly voiceSession?: MusicVoiceSession;
   readonly waitForPlay?: (signal: AbortSignal) => Promise<void>;
   readonly externalPauseLimit?: boolean;
+  readonly analysis?: { readonly itemId: string; readonly pool: Pick<AnalysisPool, 'open'> };
   readonly onComplete?: () => void;
   readonly onState?: (state: 'playing' | 'stopping') => void;
 }
@@ -49,6 +52,32 @@ export class MusicPlayback implements PlaybackPort {
   private currentPlayer: AudioPlayer | undefined;
   private currentResource: AudioResource | undefined;
   private lastPosition = 0;
+  private analysisLease: AnalysisLease | undefined;
+  private analysisPrepared = false;
+  private pcmObserver: AnalysisLease | undefined;
+  visualization(positionMs: number): FeatureReading | undefined {
+    const option = this.options.analysis;
+    if (!option) return;
+    if (!this.analysisPrepared)
+      return { itemId: option.itemId, status: 'warming', reason: null, frame: null };
+    try {
+      if (this.analysisLease) return this.analysisLease.read(positionMs);
+    } catch {
+      /* Optional analysis cannot fail audio. */
+    }
+    return { itemId: option.itemId, status: 'unavailable', reason: 'ANALYSIS_FAILED', frame: null };
+  }
+  private closeAnalysis(): void {
+    this.analysisPrepared = true;
+    const lease = this.analysisLease;
+    this.analysisLease = undefined;
+    this.pcmObserver = undefined;
+    try {
+      void lease?.close().catch(() => {});
+    } catch {
+      /* The pool retains unconfirmed slots. */
+    }
+  }
   detachResource(): void {
     if (this.currentResource) this.options.voiceSession?.releaseResource(this.currentResource);
   }
@@ -132,6 +161,20 @@ export class MusicPlayback implements PlaybackPort {
         'track resolution',
       );
       signal.throwIfAborted();
+      if (this.options.analysis) {
+        this.analysisPrepared = true;
+        try {
+          this.analysisLease = this.options.analysis.pool.open(
+            this.options.analysis.itemId,
+            Math.floor(track.duration * 1000),
+          );
+          const initial = this.analysisLease.read(0);
+          if (initial.itemId === this.options.analysis.itemId && initial.status !== 'unavailable')
+            this.pcmObserver = this.analysisLease;
+        } catch {
+          this.closeAnalysis();
+        }
+      }
       publication = this.options.announce(signal).then(async (created) => {
         if (closing || signal.aborted) {
           try {
@@ -182,7 +225,9 @@ export class MusicPlayback implements PlaybackPort {
         return created;
       });
       source = await wait(openingSource, musicLimits.headers * 4, 'audio open');
-      opus = transcodeMp3(source, this.options.ffmpegPath, signal);
+      opus = this.pcmObserver
+        ? transcodeMp3(source, this.options.ffmpegPath, signal, this.pcmObserver)
+        : transcodeMp3(source, this.options.ffmpegPath, signal);
       void opus.completed.catch(fail);
       resource = createAudioResource(opus.stream, {
         inputType: StreamType.OggOpus,
@@ -226,6 +271,7 @@ export class MusicPlayback implements PlaybackPort {
       this.positionMs();
       closing = true;
       this.detachResource();
+      this.closeAnalysis();
       this.currentPlayer = undefined;
       this.currentResource = undefined;
       this.playbackFailed = failure !== undefined;

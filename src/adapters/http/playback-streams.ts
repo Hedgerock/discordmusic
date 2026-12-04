@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PlaybackSession, PlaybackPosition } from '../../core/model/playback-session.js';
 import type { WebSession } from '../auth/web-sessions.js';
+import { publicVisualization, visualizationLimits } from '../audio/visualization-event.js';
+import type { VisualizationEvent } from '../audio/visualization-event.js';
 
 export interface StreamContext {
   readonly session: WebSession;
@@ -12,6 +14,7 @@ export interface PlaybackStreamOptions {
   readonly subscribe: (guildId: string, changed: () => void) => () => void;
   readonly position?: (guildId: string) => PlaybackPosition | undefined;
   readonly positionIntervalMs?: number;
+  readonly visualization?: (guildId: string) => VisualizationEvent | undefined;
   readonly maxStreams?: number;
   readonly maxPerSession?: number;
   readonly checkIntervalMs?: number;
@@ -98,6 +101,11 @@ export class PlaybackStreams {
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let clock: ReturnType<typeof setInterval> | undefined;
+    let visualizationClock: ReturnType<typeof setInterval> | undefined;
+    let lastVisualizationAt = -Infinity;
+    let lastVisualizationSignature = '';
+    let lastVisualizationItem = '';
+    let lastVisualizationSequence = 0;
     let authorized: PlaybackSession | undefined;
     let lastPosition = -1;
     let backpressured = false;
@@ -111,6 +119,7 @@ export class PlaybackStreams {
       clearInterval(interval);
       clearInterval(heartbeat);
       clearInterval(clock);
+      clearInterval(visualizationClock);
       clearTimeout(expiry);
       unsubscribe();
       signal.removeEventListener('abort', close);
@@ -173,6 +182,69 @@ export class PlaybackStreams {
         close();
       }
     };
+    const sendVisualization = () => {
+      if (
+        ended ||
+        backpressured ||
+        running ||
+        dirty ||
+        !opened ||
+        !authorized ||
+        !this.options.visualization
+      )
+        return;
+      if (!['starting', 'transitioning', 'playing', 'paused'].includes(authorized.state)) return;
+      const now = performance.now();
+      if (now - lastVisualizationAt < visualizationLimits.intervalMs) return;
+      try {
+        context.assertCurrent();
+      } catch {
+        close();
+        return;
+      }
+      const basis = authorized;
+      let event: VisualizationEvent | undefined;
+      try {
+        event = publicVisualization(this.options.visualization(guildId), basis);
+      } catch {
+        return;
+      }
+      if (!event || ended || backpressured || running || dirty || authorized !== basis) return;
+      const item = JSON.stringify([
+        event.runtimeId,
+        event.guildId,
+        event.sessionId,
+        event.currentItemId,
+      ]);
+      if (
+        event.frame &&
+        item === lastVisualizationItem &&
+        event.frame.sequence <= lastVisualizationSequence
+      )
+        return;
+      const signature = JSON.stringify([
+        item,
+        event.revision,
+        event.status,
+        event.reason,
+        event.frame?.sequence ?? null,
+      ]);
+      if (signature === lastVisualizationSignature) return;
+      const payload = JSON.stringify(event);
+      if (Buffer.byteLength(payload, 'utf8') > visualizationLimits.bytes) return;
+      try {
+        context.assertCurrent();
+      } catch {
+        close();
+        return;
+      }
+      lastVisualizationAt = now;
+      lastVisualizationSignature = signature;
+      if (item !== lastVisualizationItem) lastVisualizationSequence = 0;
+      lastVisualizationItem = item;
+      if (event.frame) lastVisualizationSequence = event.frame.sequence;
+      write(`event: visualization\ndata: ${payload}\n\n`);
+    };
     const pump = async () => {
       if (running || ended || backpressured) return;
       running = true;
@@ -208,7 +280,12 @@ export class PlaybackStreams {
     };
     const changed = () => {
       dirty = true;
-      void pump().then(sendPosition).catch(close);
+      void pump()
+        .then(() => {
+          sendPosition();
+          sendVisualization();
+        })
+        .catch(close);
     };
     signal.addEventListener('abort', close, { once: true });
     request.once('aborted', close);
@@ -225,7 +302,11 @@ export class PlaybackStreams {
       await pump();
       if (ended) return;
       sendPosition();
+      sendVisualization();
+      if (ended) return;
       clock = setInterval(sendPosition, this.options.positionIntervalMs ?? 1000);
+      if (this.options.visualization)
+        visualizationClock = setInterval(sendVisualization, visualizationLimits.intervalMs);
       interval = setInterval(changed, this.options.checkIntervalMs ?? 20_000);
       heartbeat = setInterval(() => {
         try {

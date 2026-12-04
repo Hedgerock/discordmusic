@@ -14,10 +14,15 @@ export interface PcmObserver {
   end(): void;
   fail(): void;
 }
+export type AnalysisLease = Pick<AnalysisHandle, 'push' | 'end' | 'fail' | 'read' | 'close'>;
+export interface AnalysisPool {
+  open(itemId: string, durationMs: number): AnalysisLease;
+  close(): Promise<boolean>;
+}
 type Block = { sequence: number; samples: Float32Array };
 
 /** A bounded optional subsystem; audio resources do not await its computation. */
-export class AudioAnalysis {
+export class AudioAnalysis implements AnalysisPool {
   private readonly active = new Set<AnalysisHandle>();
   private closing = false;
   constructor(

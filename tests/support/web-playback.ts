@@ -13,10 +13,15 @@ import type { PlaybackAccessPort } from '../../src/core/port/playback-access-por
 import type { PlaybackSessionsPort } from '../../src/core/port/playback-sessions-port.js';
 import type { WebPlaybackOptions } from '../../src/adapters/http/web-playback-handler.js';
 import { controlledRunner, sessionRequest, sessionTrack } from './session-fixture.js';
+import type { FeatureReading } from '../../src/adapters/audio/audio-features.js';
 
 export function createWebPlayback(
   track = sessionTrack,
-  settings: { commandCapacity?: number; now?: () => number } = {},
+  settings: {
+    commandCapacity?: number;
+    now?: () => number;
+    visualization?: (itemId: string, positionMs: number) => FeatureReading | undefined;
+  } = {},
 ) {
   const runner = controlledRunner();
   const controls = {
@@ -37,8 +42,8 @@ export function createWebPlayback(
     guildIds: [sessionRequest.guildId],
     tracks: [track],
     isReady: () => controls.ready,
-    createRuntime: (queue, parent, changed) =>
-      queueRuntimeFromRunner(
+    createRuntime: (queue, parent, changed) => {
+      const runtime = queueRuntimeFromRunner(
         queue,
         parent,
         changed,
@@ -78,7 +83,12 @@ export function createWebPlayback(
         () => {
           controls.positionMs = 0;
         },
-      ),
+      );
+      return {
+        ...runtime,
+        ...(settings.visualization ? { visualization: settings.visualization } : {}),
+      };
+    },
   });
   const check = vi
     .fn<PlaybackAccessPort['check']>()
@@ -95,6 +105,9 @@ export function createWebPlayback(
   const options: WebPlaybackOptions = {
     track,
     position: (guildId) => sessions.position(guildId),
+    ...(settings.visualization
+      ? { visualization: (guildId: string) => sessions.visualization(guildId) }
+      : {}),
     subscribe: (guildId, changed) => sessions.subscribe(guildId, changed),
     commands: (signal, assertCurrent) => {
       const guard = () => {

@@ -25,6 +25,12 @@
 
 ### Added
 
+- Confirmed target-environment acceptance of server-side visualization delivery: 626 passing tests, production build, offline analysis, validated live SSE captures, and reported playback, transition, stop, and sign-out scenarios. Renderer implementation remains the next stage.
+
+- A shared bounded audio-analysis pool connected to persistent backend sessions, with one optional lease per track occurrence and independent cleanup.
+- Authorized `visualization` events on the existing playback SSE stream, limited to 10 events per second and 1 KiB of public JSON, with fresh authorization after backpressure and no per-frame Discord calls.
+- Regression coverage for item transitions, position binding, worker failure, subscription revocation, and preserved audio completion; a separate live SSE acceptance procedure precedes renderer implementation.
+
 - Confirmed local acceptance of the audio-analysis architecture probe: full checks/build, 20 feature frames without drops, bounded position age, and successful CLI cleanup with exit code 0.
 
 - An offline audio-analysis architecture probe with a real FFmpeg PCM branch, bounded Worker processing, RMS/peak/spectrum features, and a packed position-indexed timeline.

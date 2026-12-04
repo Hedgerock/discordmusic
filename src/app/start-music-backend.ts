@@ -2,6 +2,8 @@ import { Events } from 'discord.js';
 import type { Client, Guild } from 'discord.js';
 import type { AddressInfo } from 'node:net';
 import { verifyFfmpeg } from '../adapters/audio/ffmpeg-opus.js';
+import { AudioAnalysis } from '../adapters/audio/audio-analysis.js';
+import type { AnalysisPool } from '../adapters/audio/audio-analysis.js';
 import { DiscordPlaybackAccess } from '../adapters/discord/playback-access.js';
 import { sessionTrack } from '../adapters/discord/session-runner.js';
 import { bounded } from '../adapters/music/pilot-control.js';
@@ -34,6 +36,7 @@ export interface BackendDependencies {
   readonly verify?: typeof verifyFfmpeg;
   readonly webAuth?: Pick<WebAuthOptions, 'provider' | 'directory' | 'store'>;
   readonly createRunner?: (client: Client) => QueueRuntimeFactory;
+  readonly analysis?: AnalysisPool;
   readonly createAccess?: (
     client: Client,
     isReady: () => boolean,
@@ -65,6 +68,7 @@ export async function startMusicBackend(
   let invalidated = false;
   const isReady = () =>
     !closing && !invalidated && !lifecycle.signal.aborted && gatewayReady && client.isReady();
+  const analysis = dependencies.analysis ?? new AudioAnalysis();
   const sessions = new QueueSessions({
     guildIds: config.guilds.map((guild) => guild.guildId),
     tracks: [sessionTrack],
@@ -76,6 +80,7 @@ export async function startMusicBackend(
           ...config,
           queue,
           signal,
+          analysis,
           onSnapshot: () => changed(),
         })),
   });
@@ -129,6 +134,7 @@ export async function startMusicBackend(
           playback: {
             track: sessionTrack,
             position: (guildId) => sessions.position(guildId),
+            visualization: (guildId) => sessions.visualization(guildId),
             commands: createCommands,
             subscribe: (guildId, changed) => sessions.subscribe(guildId, changed),
           },
@@ -195,6 +201,13 @@ export async function startMusicBackend(
         2_000,
       );
       await release(() => client.destroy(), 'Discord cleanup', 5_000);
+      await release(
+        async () => {
+          if (!(await analysis.close())) throw new Error('Analysis cleanup was not confirmed.');
+        },
+        'analysis cleanup',
+        2_000,
+      );
       if (!(await webClosed)) clean = false;
       client.off(Events.ClientReady, onReady);
       client.off(Events.ShardResume, onReady);

@@ -21,6 +21,7 @@ import { validateTrack } from '../../src/adapters/audius/audius-source.js';
 import type { QueueSnapshot } from '../../src/core/model/playback-queue.js';
 import { approvedMetadata } from '../support/approved-audius-metadata.js';
 import { deferred, sessionRequest as request } from '../support/session-fixture.js';
+import type { AnalysisLease, AnalysisPool } from '../../src/adapters/audio/audio-analysis.js';
 
 const source = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }));
 vi.mock('@discordjs/voice', async (original) => ({
@@ -60,7 +61,7 @@ class ControlledState extends EventEmitter {
     this.emit(status, before, this.state);
   }
 }
-function setup(count = 2) {
+function setup(count = 2, analysis?: AnalysisPool) {
   const controller = new AbortController();
   const trace: string[] = [];
   const snapshots: QueueSnapshot[] = [];
@@ -129,7 +130,10 @@ function setup(count = 2) {
   vi.mocked(createAudioResource).mockImplementation(
     () => resources[creates++] as unknown as AudioResource<null>,
   );
-  vi.mocked(transcodeMp3).mockImplementation(() => processes[transcodes++]!);
+  vi.mocked(transcodeMp3).mockImplementation((_source, _path, _signal, observer) => {
+    observer?.push(Buffer.alloc(19200));
+    return processes[transcodes++]!;
+  });
   vi.mocked(publishAttribution).mockImplementation(async () => {
     trace.push('announce-' + announces);
     return messages[announces++]!;
@@ -146,6 +150,7 @@ function setup(count = 2) {
     verify,
     signal: controller.signal,
     onSnapshot: (value) => snapshots.push(value),
+    ...(analysis ? { analysis } : {}),
   });
   const execute = () =>
     adapter.requestQueue({
@@ -160,8 +165,11 @@ function setup(count = 2) {
       connection.move(VoiceConnectionStatus.Ready);
     }
     await vi.waitFor(() => expect(player.play).toHaveBeenCalledTimes(index + 1));
+    const itemId = adapter.position().itemId;
     player.move(AudioPlayerStatus.Playing);
-    await vi.waitFor(() => expect(snapshots.at(-1)?.state).toBe('playing'));
+    await vi.waitFor(() =>
+      expect(snapshots.at(-1)).toMatchObject({ state: 'playing', currentItemId: itemId }),
+    );
   };
   const finish = (index: number) => {
     resources[index]!.playbackDuration = 190_000;
@@ -188,7 +196,157 @@ function setup(count = 2) {
     unsubscribe,
   };
 }
+function analysisPool(options: { denied?: boolean; pendingClose?: boolean } = {}) {
+  const leases: AnalysisLease[] = [];
+  const pool: AnalysisPool = {
+    open: vi.fn((itemId: string) => {
+      let received = false;
+      const lease: AnalysisLease = {
+        push: vi.fn(() => {
+          received = true;
+        }),
+        end: vi.fn(),
+        fail: vi.fn(),
+        read: (positionMs) => {
+          if (options.denied)
+            return { itemId, status: 'unavailable', reason: 'ANALYSIS_CAPACITY', frame: null };
+          if (!received || positionMs < 100)
+            return { itemId, status: 'warming', reason: null, frame: null };
+          return {
+            itemId,
+            status: 'ready',
+            reason: null,
+            frame: {
+              sequence: Math.floor(positionMs / 100),
+              positionMs: Math.floor(positionMs / 100) * 100,
+              playbackPositionMs: positionMs,
+              rms: 20,
+              peak: 50,
+              bands: Array<number>(16).fill(30),
+            },
+          };
+        },
+        close: vi.fn(() =>
+          options.pendingClose ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+        ),
+      };
+      leases.push(lease);
+      return lease;
+    }),
+    close: vi.fn(async () => true),
+  };
+  return { pool, leases };
+}
+
 describe('one voice connection across queue item lifecycles', () => {
+  it('should_warm_analysis_after_metadata_without_blocking_voice_playback', async () => {
+    //given
+    const { pool, leases } = analysisPool();
+    const app = setup(1, pool);
+    const metadata = deferred<Awaited<ReturnType<typeof validateTrack>>>();
+    source.resolve.mockReturnValue(metadata.promise);
+    const result = app.execute();
+    await vi.waitFor(() => expect(source.resolve).toHaveBeenCalledOnce());
+    const itemId = app.snapshots.at(-1)!.currentItemId;
+    expect(app.adapter.visualization(itemId, 0)).toMatchObject({ status: 'warming', frame: null });
+    expect(pool.open).not.toHaveBeenCalled();
+    //when
+    metadata.resolve(validateTrack(approvedMetadata().data));
+    await app.ready(0);
+    app.resources[0]!.playbackDuration = 1000;
+    const features = app.adapter.visualization(itemId, 1000);
+    app.finish(0);
+    const final = await result;
+    //then
+    expect(pool.open).toHaveBeenCalledWith(itemId, 190000);
+    expect(vi.mocked(transcodeMp3).mock.calls[0]![3]).toBe(leases[0]);
+    expect(features).toMatchObject({
+      itemId,
+      status: 'ready',
+      frame: { sequence: 10, playbackPositionMs: 1000 },
+    });
+    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
+    expect(leases[0]!.close).toHaveBeenCalledOnce();
+    expect(pool.close).not.toHaveBeenCalled();
+  });
+
+  it('should_complete_audio_without_pcm_branch_when_analysis_capacity_is_denied', async () => {
+    //given
+    const { pool, leases } = analysisPool({ denied: true });
+    const app = setup(1, pool);
+    const result = app.execute();
+    await app.ready(0);
+    const itemId = app.snapshots.at(-1)!.currentItemId;
+    //when
+    const features = app.adapter.visualization(itemId, 1000);
+    app.finish(0);
+    const final = await result;
+    //then
+    expect(features).toMatchObject({
+      status: 'unavailable',
+      reason: 'ANALYSIS_CAPACITY',
+      frame: null,
+    });
+    expect(vi.mocked(transcodeMp3).mock.calls[0]).toHaveLength(3);
+    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
+    expect(leases[0]!.close).toHaveBeenCalledOnce();
+  });
+
+  it('should_preserve_audio_when_analysis_creation_fails', async () => {
+    //given
+    const { pool } = analysisPool();
+    vi.mocked(pool.open).mockImplementation(() => {
+      throw new Error('private analysis failure');
+    });
+    const app = setup(1, pool);
+    const result = app.execute();
+    await app.ready(0);
+    const itemId = app.snapshots.at(-1)!.currentItemId;
+    //when
+    const features = app.adapter.visualization(itemId, 1000);
+    app.finish(0);
+    //then
+    expect(features).toMatchObject({
+      status: 'unavailable',
+      reason: 'ANALYSIS_FAILED',
+      frame: null,
+    });
+    expect(JSON.stringify(features)).not.toContain('private');
+    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
+  });
+
+  it('should_advance_resource_without_waiting_for_analysis_cleanup', async () => {
+    //given
+    const { pool, leases } = analysisPool({ pendingClose: true });
+    const app = setup(2, pool);
+    const result = app.execute();
+    await app.ready(0);
+    const first = app.snapshots.at(-1)!;
+    //when
+    app.adapter.transition(
+      'next',
+      {
+        currentItemId: first.currentItemId,
+        expectedQueueVersion: first.queueVersion,
+        expectedControlVersion: first.controlVersion,
+      },
+      'unused',
+      'unused2',
+    );
+    await app.ready(1);
+    const second = app.snapshots.at(-1)!;
+    const old = app.adapter.visualization(first.currentItemId, 1000);
+    const current = app.adapter.visualization(second.currentItemId, 1000);
+    app.finish(1);
+    const final = await result;
+    //then
+    expect(old).toBeUndefined();
+    expect(current).toMatchObject({ itemId: second.currentItemId, status: 'ready' });
+    expect(leases[0]!.close).toHaveBeenCalledOnce();
+    expect(leases[1]!.close).toHaveBeenCalledOnce();
+    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
+    expect(app.adapter.diagnostics().connections).toBe(1);
+  });
   it('should_cancel_only_current_item_when_next_is_requested_during_playback', async () => {
     //given
     const app = setup();

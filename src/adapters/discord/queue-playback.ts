@@ -14,6 +14,7 @@ import type {
 import { AudiusSource } from '../audius/audius-source.js';
 import { approvedTrack } from '../audius/approved-track.js';
 import { verifyFfmpeg } from '../audio/ffmpeg-opus.js';
+import type { AnalysisPool } from '../audio/audio-analysis.js';
 import { bounded, combineAbort, MusicPilotFailure } from '../music/pilot-control.js';
 import { SessionStop } from '../session/playback-sessions.js';
 import { MusicPlayback } from './music-playback.js';
@@ -37,6 +38,10 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
   private held: { itemId: string; release: () => void } | undefined;
   position() {
     return { itemId: this.activeItemId, positionMs: this.active?.positionMs() ?? 0 };
+  }
+  visualization(itemId: string, positionMs: number) {
+    if (this.activeItemId !== itemId) return;
+    return this.active?.visualization(positionMs);
   }
   setPaused(input: {
     currentItemId?: string;
@@ -145,6 +150,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
       signal: AbortSignal;
       onSnapshot?: (snapshot: QueueSnapshot) => void;
       verify?: typeof verifyFfmpeg;
+      analysis?: Pick<AnalysisPool, 'open'>;
     },
   ) {}
   diagnostics() {
@@ -241,6 +247,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
           source,
           signal: AbortSignal.any([controller.signal, this.itemCancellation.signal]),
           externalPauseLimit: true,
+          ...(this.options.analysis ? { analysis: { itemId, pool: this.options.analysis } } : {}),
           waitForPlay: (signal) => this.waitForPlay(itemId, signal),
           voiceSession: this.voice,
           announce: (signal) => publishAttribution(this.client, guild.textChannelId, signal),

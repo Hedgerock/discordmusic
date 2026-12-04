@@ -6,6 +6,8 @@ import { createHttpServer } from '../../src/app/create-http-server.js';
 import { WebAuthRoutes } from '../../src/adapters/http/web-auth-handler.js';
 import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
 import type { PlaybackSession } from '../../src/core/model/playback-session.js';
+import type { FeatureReading } from '../../src/adapters/audio/audio-features.js';
+import type { VisualizationEvent } from '../../src/adapters/audio/visualization-event.js';
 import { createWebPlayback } from '../support/web-playback.js';
 import { deferred, sessionRequest as request } from '../support/session-fixture.js';
 
@@ -21,9 +23,13 @@ async function setup(
     expiresMs?: number;
     checkIntervalMs?: number;
     positionIntervalMs?: number;
+    visualization?: (itemId: string, positionMs: number) => FeatureReading | undefined;
   } = {},
 ) {
-  const playback = createWebPlayback();
+  const playback = createWebPlayback(
+    undefined,
+    options.visualization ? { visualization: options.visualization } : {},
+  );
   const store = new WebSessions();
   const attempt = store.begin();
   store.claim(attempt.attempt.state, attempt.browser);
@@ -99,7 +105,7 @@ async function stream(response: Response) {
   const decoder = new TextDecoder();
   return {
     reader,
-    next: async (type = 'playback'): Promise<PlaybackSession | null> => {
+    next: async <T = PlaybackSession>(type = 'playback'): Promise<T | null> => {
       while (true) {
         const boundary = buffer.indexOf('\n\n');
         if (boundary !== -1) {
@@ -107,7 +113,7 @@ async function stream(response: Response) {
           buffer = buffer.slice(boundary + 2);
           const data = event.split('\n').find((line) => line.startsWith('data: '));
           if (data && event.includes('event: ' + type + '\n'))
-            return JSON.parse(data.slice(6)) as PlaybackSession;
+            return JSON.parse(data.slice(6)) as T;
           continue;
         }
         const chunk = await reader.read();
@@ -127,6 +133,120 @@ describe('authenticated playback HTTP and SSE', () => {
         entry.server.close((error) => (error ? reject(error) : resolve())),
       );
     }
+  });
+
+  const visualization = (itemId: string, positionMs: number): FeatureReading => ({
+    itemId,
+    status: 'ready',
+    reason: null,
+    frame: {
+      sequence: Math.floor(positionMs / 100),
+      positionMs: Math.floor(positionMs / 100) * 100,
+      playbackPositionMs: positionMs,
+      rms: 80,
+      peak: 120,
+      bands: Array(16).fill(90),
+    },
+  });
+
+  it('should_deliver_only_public_bound_frames_without_per_frame_access_checks_when_http_stream_is_authorized', async () => {
+    //given
+    const app = await setup({ visualization, checkIntervalMs: 20000 });
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    app.controls.positionMs = 1050;
+    const events = await stream(await app.get(`${app.base}/events`));
+    const snapshot = (await events.next())!;
+    const checks = app.check.mock.calls.length;
+    //when
+    const first = (await events.next<VisualizationEvent>('visualization'))!;
+    app.controls.positionMs = 1250;
+    const second = (await events.next<VisualizationEvent>('visualization'))!;
+    //then
+    expect(first).toMatchObject({
+      runtimeId: snapshot.runtimeId,
+      guildId: snapshot.guildId,
+      sessionId: snapshot.sessionId,
+      currentItemId: snapshot.currentItemId,
+      revision: snapshot.revision,
+      status: 'ready',
+      frame: { sequence: 10, positionMs: 1000, playbackPositionMs: 1050 },
+    });
+    expect(second.frame?.sequence).toBe(12);
+    expect(app.check).toHaveBeenCalledTimes(checks);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(1024);
+    expect(JSON.stringify(first)).not.toMatch(/private-|mediaUrl|accessToken|samples|pcm/i);
+  });
+
+  it('should_reset_feature_sequence_for_next_item_and_close_only_subscription_when_logged_out', async () => {
+    //given
+    const app = await setup({ visualization, checkIntervalMs: 20000 });
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    const initial = app.sessions.read(request.guildId)!;
+    const prefix = `${app.base}/${initial.sessionId}`;
+    await app.post(
+      {
+        requestId: randomUUID(),
+        expectedQueueVersion: initial.queueVersion,
+        trackReference: request.trackReference,
+      },
+      `${prefix}/queue/items`,
+    );
+    app.controls.positionMs = 1050;
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    const first = (await events.next<VisualizationEvent>('visualization'))!;
+    //when
+    expect(
+      (
+        await app.post(
+          {
+            requestId: randomUUID(),
+            currentItemId: initial.currentItemId,
+            expectedQueueVersion: app.sessions.read(request.guildId)!.queueVersion,
+            expectedControlVersion: initial.controlVersion,
+          },
+          `${prefix}/next`,
+        )
+      ).status,
+    ).toBe(202);
+    await vi.waitFor(() => expect(app.runs).toHaveLength(2));
+    app.controls.positionMs = 900;
+    let next: VisualizationEvent | null;
+    do {
+      next = await events.next<VisualizationEvent>('visualization');
+    } while (next && (next.currentItemId === first.currentItemId || next.status !== 'ready'));
+    //then
+    expect(next).toMatchObject({
+      currentItemId: app.sessions.read(request.guildId)!.currentItemId,
+      frame: { sequence: 9 },
+    });
+    expect(next?.currentItemId).not.toBe(first.currentItemId);
+    const stops = app.controls.stops;
+    expect((await app.post({}, '/auth/logout')).status).toBe(204);
+    expect(await events.next<VisualizationEvent>('visualization')).toBeNull();
+    expect(app.controls.stops).toBe(stops);
+    expect(app.sessions.read(request.guildId)?.state).toBe('playing');
+    expect((await app.get(`${app.base}/events`)).status).toBe(401);
+  });
+
+  it('should_stop_features_and_preserve_audio_when_http_read_access_is_revoked', async () => {
+    //given
+    const app = await setup({ visualization, checkIntervalMs: 30 });
+    app.controls.autoPlaying = true;
+    await app.post(app.body);
+    app.controls.positionMs = 1050;
+    const events = await stream(await app.get(`${app.base}/events`));
+    await events.next();
+    expect((await events.next<VisualizationEvent>('visualization'))?.status).toBe('ready');
+    //when
+    app.controls.read = false;
+    //then
+    expect(await events.next<VisualizationEvent>('visualization')).toBeNull();
+    expect(app.sessions.read(request.guildId)?.state).toBe('playing');
+    expect(app.controls.stops).toBe(0);
+    expect((await app.get(`${app.base}/events`)).status).toBe(403);
   });
 
   it('should_share_order_and_cache_exact_receipts_when_queue_is_edited', async () => {

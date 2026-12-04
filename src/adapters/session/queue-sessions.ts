@@ -23,6 +23,8 @@ import type {
   StopSessionResult,
 } from '../../core/model/playback-session.js';
 import { SessionStop } from './playback-sessions.js';
+import { visualizationEvent } from '../audio/visualization-event.js';
+import type { FeatureReading } from '../audio/audio-features.js';
 
 export interface QueueRuntime {
   requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot>;
@@ -34,6 +36,7 @@ export interface QueueRuntime {
     returnedId: string,
   ): QueueMutation;
   position(): { itemId: string | undefined; positionMs: number };
+  visualization?(itemId: string, positionMs: number): FeatureReading | undefined;
 }
 export type QueueRuntimeFactory = (
   queue: PlaybackQueue,
@@ -136,6 +139,38 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
           positionMs: s.positionMs,
         }
       : undefined;
+  }
+  visualization(guildId: string) {
+    const snapshot = this.read(guildId);
+    if (!snapshot?.sessionId || !snapshot.currentItemId) return;
+    const entry = this.entries.get(guildId);
+    let reading: FeatureReading | undefined;
+    try {
+      reading = entry?.runtime.visualization?.(snapshot.currentItemId, snapshot.positionMs);
+      if (reading?.frame && reading.frame.playbackPositionMs !== snapshot.positionMs)
+        reading = {
+          itemId: snapshot.currentItemId,
+          status: 'unavailable',
+          reason: 'ANALYSIS_FAILED',
+          frame: null,
+        };
+    } catch {
+      reading = {
+        itemId: snapshot.currentItemId,
+        status: 'unavailable',
+        reason: 'ANALYSIS_FAILED',
+        frame: null,
+      };
+    }
+    const current = entry?.queue.snapshot();
+    if (
+      !current ||
+      current.sessionId !== snapshot.sessionId ||
+      current.currentItemId !== snapshot.currentItemId ||
+      current.revision !== snapshot.revision
+    )
+      return;
+    return visualizationEvent(snapshot, reading);
   }
   private key(input: { guildId: string; actorId: string; requestId: string }) {
     return JSON.stringify([input.guildId, input.actorId, input.requestId]);
