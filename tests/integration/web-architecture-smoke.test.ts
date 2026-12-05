@@ -1,11 +1,18 @@
+import {
+  installVisualMetrics,
+  visualDrawCount,
+  visualPending,
+  waitForDraws,
+} from '../support/visualization-browser.js';
 import type { ChildProcess } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { browserRendererProbe } from '../support/renderer-probe.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import type { Browser, BrowserContext } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createHttpServer } from '../../src/app/create-http-server.js';
 import { createBrowserOAuth } from '../support/browser-oauth.js';
 import { sessionTrack, sessionRequest } from '../support/session-fixture.js';
@@ -100,6 +107,606 @@ describe('production web page through the actual HTTP adapter', () => {
     await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
     return page;
   }
+  async function openVisual(
+    options: Parameters<typeof installVisualMetrics>[1] & { reduced?: boolean } = {},
+    track = sessionTrack,
+    address = origin,
+  ) {
+    auth!.reset(track, { visualization: true });
+    auth!.playback.controls.autoPlaying = true;
+    const page = await context.newPage();
+    onTestFinished(async () => {
+      await page.close();
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => {
+      if (/hydration|hydrated/i.test(message.text())) errors.push(message.text());
+    });
+    onTestFinished(() => {
+      expect(errors).toEqual([]);
+    });
+    await installVisualMetrics(page, options);
+    if (options.reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(address);
+    await page.getByRole('link', { name: 'Войти через Discord' }).click();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page
+      .getByLabel('Голосовой канал', { exact: true })
+      .selectOption(sessionRequest.voiceChannelId);
+    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
+    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    await page
+      .locator(
+        options.noCanvas
+          ? '[data-visual-view="static"]'
+          : '[data-visual-status="ready"], [data-visual-status="reduced"]',
+      )
+      .waitFor();
+    return page;
+  }
+  describe('audio visualization', () => {
+    it('should_render_textured_audio_response_and_hold_identical_pixels_when_time_is_frozen', async () => {
+      //given
+      const page = await context.newPage();
+      onTestFinished(async () => {
+        await page.close();
+      });
+      await page.setContent('<canvas width="440" height="275"></canvas>');
+      await page.addScriptTag({ type: 'module', content: await browserRendererProbe() });
+      //when
+      const result = await page.evaluate(() => {
+        const canvas = document.querySelector('canvas')!;
+        const renderer = window.tunnelNativeTest(canvas);
+        const gl = canvas.getContext('webgl2')!;
+        const frame = {
+          sequence: 100,
+          positionMs: 10000,
+          playbackPositionMs: 10040,
+          rms: 180,
+          peak: 240,
+          bands: [180, 168, 172, 144, 137, 131, 110, 122, 94, 90, 70, 60, 52, 40, 28, 20],
+        };
+        const take = (input: typeof frame, seconds: number, color: string) => {
+          renderer.draw(input, seconds, color, false);
+          const pixels = new Uint8Array(canvas.width * canvas.height * 4);
+          gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          return pixels;
+        };
+        const difference = (a: Uint8Array, b: Uint8Array) => {
+          let changed = 0;
+          for (let index = 0; index < a.length; index += 4)
+            if (
+              Math.abs(a[index]! - b[index]!) +
+                Math.abs(a[index + 1]! - b[index + 1]!) +
+                Math.abs(a[index + 2]! - b[index + 2]!) >
+              6
+            )
+              changed++;
+          return changed / (a.length / 4);
+        };
+        try {
+          const quiet = take(
+            { ...frame, rms: 0, peak: 0, bands: Array<number>(16).fill(0) },
+            12,
+            '#9fe7a2',
+          );
+          const active = take(frame, 12, '#9fe7a2');
+          const moved = take(frame, 12.15, '#9fe7a2');
+          const held = take(frame, 12.15, '#9fe7a2');
+          const blue = take(frame, 12.15, '#77aaff');
+          let minimum = 255,
+            maximum = 0;
+          for (let index = 0; index < active.length; index += 4) {
+            const luma = (active[index]! + active[index + 1]! + active[index + 2]!) / 3;
+            minimum = Math.min(minimum, luma);
+            maximum = Math.max(maximum, luma);
+          }
+          return {
+            range: maximum - minimum,
+            audio: difference(quiet, active),
+            motion: difference(active, moved),
+            held: moved.reduce((count, value, index) => count + Number(value !== held[index]), 0),
+            color: difference(held, blue),
+            glError: gl.getError(),
+          };
+        } finally {
+          renderer.dispose();
+        }
+      });
+      //then
+      expect(result.glError).toBe(0);
+      expect(result.range).toBeGreaterThan(40);
+      expect(result.audio).toBeGreaterThan(0.05);
+      expect(result.motion).toBeGreaterThan(0.05);
+      expect(result.held).toBe(0);
+      expect(result.color).toBeGreaterThan(0.05);
+    }, 25000);
+    it('should_recreate_canvas_when_development_strict_effects_remount', async () => {
+      //given
+      const fixture = await createWebFixture();
+      const previousAuth = auth;
+      let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
+      let temporaryAuth: Awaited<ReturnType<typeof createBrowserOAuth>> | undefined;
+      let page: import('playwright').Page | undefined;
+      try {
+        dev = await startWebFixture(
+          fixture,
+          { ...isolatedEnvironment(`http://127.0.0.1:${backendPort}`), NODE_ENV: 'development' },
+          'dev',
+        );
+        temporaryAuth = await createBrowserOAuth(dev.origin);
+        auth = temporaryAuth;
+        //when
+        page = await openVisual({}, sessionTrack, dev.origin);
+        await waitForDraws(page, 12);
+        //then
+        expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
+          'tunnel',
+        );
+        expect(await visualPending(page)).toBeLessThanOrEqual(1);
+        expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+      } finally {
+        await page?.close();
+        await temporaryAuth?.close();
+        auth = previousAuth;
+        await stopNode(dev?.child, true);
+        await removeWebFixture(fixture);
+      }
+    }, 60000);
+    it('should_keep_current_visuals_when_late_events_arrive_from_previous_subscription_after_next', async () => {
+      //given
+      const page = await openVisual();
+      await vi.waitFor(
+        async () =>
+          expect(
+            await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
+          ).toBe(true),
+        { timeout: 5_000 },
+      );
+      let releaseRead!: () => void;
+      const blockedRead = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      onTestFinished(releaseRead);
+      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
+        await blockedRead;
+        await route.continue();
+      });
+      await addItems(page, 1);
+      await page.waitForFunction(() => window.visualTest.sources.size === 0);
+      const waitingSource = page.waitForFunction(() => {
+        const sources = [...window.visualTest.sources];
+        const source = sources[0];
+        return sources.length === 1 && source?.readyState === EventSource.OPEN ? source : null;
+      });
+      releaseRead();
+      const previous = await waitingSource;
+      onTestFinished(async () => {
+        await previous.dispose();
+      });
+      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
+      //when
+      await page.getByRole('button', { name: 'Следующий трек', exact: true }).click();
+      await vi.waitFor(() =>
+        expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
+          before.currentItemId,
+        ),
+      );
+      await page.waitForFunction((previous) => {
+        const sources = [...window.visualTest.sources];
+        const current = sources[0];
+        return (
+          previous?.readyState === EventSource.CLOSED &&
+          sources.length === 1 &&
+          current !== previous &&
+          current?.readyState === EventSource.OPEN
+        );
+      }, previous);
+      await page.locator('[data-visual-status="ready"]').waitFor();
+      await previous.evaluate(async (source) => {
+        if (!source) throw new Error('Expected the previous open EventSource.');
+        window.visualTest.dropVisual = true;
+        source.dispatchEvent(
+          new MessageEvent('visualization', { data: 'late malformed old event' }),
+        );
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      });
+      //then
+      expect(await page.locator('.visualization-stage').getAttribute('data-visual-status')).toBe(
+        'ready',
+      );
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+      expect(auth!.playback.controls.starts).toBe(2);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+    }, 25000);
+    it('should_render_native_tunnel_with_bounded_pixels_and_frame_rate_when_current_features_arrive', async () => {
+      //given
+      const page = await openVisual();
+      //when
+      await waitForDraws(page, 20);
+      //then
+      expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
+        'tunnel',
+      );
+      const draws = await page.evaluate(() =>
+        window.visualTest.draws.filter((draw) => draw.mode === 'tunnel'),
+      );
+      expect(draws.length).toBeGreaterThan(8);
+      for (const draw of draws) {
+        expect(draw.width).toBeLessThanOrEqual(1280);
+        expect(draw.height).toBeLessThanOrEqual(720);
+      }
+      const steady = draws.slice(-8);
+      const intervals = steady.slice(1).map((draw, i) => draw.at - steady[i]!.at);
+      expect(Math.min(...intervals)).toBeGreaterThanOrEqual(30);
+      expect(await visualPending(page)).toBeLessThanOrEqual(1);
+      expect(
+        (await page
+          .getByRole('button', { name: 'Туннель', exact: true })
+          .locator('svg')
+          .boundingBox())!.width,
+      ).toBeGreaterThanOrEqual(20);
+      await mkdir(screenshotDirectory, { recursive: true });
+      await page
+        .locator('.playback-card')
+        .screenshot({ path: join(screenshotDirectory, 'visualization-tunnel.png') });
+    }, 25000);
+    it('should_keep_audio_and_recover_visuals_when_server_analysis_is_unavailable', async () => {
+      //given
+      const page = await openVisual();
+      //when
+      auth!.controls.visualizationStatus = 'unavailable';
+      await page.locator('[data-visual-status="unavailable"]').waitFor();
+      //then
+      expect(await visualPending(page)).toBe(0);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
+      auth!.controls.visualizationStatus = 'ready';
+      await page.locator('[data-visual-status="ready"]').waitFor();
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+    }, 25000);
+    it.each([
+      { width: 1440, view: 'tunnel' },
+      { width: 400, view: 'tunnel' },
+      { width: 320, view: 'tunnel' },
+      { width: 1440, view: 'ordinary' },
+      { width: 400, view: 'ordinary' },
+      { width: 320, view: 'ordinary' },
+    ] as const)(
+      'should_record_render_budget_when_viewport_and_view_are_%j',
+      async ({ width, view }) => {
+        //given
+        const page = await openVisual();
+        await page
+          .getByRole('button', {
+            name: view === 'tunnel' ? 'Туннель' : 'Обычный плеер',
+            exact: true,
+          })
+          .click();
+        const client = await context.newCDPSession(page);
+        onTestFinished(async () => {
+          await client.detach().catch(() => {});
+        });
+        await client.send('Emulation.setDeviceMetricsOverride', {
+          width,
+          height: 1000,
+          deviceScaleFactor: 3,
+          mobile: false,
+        });
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await client.send('Performance.enable');
+        const before = (await client.send('Performance.getMetrics')).metrics;
+        const started = await page.evaluate(() => performance.now());
+        //when
+        await page.waitForTimeout(900);
+        const after = (await client.send('Performance.getMetrics')).metrics;
+        const draws = await page.evaluate(
+          (started) => window.visualTest.draws.filter((draw) => draw.at >= started),
+          started,
+        );
+        const intervals = draws.slice(1).map((draw, i) => draw.at - draws[i]!.at);
+        const delta = (name: string) =>
+          after.find((metric) => metric.name === name)!.value -
+          before.find((metric) => metric.name === name)!.value;
+        const heap = after.find((metric) => metric.name === 'JSHeapUsedSize')!.value;
+        //then
+        expect(draws.length).toBeGreaterThan(1);
+        expect(draws.every((draw) => draw.width <= 1280 && draw.height <= 720)).toBe(true);
+        expect(draws.at(-1)!.mode).toBe(view);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        expect(heap).toBeGreaterThan(0);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await writeFile(
+          join(screenshotDirectory, `visualization-performance-${view}-${width}.json`),
+          JSON.stringify(
+            {
+              browser: browser.version(),
+              viewportWidth: width,
+              requestedDpr: 3,
+              renderer: view,
+              buffer: { width: draws.at(-1)!.width, height: draws.at(-1)!.height },
+              sampleSeconds: delta('Timestamp'),
+              frameCount: draws.length,
+              frameIntervalMs: {
+                minimum: Math.min(...intervals),
+                maximum: Math.max(...intervals),
+                mean: intervals.reduce((a, b) => a + b, 0) / intervals.length,
+              },
+              rendererTaskPercent: (delta('TaskDuration') / delta('Timestamp')) * 100,
+              jsHeapUsedBytes: heap,
+              gpuLoadMeasured: false,
+            },
+            null,
+            2,
+          ),
+        );
+      },
+      25000,
+    );
+    it('should_switch_views_and_persist_color_without_music_commands_or_extra_streams_when_preferences_change', async () => {
+      //given
+      const page = await openVisual();
+      let requests = 0;
+      page.on('request', (request) => {
+        if (request.method() === 'POST' || request.url().endsWith('/playback/events')) requests++;
+      });
+      //when
+      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
+      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      const color = page.getByLabel('Базовый цвет', { exact: true });
+      await color.evaluate((input) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          '#77aaff',
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
+      //then
+      expect(await color.inputValue()).toBe('#77aaff');
+      expect(requests).toBe(0);
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+      expect(auth!.playback.controls.starts).toBe(1);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+      await page.reload();
+      await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+      await page
+        .getByLabel('Голосовой канал', { exact: true })
+        .selectOption(sessionRequest.voiceChannelId);
+      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).waitFor();
+      await vi.waitFor(async () =>
+        expect(
+          await page
+            .getByRole('button', { name: 'Обычный плеер', exact: true })
+            .getAttribute('aria-pressed'),
+        ).toBe('true'),
+      );
+      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
+      expect(await page.getByLabel('Базовый цвет', { exact: true }).inputValue()).toBe('#77aaff');
+      expect(await page.getByLabel('Плавная смена цвета', { exact: true }).isChecked()).toBe(true);
+      await page
+        .locator('.playback-card')
+        .screenshot({ path: join(screenshotDirectory, 'visualization-spectrum.png') });
+    }, 25000);
+    it('should_freeze_graphics_and_resume_one_loop_when_playback_is_paused_and_resumed', async () => {
+      //given
+      const page = await openVisual();
+      await waitForDraws(page);
+      //when
+      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+      await page.locator('[data-visual-status="paused"]').waitFor();
+      await vi.waitFor(async () =>
+        expect(
+          await page.getByRole('button', { name: 'Продолжить', exact: true }).isEnabled(),
+        ).toBe(true),
+      );
+      await vi.waitFor(async () => expect(await visualPending(page)).toBe(0));
+      // The confirmed pause may publish one final feature after the command reopens SSE.
+      await page.waitForTimeout(150);
+      const before = await visualDrawCount(page);
+      await page.waitForTimeout(350);
+      //then
+      expect(await visualDrawCount(page)).toBe(before);
+      await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
+      await page.locator('[data-visual-status="ready"]').waitFor();
+      await vi.waitFor(async () => expect(await visualDrawCount(page)).toBeGreaterThan(before));
+      expect(await visualPending(page)).toBeLessThanOrEqual(1);
+    }, 25000);
+    it('should_stop_continuous_drawing_when_reduced_motion_is_requested', async () => {
+      //given
+      const page = await openVisual({ reduced: true });
+      await page.locator('[data-visual-status="reduced"]').waitFor();
+      //when
+      const before = await visualDrawCount(page);
+      await page.waitForTimeout(350);
+      //then
+      expect(await visualDrawCount(page)).toBe(before);
+      expect(await visualPending(page)).toBe(0);
+      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
+    }, 25000);
+    it('should_resume_from_latest_features_without_backlog_when_visibility_returns', async () => {
+      //given
+      const page = await openVisual();
+      await waitForDraws(page);
+      //when
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      const before = await visualDrawCount(page);
+      await page.waitForTimeout(350);
+      //then
+      expect(await visualDrawCount(page)).toBe(before);
+      expect(await visualPending(page)).toBe(0);
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await vi.waitFor(async () => expect(await visualDrawCount(page)).toBeGreaterThan(before));
+      expect(await visualPending(page)).toBeLessThanOrEqual(1);
+    }, 25000);
+    it('should_freeze_on_missing_features_and_recover_without_reconnecting_when_new_frames_return', async () => {
+      //given
+      const page = await openVisual();
+      await waitForDraws(page);
+      //when
+      await page.evaluate(() => {
+        window.visualTest.dropVisual = true;
+      });
+      await page.locator('[data-visual-status="stale"]').waitFor();
+      //then
+      expect(await visualPending(page)).toBe(0);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+      await page.evaluate(() => {
+        window.visualTest.dropVisual = false;
+      });
+      await page.locator('[data-visual-status="ready"]').waitFor();
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+    }, 25000);
+    it('should_preserve_music_and_stream_when_a_visual_event_is_malformed', async () => {
+      //given
+      const page = await openVisual();
+      //when
+      await page.evaluate(() => {
+        window.visualTest.dropVisual = true;
+        [...window.visualTest.sources][0]!.dispatchEvent(
+          new MessageEvent('visualization', { data: 'malformed' }),
+        );
+      });
+      await page.locator('[data-visual-status="invalid"]').waitFor();
+      //then
+      expect(await visualPending(page)).toBe(0);
+      expect(await page.getByText('Трек воспроизводится', { exact: true }).isVisible()).toBe(true);
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+      await page.evaluate(() => {
+        window.visualTest.dropVisual = false;
+      });
+      await page.locator('[data-visual-status="ready"]').waitFor();
+    }, 25000);
+    it('should_fall_back_to_new_2d_canvas_when_webgl_is_unavailable', async () => {
+      //given & when
+      const page = await openVisual({ noGl: true });
+      //then
+      expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
+        'ordinary',
+      );
+      expect(
+        await page
+          .getByText('Туннель недоступен. Включён обычный вид.', { exact: true })
+          .isVisible(),
+      ).toBe(true);
+      expect(
+        await page.evaluate(() => window.visualTest.draws.some((draw) => draw.mode === 'ordinary')),
+      ).toBe(true);
+      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
+    }, 25000);
+    it('should_release_lost_context_and_keep_controls_when_native_webgl_context_is_lost', async () => {
+      //given
+      const page = await openVisual();
+      const oldCanvas = await page.locator('.visualization-canvas').elementHandle();
+      //when
+      const lost = await page.locator('.visualization-canvas').evaluate((canvas) => {
+        const extension = (canvas as HTMLCanvasElement)
+          .getContext('webgl2')
+          ?.getExtension('WEBGL_lose_context');
+        extension?.loseContext();
+        return !!extension;
+      });
+      //then
+      expect(lost).toBe(true);
+      await page.locator('[data-visual-view="ordinary"]').waitFor();
+      expect(await oldCanvas!.evaluate((canvas) => canvas.isConnected)).toBe(false);
+      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
+    }, 25000);
+    it('should_keep_static_artwork_and_music_controls_when_all_canvas_contexts_fail', async () => {
+      //given
+      const page = await openVisual({ noCanvas: true });
+      //when & then
+      await page.locator('[data-visual-view="static"]').waitFor();
+      expect(await page.getByText('Графика недоступна.', { exact: true }).isVisible()).toBe(true);
+      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+      await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+      expect(auth!.playback.controls.pauses).toBe(1);
+      expect(await visualPending(page)).toBe(0);
+    }, 25000);
+    it('should_keep_preferences_in_memory_when_local_storage_is_blocked', async () => {
+      //given
+      const page = await openVisual({ blockedStorage: true });
+      //when
+      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
+      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
+      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
+      //then
+      expect(
+        await page
+          .getByRole('button', { name: 'Обычный плеер', exact: true })
+          .getAttribute('aria-pressed'),
+      ).toBe('true');
+      expect(await page.getByLabel('Плавная смена цвета', { exact: true }).isChecked()).toBe(true);
+      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
+    }, 25000);
+    it('should_bound_layout_and_canvas_with_long_metadata_when_screen_size_changes', async () => {
+      //given
+      const page = await openVisual(
+        {},
+        { ...sessionTrack, title: 'T'.repeat(256), artist: 'И'.repeat(256) },
+      );
+      //when & then
+      for (const width of [1440, 400, 320]) {
+        await page.setViewportSize({ width, height: 1000 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        expect(await page.locator('.track-artist').textContent()).toBe('И'.repeat(256));
+        await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
+      }
+      await page
+        .locator('.playback-card')
+        .screenshot({ path: join(screenshotDirectory, 'visualization-narrow.png') });
+    }, 25000);
+    it('should_keep_one_loop_and_release_all_graphics_when_views_repeat_and_user_signs_out', async () => {
+      //given
+      const page = await openVisual();
+      //when
+      for (let i = 0; i < 3; i++) {
+        await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
+        await page.getByRole('button', { name: 'Туннель', exact: true }).click();
+      }
+      await waitForDraws(page);
+      //then
+      expect(await visualPending(page)).toBeLessThanOrEqual(1);
+      await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+      await page.getByRole('link', { name: 'Войти через Discord', exact: true }).waitFor();
+      expect(await visualPending(page)).toBe(0);
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(0);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+    }, 25000);
+    it('should_change_hue_smoothly_and_hold_it_when_auto_color_playback_is_paused', async () => {
+      //given
+      const page = await openVisual();
+      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
+      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
+      //when
+      const before = await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb);
+      await page.waitForTimeout(450);
+      //then
+      expect(await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb)).not.toEqual(before);
+      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+      await page.locator('[data-visual-status="paused"]').waitFor();
+      const paused = await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb);
+      await page.waitForTimeout(250);
+      expect(await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb)).toEqual(paused);
+    }, 25000);
+  });
+
   async function addItems(page: import('playwright').Page, count: number) {
     for (let i = 0; i < count; i++) {
       await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();

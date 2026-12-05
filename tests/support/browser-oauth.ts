@@ -13,6 +13,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
   let issued = 0;
   let routes: WebAuthRoutes | undefined;
   let playback: ReturnType<typeof createWebPlayback> | undefined;
+  let visualClock: ReturnType<typeof setInterval> | undefined;
   const controls = {
     member: true,
     voiceAccess: true,
@@ -23,6 +24,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
     exchanges: 0,
     guildReads: 0,
     failGuildReadAt: 0,
+    visualizationStatus: 'ready' as 'ready' | 'warming' | 'unavailable',
   };
   const providerServer = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? '/', 'http://127.0.0.1');
@@ -64,10 +66,45 @@ export async function createBrowserOAuth(publicOrigin: string) {
       return [request.guildId];
     },
   };
-  const reset = (track = sessionTrack) => {
+  const reset = (track = sessionTrack, options: { visualization?: boolean } = {}) => {
+    clearInterval(visualClock);
     void routes?.close();
     void playback?.sessions.close();
-    playback = createWebPlayback(track);
+    playback = createWebPlayback(
+      track,
+      options.visualization
+        ? {
+            visualization: (itemId, positionMs) => {
+              if (controls.visualizationStatus === 'unavailable')
+                return { itemId, status: 'unavailable', reason: 'ANALYSIS_FAILED', frame: null };
+              if (positionMs < 100 || controls.visualizationStatus === 'warming')
+                return { itemId, status: 'warming', reason: null, frame: null };
+              const sequence = Math.floor(positionMs / 100);
+              return {
+                itemId,
+                status: 'ready',
+                reason: null,
+                frame: {
+                  sequence,
+                  positionMs: sequence * 100,
+                  playbackPositionMs: positionMs,
+                  rms: 80,
+                  peak: 150,
+                  bands: Array.from(
+                    { length: 16 },
+                    (_, index) => (sequence * (index + 3) + 80) % 256,
+                  ),
+                },
+              };
+            },
+          }
+        : {},
+    );
+    if (options.visualization)
+      visualClock = setInterval(() => {
+        if (playback?.sessions.read(request.guildId)?.state === 'playing')
+          playback.controls.positionMs += 100;
+      }, 100);
     controls.member = true;
     controls.voiceAccess = true;
     controls.decline = false;
@@ -77,6 +114,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
     controls.exchanges = 0;
     controls.guildReads = 0;
     controls.failGuildReadAt = 0;
+    controls.visualizationStatus = 'ready';
     routes = new WebAuthRoutes({
       config: {
         publicOrigin,
@@ -121,6 +159,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
       response: Parameters<WebAuthRoutes['handle']>[1],
     ) => routes!.handle(incoming, response),
     close: async () => {
+      clearInterval(visualClock);
       const closed = routes?.close();
       providerServer.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

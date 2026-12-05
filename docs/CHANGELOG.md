@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- The browser regression test for late visualization events waits for the actual open SSE subscription and confirms its replacement after queue navigation. A controlled snapshot-read gate covers the empty-subscription interval without fixed delays or retries.
+
+- The tunnel now follows the approved organic concept with dense irregular filaments, inward surface motion, derivative-smoothed fine lines, and bounded highlights. Audio features, color preferences, and graphics cleanup retain their existing behavior.
+- A native pixel test verifies visible audio/color response, motion, and deterministic frozen frames.
+
 - Technical documentation now uses shorter sections and neutral verification language; the roadmap and latest queue review separate current state, evidence, and open checks.
 
 - Page activation now rechecks only the local web session, coalesces overlapping activation events, and preserves the selected server/channel and player subscription for unchanged sessions.
@@ -24,6 +29,12 @@
 - Voice access loss cancels playback through the existing cleanup lifecycle; secondary stream errors no longer replace the original cancellation cause.
 
 ### Added
+
+- Recorded reported target-environment checks and manual acceptance of the tunnel, spectrum, and local appearance controls after subscription-test stabilization. Queue additions still pause the visual panel for more than two seconds while Discord audio continues; command responsiveness and separate graphics/audio performance measurements remain follow-up work.
+
+- An audio-reactive WebGL2 tunnel and Canvas 2D spectrum using the existing authorized playback SSE stream, with local view/color settings and no extra music requests.
+- Bounded rendering with reduced-motion support, pause/visibility/freshness suspension, separate-Canvas fallback after WebGL loss, and preserved music controls.
+- A responsive player/queue layout, accessible SVG view and palette controls, client protocol tests, native browser failure scenarios, and renderer-budget measurements.
 
 - Confirmed target-environment acceptance of server-side visualization delivery: 626 passing tests, production build, offline analysis, validated live SSE captures, and reported playback, transition, stop, and sign-out scenarios. Renderer implementation remains the next stage.
 

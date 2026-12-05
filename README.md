@@ -7,13 +7,13 @@ A Discord bot project for shared music listening in voice channels on public and
 The primary interface is a Next.js web panel backed by a persistent Node.js Discord service.
 Playback currently uses one approved Audius track: Purrple Cat — “Secret of the Forest”. Repeated queue entries have separate occurrence IDs.
 
-| Capability                                            | State                                                                                            |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Discord OAuth and server/channel selection            | Implemented; live verification recorded                                                          |
-| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                                                          |
-| Per-server queue, history, next/previous, and reorder | Implemented; complete queue navigation acceptance remains pending                                |
-| Tunnel, ordinary spectrum, and color controls         | Planned in [ADR-0012](docs/decisions/records/ADR-0012-audio-reactive-visualization.md) (Russian) |
-| Search, saved playlists, seeking, and mini-window     | Planned                                                                                          |
+| Capability                                            | State                                                             |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| Discord OAuth and server/channel selection            | Implemented; live verification recorded                           |
+| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                           |
+| Per-server queue, history, next/previous, and reorder | Implemented; complete queue navigation acceptance remains pending |
+| Tunnel, ordinary spectrum, and color controls         | Implemented; live renderer acceptance remains pending             |
+| Search, saved playlists, seeking, and mini-window     | Planned                                                           |
 
 Automated HTTP/browser tests use substitute services; local FFmpeg tests exercise real audio conversion.
 Live observations and their limits are recorded in the [music](docs/testing/results/2026-12-02-audius-live-smoke.md), [runtime](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md), and [OAuth](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) reports (Russian).
@@ -22,7 +22,9 @@ The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-accep
 The [player design](docs/design/player-experience.md) defines the tunnel as the primary view and retains the ordinary player as an alternative.
 
 Audio analysis is connected to backend sessions through one bounded shared pool. Authorized `visualization` events use the existing playback SSE subscription.
-Rendering remains planned; the current page ignores these additional events. See the [delivery architecture](docs/architecture/visualization-sse.md), [accepted server-stage results](docs/testing/results/2026-12-05-visualization-sse-acceptance.md), and [SSE regression procedure](docs/testing/visualization-sse-testing.md) (Russian).
+The page consumes these features through the same subscription: a WebGL2 tunnel is the default view, and a Canvas 2D spectrum is the alternative and fallback.
+Local view/color settings preserve music, while pause, reduced motion, hidden tabs, and stale data suspend animation.
+See the [renderer architecture](docs/architecture/visualization-client.md), [live renderer procedure](docs/testing/visualization-ui-testing.md), and [accepted server-stage results](docs/testing/results/2026-12-05-visualization-sse-acceptance.md) (Russian).
 
 ## Planned capabilities
 
@@ -153,7 +155,7 @@ The position bar is read-only. Use the add control to append occurrences, next/p
 A pointer drag previews placement; keyboard move uses arrows/Home/End, Enter to confirm, and Escape to cancel. The confirmed server order is shared across tabs.
 Tracks advance in one voice connection. A transition made while paused sends no new music until explicit resume; it does not reset the continuous pause deadline.
 Stop clears upcoming items; failure retains unplayed items for display. History is held in memory, with at most 50 upcoming and 20 prior occurrences.
-Seeking, visualizations, saved playlists, and a mini-player remain planned.
+Seeking, saved playlists, and a mini-player remain planned.
 The [queue acceptance procedure](docs/testing/playback-queue-testing.md) (Russian) defines the pending live scenarios.
 Current Google Chrome and Microsoft Edge are the primary browser targets.
 Closing the page or signing out preserves music.
@@ -230,4 +232,5 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Queue and history contract](docs/contracts/playback-queue-api.md), [architecture](docs/architecture/queue-playback.md), and [verification procedure](docs/testing/playback-queue-testing.md) — internal documentation in Russian; live web queue acceptance is pending.
 - [First music-source evaluation](docs/research/music-source-evaluation.md) — internal documentation in Russian.
 - [Visualization event contract](docs/contracts/visualization-events.md), [delivery architecture](docs/architecture/visualization-sse.md), and [verification procedure](docs/testing/visualization-sse-testing.md) — internal documentation in Russian; server-stage acceptance is recorded in the [acceptance report](docs/testing/results/2026-12-05-visualization-sse-acceptance.md).
+- [Audio-reactive player architecture](docs/architecture/visualization-client.md) and [renderer acceptance procedure](docs/testing/visualization-ui-testing.md) — internal documentation in Russian; live rendering acceptance is pending.
 - [Changelog](docs/CHANGELOG.md).
