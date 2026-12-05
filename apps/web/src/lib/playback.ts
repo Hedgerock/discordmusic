@@ -406,7 +406,7 @@ export async function changeQueue(
   operation: QueueOperation,
   csrfToken: string,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<number> {
   const requestId = crypto.randomUUID();
   const base = `/api/guilds/${snapshot.guildId}/playback/${snapshot.sessionId}`;
   const suffix =
@@ -445,10 +445,11 @@ export async function changeQueue(
     value.requestId !== requestId ||
     value.sessionId !== snapshot.sessionId ||
     !Number.isSafeInteger(value.revision) ||
-    (value.revision as number) < 0 ||
+    (value.revision as number) < snapshot.revision ||
     (operation.action === 'add' && !uuid(value.itemId))
   )
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+  return value.revision as number;
 }
 export const playbackError = (code: string): string =>
   ({

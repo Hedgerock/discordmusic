@@ -5,6 +5,8 @@ export interface VisualBrowserMetrics {
   pending: Set<number>;
   sources: Set<EventSource>;
   dropVisual: boolean;
+  holdPlayback: boolean;
+  heldPlayback: { source: EventSource; data: string }[];
   colors: { at: number; rgb: number[] }[];
 }
 declare global {
@@ -28,6 +30,8 @@ export async function installVisualMetrics(
       pending: new Set(),
       sources: new Set(),
       dropVisual: false,
+      holdPlayback: false,
+      heldPlayback: [],
       colors: [],
     };
     window.visualTest = metrics;
@@ -67,14 +71,21 @@ export async function installVisualMetrics(
           options?: boolean | AddEventListenerOptions,
         ) => {
           if (!listener) return;
-          if (type !== 'visualization') {
+          if (type !== 'visualization' && type !== 'playback') {
             add(type, listener, options);
             return;
           }
           add(
             type,
             (event) => {
-              if (metrics.dropVisual && event.isTrusted) return;
+              if (type === 'visualization' && metrics.dropVisual && event.isTrusted) return;
+              if (type === 'playback' && metrics.holdPlayback && event.isTrusted) {
+                metrics.heldPlayback.push({
+                  source: this,
+                  data: (event as MessageEvent<string>).data,
+                });
+                return;
+              }
               if (typeof listener === 'function') listener.call(this, event);
               else listener.handleEvent(event);
             },
@@ -133,4 +144,13 @@ export async function visualPending(page: Page) {
 }
 export async function waitForDraws(page: Page, minimum = 4) {
   await page.waitForFunction((minimum) => window.visualTest.draws.length >= minimum, minimum);
+}
+
+export async function releasePlayback(page: Page) {
+  await page.evaluate(() => {
+    const metrics = window.visualTest;
+    metrics.holdPlayback = false;
+    for (const { source, data } of metrics.heldPlayback.splice(0))
+      source.dispatchEvent(new MessageEvent('playback', { data }));
+  });
 }

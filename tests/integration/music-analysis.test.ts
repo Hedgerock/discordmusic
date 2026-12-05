@@ -1,11 +1,24 @@
 import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createAudioPlayer, NoSubscriberBehavior } from '@discordjs/voice';
+import type { AudioResource } from '@discordjs/voice';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AudioAnalysis } from '../../src/adapters/audio/audio-analysis.js';
+import { featureLimits } from '../../src/adapters/audio/audio-features.js';
+import type { FeatureReading } from '../../src/adapters/audio/audio-features.js';
+import { bounded, musicLimits } from '../../src/adapters/music/pilot-control.js';
 import { MusicPlayback } from '../../src/adapters/discord/music-playback.js';
 import type { MusicVoiceSession } from '../../src/adapters/discord/music-voice-session.js';
 import { sessionRequest } from '../support/session-fixture.js';
+
+const durationMs = 2000;
+const activeAudioBudget = durationMs + 15000;
+const testBudget =
+  featureLimits.startupMs +
+  musicLimits.start +
+  activeAudioBudget +
+  musicLimits.cleanup +
+  featureLimits.closeMs;
 
 describe('music resource with real FFmpeg and optional Worker', () => {
   it.each([false, true])(
@@ -22,12 +35,33 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       const errors: unknown[] = [];
       player.on('error', (cause) => errors.push(cause));
       const activity: { running?: Promise<void> } = {};
-      onTestFinished(async () => {
-        abort.abort();
-        player.stop(true);
-        await activity.running?.catch(() => {});
-        expect(await pool.close()).toBe(true);
-      }, 10000);
+      let restoreConsumption = () => {};
+      onTestFinished(
+        async () => {
+          abort.abort();
+          restoreConsumption();
+          player.stop(true);
+          try {
+            await bounded(
+              activity.running?.catch(() => {}) ?? Promise.resolve(),
+              musicLimits.cleanup,
+              'test music resource cleanup',
+            );
+          } finally {
+            expect(await pool.close()).toBe(true);
+          }
+        },
+        musicLimits.cleanup + featureLimits.closeMs + 1000,
+      );
+      const lease = pool.open('current-item', durationMs);
+      expect(
+        await bounded(lease.ready, featureLimits.startupMs + 1000, 'test analysis startup'),
+      ).toBe(true);
+      const analysis = { open: vi.fn(() => lease) };
+      let capture!: (value: { positionMs: number; reading: FeatureReading }) => void;
+      const sample = new Promise<{ positionMs: number; reading: FeatureReading }>((resolve) => {
+        capture = resolve;
+      });
       const source = {
         resolve: vi.fn().mockResolvedValue({
           id: 'B0aN9',
@@ -41,7 +75,18 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       const voice = {
         signal: abort.signal,
         ready: async () => player,
-        useResource: vi.fn(),
+        useResource: vi.fn((resource: AudioResource) => {
+          const read = resource.read.bind(resource);
+          const probe = vi.spyOn(resource, 'read').mockImplementation(() => {
+            const packet = read();
+            const positionMs = adapter.positionMs();
+            const reading = adapter.visualization(positionMs);
+            if (positionMs >= 300 && reading?.status === (crash ? 'unavailable' : 'ready'))
+              capture({ positionMs, reading });
+            return packet;
+          });
+          restoreConsumption = () => probe.mockRestore();
+        }),
         releaseResource: vi.fn(),
       };
       const message = { close: vi.fn().mockResolvedValue(undefined) };
@@ -57,7 +102,7 @@ describe('music resource with real FFmpeg and optional Worker', () => {
         signal: abort.signal,
         announce: async () => message,
         voiceSession: voice as unknown as MusicVoiceSession,
-        analysis: { itemId: 'current-item', pool },
+        analysis: { itemId: 'current-item', pool: analysis },
         onComplete: completed,
       });
       //when
@@ -65,20 +110,22 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       activity.running = running;
       // Attach rejection handling before the first asynchronous assertion.
       const finished = running.then(
-        () => ({ ok: true }),
-        (cause: unknown) => ({ ok: false, cause }),
+        () => ({ ok: true as const }),
+        (cause: unknown) => ({ ok: false as const, cause }),
       );
-      await vi.waitFor(
-        () => {
-          expect(adapter.positionMs()).toBeGreaterThanOrEqual(300);
-          expect(adapter.visualization(adapter.positionMs())?.status).toBe(
-            crash ? 'unavailable' : 'ready',
-          );
-        },
-        { timeout: 10000 },
+      // Observe consumption directly: a polling timer can miss this short live resource.
+      const endedBeforeSample = finished.then((result) => {
+        if (!result.ok) throw result.cause;
+        throw new Error('Audio finished before a live analysis sample was observed.');
+      });
+      const { positionMs, reading } = await bounded(
+        Promise.race([sample, endedBeforeSample]),
+        musicLimits.start + activeAudioBudget,
+        'test live music analysis sample',
+        abort.signal,
       );
-      const reading = adapter.visualization(adapter.positionMs())!;
       //then
+      expect(positionMs).toBeGreaterThanOrEqual(300);
       expect(reading.itemId).toBe('current-item');
       if (crash) expect(reading).toMatchObject({ reason: 'ANALYSIS_FAILED', frame: null });
       else {
@@ -87,7 +134,14 @@ describe('music resource with real FFmpeg and optional Worker', () => {
           250,
         );
       }
-      expect(await finished).toEqual({ ok: true });
+      expect(
+        await bounded(
+          finished,
+          activeAudioBudget + musicLimits.cleanup,
+          'test music completion',
+          abort.signal,
+        ),
+      ).toEqual({ ok: true });
       expect(adapter.positionMs()).toBeGreaterThanOrEqual(1900);
       expect(errors).toEqual([]);
       expect(source.open).toHaveBeenCalledOnce();
@@ -95,8 +149,9 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       expect(message.close).toHaveBeenCalledOnce();
       expect(voice.releaseResource).toHaveBeenCalled();
       expect(adapter.cleanupIncomplete).toBe(false);
+      expect(analysis.open).toHaveBeenCalledExactlyOnceWith('current-item', durationMs);
       await vi.waitFor(() => expect(pool.activeCount).toBe(0));
     },
-    20000,
+    testBudget,
   );
 });

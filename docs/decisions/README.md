@@ -3,18 +3,19 @@
 Записи фиксируют решения в порядке их принятия.
 Актуальное устройство системы описывается в руководствах проекта.
 
-| Номер    | Решение                                                                                                      |
-| -------- | ------------------------------------------------------------------------------------------------------------ |
-| ADR-0001 | [Среда разработки и проверка проекта](records/ADR-0001-development-toolchain.md)                             |
-| ADR-0002 | [Минимальные границы ядра и сборки приложения](records/ADR-0002-core-application-boundaries.md)              |
-| ADR-0003 | [Контролируемый источник первого голосового теста](records/ADR-0003-controlled-voice-smoke.md)               |
-| ADR-0004 | [Audius для ограниченного прогона музыкального источника](records/ADR-0004-audius-source-pilot.md)           |
-| ADR-0005 | [Изменение разрешений во время музыкального сеанса](records/ADR-0005-music-permission-lifecycle.md)          |
-| ADR-0006 | [Веб-панель управления и постоянный жизненный цикл бота](records/ADR-0006-web-control-and-bot-runtime.md)    |
-| ADR-0007 | [Безопасное проксирование OAuth callback](records/ADR-0007-safe-oauth-callback-proxy.md)                     |
-| ADR-0008 | [Ограниченное управление воспроизведением через HTTP и SSE](records/ADR-0008-bounded-web-playback.md)        |
-| ADR-0009 | [Представления плеера, очередь и мини-окно](records/ADR-0009-player-views-queue-and-mini-window.md)          |
-| ADR-0010 | [Пауза и серверная позиция воспроизведения](records/ADR-0010-pause-and-server-position.md)                   |
-| ADR-0011 | [Очередь и история в одном голосовом сеансе](records/ADR-0011-playback-queue-and-history.md)                 |
-| ADR-0012 | [Визуализация по серверным аудиопризнакам](records/ADR-0012-audio-reactive-visualization.md)                 |
-| ADR-0013 | [Ограниченная очередь анализа при опережении декодирования](records/ADR-0013-analysis-decode-ahead-queue.md) |
+| Номер    | Решение                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------- |
+| ADR-0001 | [Среда разработки и проверка проекта](records/ADR-0001-development-toolchain.md)                              |
+| ADR-0002 | [Минимальные границы ядра и сборки приложения](records/ADR-0002-core-application-boundaries.md)               |
+| ADR-0003 | [Контролируемый источник первого голосового теста](records/ADR-0003-controlled-voice-smoke.md)                |
+| ADR-0004 | [Audius для ограниченного прогона музыкального источника](records/ADR-0004-audius-source-pilot.md)            |
+| ADR-0005 | [Изменение разрешений во время музыкального сеанса](records/ADR-0005-music-permission-lifecycle.md)           |
+| ADR-0006 | [Веб-панель управления и постоянный жизненный цикл бота](records/ADR-0006-web-control-and-bot-runtime.md)     |
+| ADR-0007 | [Безопасное проксирование OAuth callback](records/ADR-0007-safe-oauth-callback-proxy.md)                      |
+| ADR-0008 | [Ограниченное управление воспроизведением через HTTP и SSE](records/ADR-0008-bounded-web-playback.md)         |
+| ADR-0009 | [Представления плеера, очередь и мини-окно](records/ADR-0009-player-views-queue-and-mini-window.md)           |
+| ADR-0010 | [Пауза и серверная позиция воспроизведения](records/ADR-0010-pause-and-server-position.md)                    |
+| ADR-0011 | [Очередь и история в одном голосовом сеансе](records/ADR-0011-playback-queue-and-history.md)                  |
+| ADR-0012 | [Визуализация по серверным аудиопризнакам](records/ADR-0012-audio-reactive-visualization.md)                  |
+| ADR-0013 | [Ограниченная очередь анализа при опережении декодирования](records/ADR-0013-analysis-decode-ahead-queue.md)  |
+| ADR-0014 | [Запуск выбранного трека при ручной навигации с паузы](records/ADR-0014-manual-navigation-starts-playback.md) |

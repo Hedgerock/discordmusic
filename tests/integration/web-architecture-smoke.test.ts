@@ -1,5 +1,6 @@
 import {
   installVisualMetrics,
+  releasePlayback,
   visualDrawCount,
   visualPending,
   waitForDraws,
@@ -145,6 +146,26 @@ describe('production web page through the actual HTTP adapter', () => {
       .waitFor();
     return page;
   }
+  async function confirmedVisualSession() {
+    const page = await openVisual();
+    await vi.waitFor(
+      async () =>
+        expect(
+          await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
+        ).toBe(true),
+      { timeout: 5_000 },
+    );
+    const source = await page.waitForFunction(() => {
+      const sources = [...window.visualTest.sources];
+      return sources.length === 1 && sources[0]?.readyState === EventSource.OPEN
+        ? sources[0]
+        : null;
+    });
+    onTestFinished(async () => {
+      await source.dispose();
+    });
+    return { page, source };
+  }
   describe('audio visualization', () => {
     it('should_render_textured_audio_response_and_hold_identical_pixels_when_time_is_frozen', async () => {
       //given
@@ -254,16 +275,262 @@ describe('production web page through the actual HTTP adapter', () => {
         await removeWebFixture(fixture);
       }
     }, 60000);
-    it('should_keep_current_visuals_when_late_events_arrive_from_previous_subscription_after_next', async () => {
+    it('should_keep_drawing_without_snapshot_reads_when_queue_add_is_confirmed_on_live_stream', async () => {
       //given
-      const page = await openVisual();
-      await vi.waitFor(
-        async () =>
-          expect(
-            await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
-          ).toBe(true),
-        { timeout: 5_000 },
+      const { page, source } = await confirmedVisualSession();
+      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
+      let reads = 0;
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      onTestFinished(release);
+      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
+        reads++;
+        await blocked;
+        await route.continue();
+      });
+      const draws = await visualDrawCount(page);
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+      //then
+      expect(reads).toBe(0);
+      await waitForDraws(page, draws + 6);
+      expect(
+        await source.evaluate(
+          (source) =>
+            source?.readyState === EventSource.OPEN && window.visualTest.sources.has(source),
+        ),
+      ).toBe(true);
+      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1);
+      expect(
+        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
+      ).toBe(true);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).toBe(
+        before.currentItemId,
       );
+      expect(auth!.playback.controls.starts).toBe(1);
+    }, 25000);
+    it('should_keep_drawing_and_serialize_commands_when_snapshot_arrives_before_queue_receipt', async () => {
+      //given
+      const { page, source } = await confirmedVisualSession();
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      onTestFinished(release);
+      let commands = 0;
+      let reads = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
+      });
+      await page.route('**/playback/*/queue/items', async (route) => {
+        commands++;
+        const response = await route.fetch();
+        await blocked;
+        await route.fulfill({ response });
+      });
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
+      const draws = await visualDrawCount(page);
+      await waitForDraws(page, draws + 6);
+      //then
+      expect(
+        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isDisabled(),
+      ).toBe(true);
+      expect(await source.evaluate((source) => source?.readyState)).toBe(1);
+      release();
+      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+      expect(await source.evaluate((source) => window.visualTest.sources.has(source!))).toBe(true);
+      expect(reads).toBe(0);
+      expect(commands).toBe(1);
+    }, 25000);
+    it('should_wait_for_matching_live_snapshot_when_queue_receipt_arrives_first', async () => {
+      //given
+      const { page, source } = await confirmedVisualSession();
+      await page.evaluate(() => {
+        window.visualTest.holdPlayback = true;
+      });
+      let reads = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
+      });
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
+      await page.waitForFunction(() => window.visualTest.heldPlayback.length > 0);
+      //then
+      expect(
+        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isDisabled(),
+      ).toBe(true);
+      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(0);
+      expect(await source.evaluate((source) => source?.readyState)).toBe(1);
+      await releasePlayback(page);
+      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1);
+      expect(await source.evaluate((source) => window.visualTest.sources.has(source!))).toBe(true);
+      expect(reads).toBe(0);
+    }, 25000);
+    it('should_resynchronize_once_without_repeating_queue_command_when_snapshot_confirmation_expires', async () => {
+      //given
+      const { page, source } = await confirmedVisualSession();
+      await page.evaluate(() => {
+        window.visualTest.holdPlayback = true;
+      });
+      let commands = 0;
+      let reads = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith('/queue/items')) commands++;
+      });
+      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
+        reads++;
+        await page.evaluate(() => {
+          window.visualTest.holdPlayback = false;
+        });
+        await route.continue();
+      });
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
+      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
+      await vi.waitFor(async () =>
+        expect(
+          await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
+        ).toBe(true),
+      );
+      //then
+      expect(reads).toBe(1);
+      expect(commands).toBe(1);
+      expect(await source.evaluate((source) => source?.readyState)).toBe(2);
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+      expect(auth!.playback.controls.starts).toBe(1);
+    }, 25000);
+    it('should_recover_pending_confirmation_without_repeating_command_when_live_source_fails', async () => {
+      //given
+      const { page, source } = await confirmedVisualSession();
+      await page.evaluate(() => {
+        window.visualTest.holdPlayback = true;
+      });
+      let commands = 0;
+      let reads = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith('/queue/items')) commands++;
+        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
+      });
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
+      await page.evaluate(() => {
+        window.visualTest.holdPlayback = false;
+      });
+      await source.evaluate((source) => source!.dispatchEvent(new Event('error')));
+      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
+      await page.locator('[data-visual-status="ready"]').waitFor();
+      //then
+      expect(reads).toBe(1);
+      expect(commands).toBe(1);
+      expect(await source.evaluate((source) => source?.readyState)).toBe(2);
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
+    }, 25000);
+    it('should_cancel_pending_queue_confirmation_without_snapshot_reads_when_signing_out', async () => {
+      //given
+      const { page } = await confirmedVisualSession();
+      await page.evaluate(() => {
+        window.visualTest.holdPlayback = true;
+      });
+      let reads = 0;
+      page.on('request', (request) => {
+        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
+      });
+      //when
+      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
+      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+      await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
+      //then
+      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(0);
+      expect(reads).toBe(0);
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.upcoming).toHaveLength(1);
+      expect(auth!.playback.controls.starts).toBe(1);
+    }, 25000);
+    it.each(['next', 'previous'] as const)(
+      'should_show_playing_and_resume_visuals_when_manual_%s_is_clicked_on_pause',
+      async (action) => {
+        //given
+        const { page } = await confirmedVisualSession();
+        await addItems(page, 1);
+        if (action === 'previous') {
+          await page.getByRole('button', { name: 'Следующий трек', exact: true }).click();
+          await vi.waitFor(() => expect(auth!.playback.controls.starts).toBe(2));
+          await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+        }
+        await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+        await page.locator('[data-visual-status="paused"]').waitFor();
+        await vi.waitFor(async () =>
+          expect(
+            await page.getByRole('button', { name: 'Продолжить', exact: true }).isEnabled(),
+          ).toBe(true),
+        );
+        const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
+        const starts = auth!.playback.controls.starts;
+        const source = await page.waitForFunction(() => {
+          const sources = [...window.visualTest.sources];
+          return sources.length === 1 && sources[0]?.readyState === EventSource.OPEN
+            ? sources[0]
+            : null;
+        });
+        onTestFinished(async () => {
+          await source.dispose();
+        });
+        let resumes = 0,
+          reads = 0;
+        page.on('request', (request) => {
+          if (request.url().endsWith('/resume')) resumes++;
+          if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
+        });
+        const draws = await visualDrawCount(page);
+        //when
+        await page
+          .getByRole('button', {
+            name: action === 'next' ? 'Следующий трек' : 'Предыдущий трек',
+            exact: true,
+          })
+          .click();
+        await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+        await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
+        await page.locator('[data-visual-status="ready"]').waitFor();
+        await waitForDraws(page, draws + 6);
+        //then
+        expect(auth!.playback.sessions.read(sessionRequest.guildId)).toMatchObject({
+          state: 'playing',
+          pauseRequested: false,
+        });
+        expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
+          before.currentItemId,
+        );
+        expect(auth!.playback.controls.starts).toBe(starts + 1);
+        expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(
+          true,
+        );
+        expect(
+          await source.evaluate(
+            (source) =>
+              source?.readyState === EventSource.OPEN && window.visualTest.sources.has(source),
+          ),
+        ).toBe(true);
+        expect(resumes).toBe(0);
+        expect(reads).toBe(0);
+      },
+      25000,
+    );
+    it('should_keep_current_visuals_when_late_events_arrive_after_next_and_real_reconnect', async () => {
+      //given
+      const { page, source: previous } = await confirmedVisualSession();
+      await addItems(page, 1);
+      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
       let releaseRead!: () => void;
       const blockedRead = new Promise<void>((resolve) => {
         releaseRead = resolve;
@@ -273,34 +540,22 @@ describe('production web page through the actual HTTP adapter', () => {
         await blockedRead;
         await route.continue();
       });
-      await addItems(page, 1);
-      await page.waitForFunction(() => window.visualTest.sources.size === 0);
-      const waitingSource = page.waitForFunction(() => {
-        const sources = [...window.visualTest.sources];
-        const source = sources[0];
-        return sources.length === 1 && source?.readyState === EventSource.OPEN ? source : null;
-      });
-      releaseRead();
-      const previous = await waitingSource;
-      onTestFinished(async () => {
-        await previous.dispose();
-      });
-      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
       //when
       await page.getByRole('button', { name: 'Следующий трек', exact: true }).click();
-      await vi.waitFor(() =>
-        expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
-          before.currentItemId,
-        ),
+      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
+      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
+        before.currentItemId,
       );
+      await previous.evaluate((source) => source!.dispatchEvent(new Event('error')));
+      await page.waitForFunction(() => window.visualTest.sources.size === 0);
+      releaseRead();
       await page.waitForFunction((previous) => {
         const sources = [...window.visualTest.sources];
-        const current = sources[0];
         return (
           previous?.readyState === EventSource.CLOSED &&
           sources.length === 1 &&
-          current !== previous &&
-          current?.readyState === EventSource.OPEN
+          sources[0] !== previous &&
+          sources[0]?.readyState === EventSource.OPEN
         );
       }, previous);
       await page.locator('[data-visual-status="ready"]').waitFor();

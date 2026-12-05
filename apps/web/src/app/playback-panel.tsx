@@ -91,6 +91,9 @@ export default function PlaybackPanel({
   const command = useRef<AbortController | null>(null);
   const mounted = useRef(false);
   const synchronize = useRef<() => Promise<void>>(async () => {});
+  const confirmQueue = useRef<
+    (origin: BrowserPlayback, revision: number, signal: AbortSignal) => Promise<boolean>
+  >(async () => false);
   useEffect(() => {
     auth.current = onAuthRequired;
   }, [onAuthRequired]);
@@ -101,6 +104,37 @@ export default function PlaybackPanel({
     let source: EventSource | undefined;
     let reading: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let confirmation: (() => void) | undefined;
+    confirmQueue.current = (origin, revision, signal) =>
+      new Promise<boolean>((resolve) => {
+        const ticket = generation;
+        const events = source;
+        const finish = (confirmed: boolean) => {
+          if (confirmation === check) confirmation = undefined;
+          signal.removeEventListener('abort', check);
+          resolve(confirmed);
+        };
+        const check = () => {
+          const current = latest.current;
+          if (
+            !active ||
+            signal.aborted ||
+            ticket !== generation ||
+            !events ||
+            events !== source ||
+            events.readyState !== EventSource.OPEN ||
+            !current ||
+            current.runtimeId !== origin.runtimeId ||
+            current.guildId !== origin.guildId ||
+            current.sessionId !== origin.sessionId
+          )
+            finish(false);
+          else if (current.revision >= revision) finish(true);
+        };
+        confirmation = check;
+        signal.addEventListener('abort', check, { once: true });
+        check();
+      });
     const catalogRequest = new AbortController();
     const catalogDeadline = setTimeout(() => {
       catalogRequest.abort();
@@ -122,6 +156,7 @@ export default function PlaybackPanel({
       clearTimeout(retry);
       source?.close();
       features.disconnect();
+      confirmation?.();
       setConnection('offline');
       retry = setTimeout(() => {
         void connect();
@@ -132,6 +167,7 @@ export default function PlaybackPanel({
       features.disconnect();
       clearTimeout(retry);
       source?.close();
+      confirmation?.();
       reading?.abort();
       reading = new AbortController();
       const controller = reading;
@@ -156,6 +192,7 @@ export default function PlaybackPanel({
             latest.current = newerPlayback(latest.current, incoming);
             setSnapshot(latest.current);
             features.bind(latest.current!, true);
+            confirmation?.();
             setConnection('live');
             setMessage((current) => (current === uncertain ? recovered : current));
           } catch {
@@ -193,6 +230,7 @@ export default function PlaybackPanel({
     void connect();
     return () => {
       active = false;
+      confirmation?.();
       features.disconnect();
       mounted.current = false;
       generation++;
@@ -222,6 +260,7 @@ export default function PlaybackPanel({
     setMessage('Отправляем команду…');
     let timedOut = false;
     let accepted = false;
+    let synchronizeNeeded = true;
     const deadline = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -236,9 +275,16 @@ export default function PlaybackPanel({
           session.csrfToken,
           controller.signal,
         );
-      else if (action === 'queue')
-        await changeQueue(current, operation!, session.csrfToken, controller.signal);
-      else if (action === 'stop')
+      else if (action === 'queue') {
+        const revision = await changeQueue(
+          current,
+          operation!,
+          session.csrfToken,
+          controller.signal,
+        );
+        if (mounted.current) setMessage('Ожидаем обновление очереди…');
+        synchronizeNeeded = !(await confirmQueue.current(current, revision, controller.signal));
+      } else if (action === 'stop')
         await stopPlayback(guildId, current.sessionId!, session.csrfToken, controller.signal);
       else
         await setPlaybackPaused(
@@ -274,7 +320,8 @@ export default function PlaybackPanel({
         );
     } finally {
       clearTimeout(deadline);
-      if (mounted.current && (!controller.signal.aborted || timedOut)) await synchronize.current();
+      if (synchronizeNeeded && mounted.current && (!controller.signal.aborted || timedOut))
+        await synchronize.current();
       if (command.current === controller) command.current = null;
       if (mounted.current) setPending(false);
     }

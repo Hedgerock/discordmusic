@@ -226,6 +226,7 @@ export class PlaybackQueue {
         track: this.catalog.get(previous.trackReference)!,
         positionMs: 0,
         state: 'transitioning',
+        pauseRequested: false,
         upcoming: Object.freeze([
           Object.freeze({
             itemId: returnedItemId,
@@ -254,6 +255,7 @@ export class PlaybackQueue {
         track: this.catalog.get(next.trackReference)!,
         positionMs: 0,
         state: 'transitioning',
+        pauseRequested: outcome === 'completed' && this.value.pauseRequested,
         upcoming: Object.freeze(this.value.upcoming.slice(1)),
         history: Object.freeze([...this.value.history, previous].slice(-20)),
       },

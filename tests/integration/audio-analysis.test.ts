@@ -13,13 +13,16 @@ import {
 } from '@discordjs/voice';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { AudioAnalysis } from '../../src/adapters/audio/audio-analysis.js';
+import { featureLimits } from '../../src/adapters/audio/audio-features.js';
 import { transcodeMp3 } from '../../src/adapters/audio/ffmpeg-opus.js';
-import { bounded } from '../../src/adapters/music/pilot-control.js';
+import { bounded, musicLimits } from '../../src/adapters/music/pilot-control.js';
 
 const executable = fileURLToPath(
   new URL('../../tools/ffmpeg/ffmpeg-9.1-essentials_build/bin/ffmpeg.exe', import.meta.url),
 );
 const workerUrl = new URL('../../dist/adapters/audio/feature-worker.js', import.meta.url);
+const coverageBudget =
+  featureLimits.startupMs + 1000 + musicLimits.start + 17000 + musicLimits.exit + 5000;
 
 function playback(observer: Parameters<typeof transcodeMp3>[3], input?: Readable) {
   const abort = new AbortController();
@@ -42,35 +45,42 @@ function playback(observer: Parameters<typeof transcodeMp3>[3], input?: Readable
 }
 
 describe('real FFmpeg and Worker analysis boundary', () => {
-  it('should_cover_every_consumed_position_when_decode_runs_ahead_of_real_player', async () => {
-    //given
-    const pool = new AudioAnalysis({ workerUrl });
-    const item = pool.open('first', 2000);
-    onTestFinished(async () => {
-      expect(await pool.close()).toBe(true);
-    });
-    const app = playback(item);
-    //when
-    app.player.play(app.resource);
-    await entersState(app.player, AudioPlayerStatus.Playing, 5000);
-    await entersState(app.player, AudioPlayerStatus.Idle, 5000);
-    await bounded(app.opus.completed, 5000, 'test audio completion');
-    await bounded(item.finished, 5000, 'test analysis completion');
-    //then
-    expect(app.errors).toEqual([]);
-    expect(await item.ready).toBe(true);
-    expect(app.resource.ended).toBe(true);
-    expect(item.diagnostics()).toMatchObject({ frames: 20, dropped: 0, queuedBytes: 0 });
-    for (let positionMs = 100; positionMs <= 2000; positionMs += 20) {
-      const frame = item.read(positionMs).frame;
-      expect(frame, `coverage at ${positionMs} ms`).not.toBeNull();
-      expect(frame!.positionMs).toBeLessThanOrEqual(positionMs);
-      expect(positionMs - frame!.positionMs).toBeLessThanOrEqual(250);
-    }
-    const frame = item.read(1000).frame!;
-    expect(frame.bands.indexOf(Math.max(...frame.bands))).toBe(6);
-    expect(frame.peak).toBeGreaterThan(frame.rms);
-  }, 20000);
+  it(
+    'should_cover_every_consumed_position_when_decode_runs_ahead_of_real_player',
+    async () => {
+      //given
+      const pool = new AudioAnalysis({ workerUrl });
+      const item = pool.open('first', 2000);
+      onTestFinished(async () => {
+        expect(await pool.close()).toBe(true);
+      });
+      expect(
+        await bounded(item.ready, featureLimits.startupMs + 1000, 'test coverage analysis startup'),
+      ).toBe(true);
+      const app = playback(item);
+      //when
+      app.player.play(app.resource);
+      await entersState(app.player, AudioPlayerStatus.Playing, musicLimits.start);
+      await entersState(app.player, AudioPlayerStatus.Idle, 17000);
+      await bounded(app.opus.completed, 5000, 'test audio completion');
+      await bounded(item.finished, 5000, 'test analysis completion');
+      //then
+      expect(app.errors).toEqual([]);
+      expect(await item.ready).toBe(true);
+      expect(app.resource.ended).toBe(true);
+      expect(item.diagnostics()).toMatchObject({ frames: 20, dropped: 0, queuedBytes: 0 });
+      for (let positionMs = 100; positionMs <= 2000; positionMs += 20) {
+        const frame = item.read(positionMs).frame;
+        expect(frame, `coverage at ${positionMs} ms`).not.toBeNull();
+        expect(frame!.positionMs).toBeLessThanOrEqual(positionMs);
+        expect(positionMs - frame!.positionMs).toBeLessThanOrEqual(250);
+      }
+      const frame = item.read(1000).frame!;
+      expect(frame.bands.indexOf(Math.max(...frame.bands))).toBe(6);
+      expect(frame.peak).toBeGreaterThan(frame.rms);
+    },
+    coverageBudget,
+  );
 
   it('should_finish_audio_when_analysis_observer_throws', async () => {
     //given

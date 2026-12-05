@@ -2,7 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Selecting the next or previous track from pause now starts the selected track after preparation. Successful navigation cancels the old pause deadline; rejected navigation and future-queue editing retain pause.
+
 ### Fixed
+
+- Audio integration tests prepare the real analysis worker before exercising successful coverage, capture live state at native packet consumption, and report early adapter failures directly. Local test budgets now follow the existing phase limits, and cleanup always closes the analysis pool; runtime limits, test parallelism, and coverage thresholds are unchanged.
+
+- Successful queue commands now confirm their receipt revision on the existing authorized SSE subscription, preserving visualization and avoiding a redundant snapshot request. Conflicting commands remain serialized until the matching state arrives; response loss, stream failure, and the existing deadline retain state recovery without command replay.
 
 - The browser regression test for late visualization events waits for the actual open SSE subscription and confirms its replacement after queue navigation. A controlled snapshot-read gate covers the empty-subscription interval without fixed delays or retries.
 
@@ -29,6 +37,8 @@
 - Voice access loss cancels playback through the existing cleanup lifecycle; secondary stream errors no longer replace the original cancellation cause.
 
 ### Added
+
+- Recorded reported test/build success and manual acceptance of uninterrupted visualization during queue additions after the queue-confirmation and audio-test fixes. A live SSE capture retains the current item across three additions; slow initial playback and an incomplete HTTP response remain separate diagnostic work.
 
 - Recorded reported target-environment checks and manual acceptance of the tunnel, spectrum, and local appearance controls after subscription-test stabilization. Queue additions still pause the visual panel for more than two seconds while Discord audio continues; command responsiveness and separate graphics/audio performance measurements remain follow-up work.
 

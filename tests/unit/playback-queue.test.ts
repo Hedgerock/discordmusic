@@ -162,15 +162,56 @@ describe('pure bounded playback queue', () => {
     expect(queue.snapshot().upcoming.map((x) => x.itemId)).toEqual(['b2', 'c']);
     expect(queue.position('b', 7_000)).toBe(false);
   });
-  it('should_preserve_pause_intent_when_next_selects_a_new_resource', () => {
+  it.each(['next', 'previous'] as const)(
+    'should_start_selected_item_when_manual_%s_is_requested_on_pause',
+    (action) => {
+      //given
+      const queue = setup();
+      add(queue, 'b');
+      queue.playing('a');
+      if (action === 'previous') {
+        queue.complete('a');
+        queue.playing('b');
+      }
+      const oldItem = queue.snapshot().currentItemId;
+      queue.position(oldItem, 8000);
+      queue.setPaused(oldItem, queue.snapshot().controlVersion, true);
+      const before = queue.snapshot();
+      //when
+      const result =
+        action === 'next'
+          ? queue.next(transition(queue))
+          : queue.previous(transition(queue), 'replayed', 'returned');
+      const selected = queue.snapshot().currentItemId;
+      //then
+      expect(result.status).toBe('applied');
+      expect(queue.snapshot()).toMatchObject({
+        state: 'transitioning',
+        pauseRequested: false,
+        positionMs: 0,
+        controlVersion: before.controlVersion + 1,
+        queueVersion: before.queueVersion + 1,
+      });
+      expect(selected).not.toBe(oldItem);
+      expect(queue.prepared(selected)).toBe(true);
+      expect(queue.playing(selected)).toBe(true);
+      expect(queue.snapshot().state).toBe('playing');
+      expect(queue.setPaused(oldItem, before.controlVersion, false)).toMatchObject({
+        code: 'STALE_ITEM',
+      });
+      expect(queue.setPaused(selected, before.controlVersion, true)).toMatchObject({
+        code: 'STALE_CONTROL',
+      });
+    },
+  );
+  it('should_preserve_pause_intent_when_natural_completion_races_with_pause', () => {
     //given
     const queue = setup();
     add(queue, 'b');
     queue.playing('a');
-    queue.position('a', 8_000);
     queue.setPaused('a', 0, true);
     //when
-    queue.next(transition(queue));
+    expect(queue.complete('a')).toBe(true);
     queue.prepared('b');
     //then
     expect(queue.snapshot()).toMatchObject({
@@ -180,9 +221,37 @@ describe('pure bounded playback queue', () => {
       positionMs: 0,
     });
     expect(queue.playing('b')).toBe(false);
-    expect(queue.setPaused('a', 1, false)).toMatchObject({ code: 'STALE_ITEM' });
-    expect(queue.setPaused('b', 0, true)).toMatchObject({ code: 'STALE_CONTROL' });
   });
+  it.each(['add', 'remove', 'move'] as const)(
+    'should_keep_pause_and_control_version_when_future_edit_is_%s',
+    (action) => {
+      //given
+      const queue = setup();
+      add(queue, 'b');
+      add(queue, 'c');
+      queue.playing('a');
+      queue.position('a', 4000);
+      queue.setPaused('a', 0, true);
+      const before = queue.snapshot();
+      //when
+      const result =
+        action === 'add'
+          ? add(queue, 'd')
+          : action === 'remove'
+            ? queue.remove('b', before.queueVersion)
+            : queue.move('c', 'b', before.queueVersion);
+      //then
+      expect(result.status).toBe('applied');
+      expect(queue.snapshot()).toMatchObject({
+        state: 'paused',
+        pauseRequested: true,
+        currentItemId: 'a',
+        positionMs: 4000,
+        controlVersion: before.controlVersion,
+        queueVersion: before.queueVersion + 1,
+      });
+    },
+  );
   it('should_evict_only_oldest_history_when_more_than_twenty_items_advance', () => {
     //given
     const queue = setup();
@@ -246,31 +315,39 @@ describe('pure bounded playback queue', () => {
     expect(queue.snapshot().positionMs).toBe(4_000);
     expect(queue.snapshot().revision).toBe(revision + 1);
   });
-  it('should_reject_unavailable_navigation_without_changing_state', () => {
-    //given
-    const queue = setup();
-    queue.playing('a');
-    const before = queue.snapshot();
-    //when & then
-    expect(queue.next(transition(queue))).toMatchObject({ code: 'NO_NEXT_TRACK' });
-    expect(queue.previous(transition(queue), 'new', 'returned')).toMatchObject({
-      code: 'NO_PREVIOUS_TRACK',
-    });
-    expect(queue.snapshot()).toBe(before);
-  });
-  it('should_reject_previous_atomically_when_returned_current_does_not_fit', () => {
-    //given
-    const queue = setup();
-    add(queue, 'b');
-    queue.playing('a');
-    queue.complete('a');
-    queue.playing('b');
-    for (let i = 0; i < 50; i++) add(queue, 'full-' + i);
-    const before = queue.snapshot();
-    //when
-    const result = queue.previous(transition(queue), 'a2', 'b2');
-    //then
-    expect(result).toMatchObject({ code: 'QUEUE_FULL' });
-    expect(queue.snapshot()).toBe(before);
-  });
+  it.each([false, true])(
+    'should_reject_unavailable_navigation_without_changing_state_when_paused_is_%s',
+    (paused) => {
+      //given
+      const queue = setup();
+      queue.playing('a');
+      if (paused) queue.setPaused('a', 0, true);
+      const before = queue.snapshot();
+      //when & then
+      expect(queue.next(transition(queue))).toMatchObject({ code: 'NO_NEXT_TRACK' });
+      expect(queue.previous(transition(queue), 'new', 'returned')).toMatchObject({
+        code: 'NO_PREVIOUS_TRACK',
+      });
+      expect(queue.snapshot()).toBe(before);
+    },
+  );
+  it.each([false, true])(
+    'should_reject_previous_atomically_when_returned_current_does_not_fit_and_paused_is_%s',
+    (paused) => {
+      //given
+      const queue = setup();
+      add(queue, 'b');
+      queue.playing('a');
+      queue.complete('a');
+      queue.playing('b');
+      for (let i = 0; i < 50; i++) add(queue, 'full-' + i);
+      if (paused) queue.setPaused('b', queue.snapshot().controlVersion, true);
+      const before = queue.snapshot();
+      //when
+      const result = queue.previous(transition(queue), 'a2', 'b2');
+      //then
+      expect(result).toMatchObject({ code: 'QUEUE_FULL' });
+      expect(queue.snapshot()).toBe(before);
+    },
+  );
 });

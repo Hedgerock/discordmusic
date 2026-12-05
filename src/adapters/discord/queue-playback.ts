@@ -96,6 +96,8 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
     const result =
       action === 'next' ? queue.next(input) : queue.previous(input, firstId, returnedId);
     if (result.status === 'applied') {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = undefined;
       this.active?.detachResource();
       this.itemCancellation?.abort(new QueueItemSkip());
     }

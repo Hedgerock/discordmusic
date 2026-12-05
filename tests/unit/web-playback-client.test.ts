@@ -170,6 +170,58 @@ describe('browser playback contract and ordering', () => {
     ])
       expect(() => parsePlayback({ ...playing, upcoming })).toThrow();
   });
+  it.each(['add', 'remove', 'move', 'next', 'previous'] as const)(
+    'should_return_committed_queue_revision_when_%s_receipt_matches_request_and_session',
+    async (action) => {
+      //given
+      const sending = vi.fn(async (_url: string, options: RequestInit) => {
+        const { requestId } = JSON.parse(options.body as string) as { requestId: string };
+        return response({ requestId, sessionId, revision: 4, itemId: runtimeId });
+      });
+      vi.stubGlobal('fetch', sending);
+      const snapshot = parsePlayback(playing);
+      const operation =
+        action === 'add'
+          ? { action, trackReference: sessionTrack.trackReference }
+          : action === 'remove'
+            ? { action, itemId: runtimeId }
+            : action === 'move'
+              ? { action, itemId: runtimeId, beforeItemId: null, expectedQueueVersion: 1 }
+              : { action };
+      //when
+      const revision = await changeQueue(snapshot, operation, 'csrf', new AbortController().signal);
+      //then
+      expect(revision).toBe(4);
+      expect(sending).toHaveBeenCalledOnce();
+    },
+  );
+  it.each([
+    { revision: 1 },
+    { revision: -1 },
+    { revision: 2.5 },
+    { revision: null },
+    { revision: Number.MAX_SAFE_INTEGER + 1 },
+    { requestId: runtimeId },
+    { sessionId: runtimeId },
+    { itemId: null },
+  ])('should_reject_unconfirmed_queue_receipt_when_fields_are_%j', async (change) => {
+    //given
+    const sending = vi.fn(async (_url: string, options: RequestInit) => {
+      const { requestId } = JSON.parse(options.body as string) as { requestId: string };
+      return response({ requestId, sessionId, revision: 4, itemId: runtimeId, ...change });
+    });
+    vi.stubGlobal('fetch', sending);
+    //when & then
+    await expect(
+      changeQueue(
+        parsePlayback(playing),
+        { action: 'add', trackReference: sessionTrack.trackReference },
+        'csrf',
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
+    expect(sending).toHaveBeenCalledOnce();
+  });
   it('should_keep_clock_monotonic_for_same_item_and_reset_for_successor_when_structural_snapshot_arrives', () => {
     //given
     const current = parsePlayback({ ...playing, positionMs: 8000 });

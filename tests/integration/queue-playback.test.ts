@@ -10,7 +10,7 @@ import {
 import type { AudioPlayer, AudioResource, VoiceConnection } from '@discordjs/voice';
 import { ChannelType, Events } from 'discord.js';
 import type { Client, VoiceChannel, GuildMember } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DiscordQueuePlayback } from '../../src/adapters/discord/queue-playback.js';
 import { transcodeMp3 } from '../../src/adapters/audio/ffmpeg-opus.js';
 import { prepareSessionChannels } from '../../src/adapters/discord/session-channels.js';
@@ -374,83 +374,240 @@ describe('one voice connection across queue item lifecycles', () => {
     expect(final.history[0]).toMatchObject({ outcome: 'skipped', positionMs: 5_000 });
     expect(app.adapter.diagnostics().connections).toBe(1);
   });
-  it('should_prepare_silent_resource_when_next_is_requested_on_pause', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    const initial = app.snapshots.at(-1)!;
-    const pause = app.adapter.setPaused({
-      currentItemId: initial.currentItemId,
-      expectedControlVersion: initial.controlVersion,
-      paused: true,
-    });
-    if (pause.status === 'rejected') throw new Error(pause.code);
-    //when
-    app.adapter.transition(
-      'next',
-      {
-        currentItemId: pause.snapshot.currentItemId,
-        expectedQueueVersion: pause.snapshot.queueVersion,
-        expectedControlVersion: pause.snapshot.controlVersion,
-      },
-      'unused',
-      'unused2',
-    );
-    await vi.waitFor(() =>
-      expect(app.snapshots.at(-1)).toMatchObject({ state: 'paused', positionMs: 0 }),
-    );
-    //then
-    expect(app.player.play).toHaveBeenCalledOnce();
-    expect(createAudioResource).toHaveBeenCalledTimes(2);
-    const held = app.snapshots.at(-1)!;
-    expect(
-      app.adapter.setPaused({
-        currentItemId: held.currentItemId,
-        expectedControlVersion: held.controlVersion,
-        paused: false,
-      }).status,
-    ).toBe('applied');
-    await app.ready(1);
-    app.controller.abort(new SessionStop());
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-  });
-  it('should_keep_original_pause_deadline_when_selected_item_changes', async () => {
+  it.each(['next', 'previous'] as const)(
+    'should_play_selected_resource_when_manual_%s_leaves_pause',
+    async (action) => {
+      //given
+      const app = setup(action === 'next' ? 2 : 3);
+      const result = app.execute();
+      onTestFinished(async () => {
+        app.controller.abort(new SessionStop());
+        await result;
+      });
+      await app.ready(0);
+      if (action === 'previous') {
+        app.finish(0);
+        await app.ready(1);
+      }
+      const index = action === 'next' ? 0 : 1;
+      app.resources[index]!.playbackDuration = 8000;
+      const initial = app.snapshots.at(-1)!;
+      const paused = app.adapter.setPaused({
+        currentItemId: initial.currentItemId,
+        expectedControlVersion: initial.controlVersion,
+        paused: true,
+      });
+      if (paused.status === 'rejected') throw new Error(paused.code);
+      //when
+      const changed = app.adapter.transition(
+        action,
+        {
+          currentItemId: paused.snapshot.currentItemId,
+          expectedQueueVersion: paused.snapshot.queueVersion,
+          expectedControlVersion: paused.snapshot.controlVersion,
+        },
+        'replayed',
+        'returned',
+      );
+      await app.ready(index + 1);
+      //then
+      expect(changed.status).toBe('applied');
+      expect(app.snapshots.at(-1)).toMatchObject({
+        state: 'playing',
+        pauseRequested: false,
+        positionMs: 0,
+      });
+      expect(app.snapshots.at(-1)?.currentItemId).not.toBe(initial.currentItemId);
+      expect(app.player.unpause).not.toHaveBeenCalled();
+      expect(app.trace.indexOf('process-close-' + index)).toBeLessThan(
+        app.trace.indexOf('source-open-' + (index + 1)),
+      );
+      expect(app.adapter.diagnostics().connections).toBe(1);
+      app.controller.abort(new SessionStop());
+      expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+    },
+  );
+  it.each(['next', 'previous'] as const)(
+    'should_cancel_old_deadline_and_allow_a_full_new_pause_when_manual_%s_is_accepted',
+    async (action) => {
+      //given
+      vi.useFakeTimers();
+      const app = setup(action === 'next' ? 2 : 3);
+      const result = app.execute();
+      onTestFinished(async () => {
+        app.controller.abort(new SessionStop());
+        await result;
+      });
+      await app.ready(0);
+      if (action === 'previous') {
+        app.finish(0);
+        await app.ready(1);
+      }
+      const initial = app.snapshots.at(-1)!;
+      const paused = app.adapter.setPaused({
+        currentItemId: initial.currentItemId,
+        expectedControlVersion: initial.controlVersion,
+        paused: true,
+      });
+      if (paused.status === 'rejected') throw new Error(paused.code);
+      await vi.advanceTimersByTimeAsync(590000);
+      //when
+      app.adapter.transition(
+        action,
+        {
+          currentItemId: paused.snapshot.currentItemId,
+          expectedQueueVersion: paused.snapshot.queueVersion,
+          expectedControlVersion: paused.snapshot.controlVersion,
+        },
+        'replayed',
+        'returned',
+      );
+      await app.ready(action === 'next' ? 1 : 2);
+      await vi.advanceTimersByTimeAsync(10000);
+      //then
+      expect(app.snapshots.at(-1)).toMatchObject({
+        state: 'playing',
+        pauseRequested: false,
+        error: null,
+      });
+      const current = app.snapshots.at(-1)!;
+      expect(
+        app.adapter.setPaused({
+          currentItemId: current.currentItemId,
+          expectedControlVersion: current.controlVersion,
+          paused: true,
+        }).status,
+      ).toBe('applied');
+      await vi.advanceTimersByTimeAsync(599999);
+      expect(app.snapshots.at(-1)?.cleanupComplete).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toMatchObject({
+        state: 'failed',
+        cleanupComplete: true,
+        error: { code: 'PAUSE_EXPIRED' },
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it.each(['next', 'previous'] as const)(
+    'should_keep_pause_deadline_when_manual_%s_is_rejected',
+    async (action) => {
+      //given
+      vi.useFakeTimers();
+      const app = setup(1);
+      const result = app.execute();
+      onTestFinished(async () => {
+        app.controller.abort(new SessionStop());
+        await result;
+      });
+      await app.ready(0);
+      const initial = app.snapshots.at(-1)!;
+      const paused = app.adapter.setPaused({
+        currentItemId: initial.currentItemId,
+        expectedControlVersion: initial.controlVersion,
+        paused: true,
+      });
+      if (paused.status === 'rejected') throw new Error(paused.code);
+      await vi.advanceTimersByTimeAsync(590000);
+      //when
+      const changed = app.adapter.transition(
+        action,
+        {
+          currentItemId: paused.snapshot.currentItemId,
+          expectedQueueVersion: paused.snapshot.queueVersion,
+          expectedControlVersion: paused.snapshot.controlVersion,
+        },
+        'replayed',
+        'returned',
+      );
+      //then
+      expect(changed).toMatchObject({
+        status: 'rejected',
+        code: action === 'next' ? 'NO_NEXT_TRACK' : 'NO_PREVIOUS_TRACK',
+      });
+      expect(app.player.state.status).toBe(AudioPlayerStatus.Paused);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await result).toMatchObject({
+        state: 'failed',
+        cleanupComplete: true,
+        error: { code: 'PAUSE_EXPIRED' },
+      });
+      expect(app.player.play).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+  it('should_keep_silent_preparation_and_original_deadline_when_natural_completion_races_with_pause', async () => {
     //given
     vi.useFakeTimers();
     const app = setup();
     const result = app.execute();
+    onTestFinished(async () => {
+      app.controller.abort(new SessionStop());
+      await result;
+    });
     await app.ready(0);
     const initial = app.snapshots.at(-1)!;
-    const paused = app.adapter.setPaused({
+    app.adapter.setPaused({
       currentItemId: initial.currentItemId,
       expectedControlVersion: initial.controlVersion,
       paused: true,
     });
-    if (paused.status === 'rejected') throw new Error(paused.code);
-    await vi.advanceTimersByTimeAsync(590_000);
+    await vi.advanceTimersByTimeAsync(590000);
     //when
-    app.adapter.transition(
-      'next',
-      {
-        currentItemId: paused.snapshot.currentItemId,
-        expectedQueueVersion: paused.snapshot.queueVersion,
-        expectedControlVersion: paused.snapshot.controlVersion,
-      },
-      'unused',
-      'unused2',
-    );
+    app.finish(0);
     await vi.advanceTimersByTimeAsync(0);
-    expect(app.snapshots.at(-1)?.state).toBe('paused');
-    await vi.advanceTimersByTimeAsync(10_000);
     //then
+    expect(app.snapshots.at(-1)).toMatchObject({
+      state: 'paused',
+      pauseRequested: true,
+      positionMs: 0,
+    });
+    expect(app.player.play).toHaveBeenCalledOnce();
+    expect(createAudioResource).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(await result).toMatchObject({
       state: 'failed',
       cleanupComplete: true,
       error: { code: 'PAUSE_EXPIRED' },
     });
-    expect(app.player.play).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it('should_resume_silent_resource_when_user_continues_after_natural_completion_race', async () => {
+    //given
+    const app = setup();
+    const result = app.execute();
+    onTestFinished(async () => {
+      app.controller.abort(new SessionStop());
+      await result;
+    });
+    await app.ready(0);
+    const initial = app.snapshots.at(-1)!;
+    app.adapter.setPaused({
+      currentItemId: initial.currentItemId,
+      expectedControlVersion: initial.controlVersion,
+      paused: true,
+    });
+    app.finish(0);
+    await vi.waitFor(() => {
+      expect(createAudioResource).toHaveBeenCalledTimes(2);
+      expect(app.snapshots.at(-1)).toMatchObject({ state: 'paused', pauseRequested: true });
+    });
+    const held = app.snapshots.at(-1)!;
+    expect(app.player.play).toHaveBeenCalledOnce();
+    //when
+    const resumed = app.adapter.setPaused({
+      currentItemId: held.currentItemId,
+      expectedControlVersion: held.controlVersion,
+      paused: false,
+    });
+    await app.ready(1);
+    //then
+    expect(resumed.status).toBe('applied');
+    expect(app.snapshots.at(-1)).toMatchObject({ state: 'playing', pauseRequested: false });
+    expect(app.player.unpause).not.toHaveBeenCalled();
+    expect(app.adapter.diagnostics().connections).toBe(1);
+    app.controller.abort(new SessionStop());
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
   });
   it('should_replay_previous_and_return_current_to_front_without_reconnect', async () => {
     //given
