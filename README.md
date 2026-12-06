@@ -69,7 +69,34 @@ See [ADR-0020](docs/decisions/records/ADR-0020-recording-metadata-assessment.md)
 
 The [schema 2 live acceptance](docs/testing/results/2026-12-06-recording-metadata-live-review.md) covers nine candidates with metadata differences and a separate known-track control that returned `metadata_aligned`.
 Both probes exited successfully; full checks and the build were confirmed.
-This accepts metadata assessment only. Playback through a playlist mapping, new audio sources, and Spotify remain pending.
+This accepts metadata assessment only. The separate audio pilot below covers one approved mapping; new audio sources and Spotify remain pending.
+
+## Run the playlist audio pilot
+
+`playlist:smoke` takes a complete small YouTube playlist and plays explicitly admitted items through the existing Audius and Discord queue runtime.
+The only reviewed binding is YouTube video `jE0zl_cQnQY` to `audius:B0aN9` (Purrple Cat — Secret of the Forest).
+Search results and `metadata_aligned` do not authorize other recordings.
+
+Stop `server:start` and other voice smoke processes using this bot first.
+Join the configured voice channel as `DISCORD_TEST_USER_ID`, then run:
+
+```powershell
+$env:PLAYLIST_PROBE_URL = 'https://www.youtube.com/playlist?list=YOUR_CONTROL_PLAYLIST_ID'
+npm.cmd run playlist:smoke
+$LASTEXITCODE
+```
+
+The pilot requires the whole playlist to fit within five inspected items and at most two admitted occurrences.
+Unmapped items are listed as unavailable; no admitted items means no Discord connection.
+Repeated admitted items retain their order. Every admitted occurrence plays to completion; the pilot does not create a synthetic repeat or use the three-second stop from `queue:smoke`.
+
+The command checks terminal queue state, cleanup, and one voice connection; complete audibility still requires manual confirmation.
+The web player and HTTP queue are outside this standalone diagnostic.
+See [ADR-0021](docs/decisions/records/ADR-0021-approved-playlist-audio-pilot.md) and the [live audio procedure](docs/testing/playlist-audio-pilot-testing.md) (Russian).
+
+The [live pilot acceptance](docs/testing/results/2026-12-07-playlist-audio-acceptance.md) records a successful single-item run, full checks, and a production build.
+Full-track audibility, attribution removal, voice disconnect, rejection without Speak, and a successful retry after restoring permissions were confirmed manually.
+A live transition between two playlist occurrences, general web import, and broader catalogue coverage remain unverified or unimplemented as described in the report.
 
 ## Development requirements
 

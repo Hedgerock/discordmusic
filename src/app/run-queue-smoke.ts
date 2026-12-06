@@ -33,8 +33,27 @@ export async function runQueueSmoke(
     environment: NodeJS.ProcessEnv,
     signal?: AbortSignal,
     createClient: () => Client = createVoiceSmokeClient,
+    fullQueue?: { readonly trackReferences: readonly string[] },
 ): Promise<void> {
     const config = readQueueSmokeConfig(environment);
+    const references = Object.freeze([
+        ...(fullQueue?.trackReferences ?? [
+            sessionTrack.trackReference,
+            sessionTrack.trackReference,
+        ]),
+    ]);
+
+    if (
+        fullQueue &&
+        (references.length < 1 ||
+            references.length > 2 ||
+            references.some(
+                (reference) => reference !== sessionTrack.trackReference,
+            ))
+    ) {
+        throw new BackendFailure("full queue diagnostic scenario");
+    }
+
     const client = createClient();
     const { controller, unlink } = combineAbort(
         signal ?? new AbortController().signal,
@@ -45,6 +64,8 @@ export async function runQueueSmoke(
     let firstItemId: string | undefined;
     let lastPhase = "";
     let diagnosticStop = false;
+    const playedIds = new Set<string>();
+    const itemNumbers = new Map<string, number>();
     const fail = (cause: unknown) => {
         if (active) {
             controller.abort(cause);
@@ -65,15 +86,31 @@ export async function runQueueSmoke(
     client.on(Events.ShardReconnecting, disconnected);
     const snapshot = (value: QueueSnapshot) => {
         firstItemId ??= value.currentItemId;
-        const number = value.currentItemId === firstItemId ? 1 : 2;
+
+        if (!itemNumbers.has(value.currentItemId)) {
+            itemNumbers.set(value.currentItemId, itemNumbers.size + 1);
+        }
+
+        const number = itemNumbers.get(value.currentItemId)!;
         const phase = value.currentItemId + ":" + value.state;
 
+        if (value.state === "playing") {
+            playedIds.add(value.currentItemId);
+        }
+
         if (phase !== lastPhase) {
-            console.info(`Queue item ${number}/2: ${value.state}.`);
+            console.info(
+                `${fullQueue ? "Playlist" : "Queue"} item ${number}/${references.length}: ${value.state}.`,
+            );
             lastPhase = phase;
         }
 
-        if (number === 2 && value.state === "playing" && !stopTimer) {
+        if (
+            !fullQueue &&
+            number === 2 &&
+            value.state === "playing" &&
+            !stopTimer
+        ) {
             stopTimer = setTimeout(() => {
                 diagnosticStop = true;
                 controller.abort(new SessionStop());
@@ -108,10 +145,7 @@ export async function runQueueSmoke(
             guildId: config.backend.guilds[0]!.guildId,
             actorId: config.actorId,
             voiceChannelId: config.voiceChannelId,
-            trackReferences: [
-                sessionTrack.trackReference,
-                sessionTrack.trackReference,
-            ],
+            trackReferences: references,
         });
 
         if (result.status === "rejected") {
@@ -124,7 +158,38 @@ export async function runQueueSmoke(
             });
         }
 
-        if (
+        if (fullQueue) {
+            controller.signal.throwIfAborted();
+            const final = result.snapshot;
+            const completedIds = [
+                ...final.history.map((item) => item.itemId),
+                final.currentItemId,
+            ];
+            const played = [...playedIds];
+
+            if (
+                final.state !== "completed" ||
+                !final.cleanupComplete ||
+                final.error !== null ||
+                final.upcoming.length !== 0 ||
+                final.history.length !== references.length - 1 ||
+                final.history.some(
+                    (item, index) =>
+                        item.outcome !== "completed" ||
+                        item.trackReference !== references[index],
+                ) ||
+                final.track.trackReference !==
+                    references[references.length - 1] ||
+                final.positionMs !== sessionTrack.durationSeconds * 1000 ||
+                new Set(completedIds).size !== references.length ||
+                played.length !== completedIds.length ||
+                played.some((id, index) => id !== completedIds[index])
+            ) {
+                throw new BackendFailure(
+                    `full playlist result: ${final.error?.code ?? final.state}`,
+                );
+            }
+        } else if (
             !diagnosticStop ||
             result.snapshot.state !== "stopped" ||
             !result.snapshot.cleanupComplete ||

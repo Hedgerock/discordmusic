@@ -9,9 +9,9 @@ import type { AssessedAudiusCandidate } from "@discordmusic/adapters/catalog/pro
 import {
     playlistProbeLimit,
     readYoutubeProbe,
-    youtubePlaylistId,
 } from "@discordmusic/adapters/catalog/youtube-playlist.js";
 import type { YoutubeProbeItem } from "@discordmusic/adapters/catalog/youtube-playlist.js";
+import { readPlaylistSourceConfig } from "@discordmusic/app/playlist-source-config.js";
 
 export interface PlaylistProbeItem extends YoutubeProbeItem {
     readonly status:
@@ -38,20 +38,16 @@ export async function runPlaylistProbe(
     signal: AbortSignal,
     fetcher: typeof fetch = fetch,
 ) {
-    const value = arguments_[0] ?? environment.PLAYLIST_PROBE_URL?.trim();
-
-    if (arguments_.length > 1 || !value) {
-        throw new PlaylistProbeFailure("ONE_YOUTUBE_PLAYLIST_URL_REQUIRED");
-    }
-
-    const playlistId = youtubePlaylistId(value);
-    const key = environment.YOUTUBE_API_KEY?.trim();
-
-    if (!key || /\s/.test(key)) {
-        throw new PlaylistProbeFailure("YOUTUBE_API_KEY_REQUIRED");
-    }
-
-    const playlist = await readYoutubeProbe(playlistId, key, signal, fetcher);
+    const { playlistId, youtubeApiKey } = readPlaylistSourceConfig(
+        environment,
+        arguments_,
+    );
+    const playlist = await readYoutubeProbe(
+        playlistId,
+        youtubeApiKey,
+        signal,
+        fetcher,
+    );
     const results: PlaylistProbeItem[] = [];
     let cursor = 0;
     const inspect = async () => {
