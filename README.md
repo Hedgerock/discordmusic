@@ -234,3 +234,10 @@ The pilot supports one approved track; it does not provide general search or a q
 - [Visualization event contract](docs/contracts/visualization-events.md), [delivery architecture](docs/architecture/visualization-sse.md), and [verification procedure](docs/testing/visualization-sse-testing.md) — internal documentation in Russian; server-stage acceptance is recorded in the [acceptance report](docs/testing/results/2026-12-05-visualization-sse-acceptance.md).
 - [Audio-reactive player architecture](docs/architecture/visualization-client.md) and [renderer acceptance procedure](docs/testing/visualization-ui-testing.md) — internal documentation in Russian; live rendering acceptance is pending.
 - [Changelog](docs/CHANGELOG.md).
+
+## Performance profiles
+
+`npm.cmd run profile:web` and `npm.cmd run profile:audio` run explicit serial measurements outside the correctness suite.
+They use isolated local fixtures and an own synthetic audio signal, without reading `.env` or connecting to Discord or a music provider.
+Results are written to the ignored `profiles/results/` directory.
+See the [profiling guide](docs/testing/player-profiling.md) (Russian) for setup, Chrome/Edge selection, and measurement limits.

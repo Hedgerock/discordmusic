@@ -35,3 +35,6 @@ Thumbs.db
 /apps/web/next-env.d.ts
 .architecture/
 /tools/browsers/
+
+# Reproducible local performance measurements
+/profiles/results/

@@ -7,6 +7,7 @@ export default defineConfig(
   globalIgnores([
     'dist/**',
     'coverage/**',
+    'profiles/results/**',
     '.vitest/**',
     '.idea/**',
     'node_modules/**',

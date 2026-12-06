@@ -13,3 +13,4 @@ tools/ffmpeg/
 /apps/web/next-env.d.ts
 .architecture/
 /tools/browsers/
+profiles/results/

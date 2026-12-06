@@ -4,6 +4,8 @@
 
 ### Added
 
+- Separate serial web and offline audio profiling commands record warmup-based repeated measurements, raw windows, environment fingerprints, and explicit metric scopes. Web profiles cover both views, three widths, queue updates, resize, and pause; audio profiles separate Node.js, analysis worker, and FFmpeg counters without changing playback settings.
+
 - Opt-in correlated startup and HTTP/SSE diagnostics measure preparation stages, first input and Opus readiness, and cleanup. Browser attempt IDs pass through the existing proxy; records distinguish cancellation and stream closure without logging private headers, media URLs, or response bodies.
 
 ### Changed

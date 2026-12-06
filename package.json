@@ -33,7 +33,9 @@
     "server:start": "npm run build:server && node --enable-source-maps --env-file=.env dist/server.js",
     "session:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/session-smoke.js",
     "queue:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/queue-smoke.js",
-    "analysis:smoke": "npm run build:server && node --enable-source-maps dist/audio-analysis-smoke.js"
+    "analysis:smoke": "npm run build:server && node --enable-source-maps dist/audio-analysis-smoke.js",
+    "profile:audio": "npm run build:server && vitest run --config vitest.profile.config.ts profiles/audio.profile.ts",
+    "profile:web": "npm run build:server && vitest run --config vitest.profile.config.ts profiles/web.profile.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

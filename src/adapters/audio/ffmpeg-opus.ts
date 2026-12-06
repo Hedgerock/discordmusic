@@ -20,6 +20,8 @@ export async function verifyFfmpeg(path: string): Promise<void> {
 }
 
 export interface OpusProcess {
+  /** Optional observation only; the returned close() remains responsible for cleanup. */
+  readonly pid?: number | undefined;
   readonly stream: Readable;
   readonly completed: Promise<void>;
   close(): Promise<void>;
@@ -155,6 +157,7 @@ export function transcodeMp3(
   child.stdout.on('error', () => {});
   child.stdin.on('error', () => {});
   return {
+    pid: child.pid,
     stream: child.stdout,
     completed,
     close() {
