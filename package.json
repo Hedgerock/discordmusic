@@ -38,7 +38,8 @@
         "profile:web": "npm run build:server && vitest run --config vitest.profile.config.ts profiles/web.profile.ts",
         "lint:fix": "eslint . --fix --max-warnings 0",
         "style:fix": "npm run lint:fix && npm run format",
-        "style:check": "npm run format:check && npm run lint"
+        "style:check": "npm run format:check && npm run lint",
+        "playlist:probe": "npm run build:server && node --enable-source-maps --env-file=.env dist/playlist-probe.js"
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",

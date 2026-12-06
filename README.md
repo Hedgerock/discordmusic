@@ -40,6 +40,28 @@ The delivery order is source verification, playlist import into the existing que
 General catalog search, a saved-playlist editor, seeking, and the mini-window follow the first beta.
 The [release plan](docs/roadmap/first-release.md) and [ADR-0018](docs/decisions/records/ADR-0018-link-playlist-release-scope.md) record the scope and outstanding source checks (Russian).
 
+## Inspect a playlist source
+
+`playlist:probe` reads up to five items from a public or unlisted YouTube playlist and searches Audius for review candidates.
+Add a YouTube Data API v3 key to the local `.env` as `YOUTUBE_API_KEY`, then run:
+
+```powershell
+$env:PLAYLIST_PROBE_URL = 'https://www.youtube.com/playlist?list=YOUR_PLAYLIST_ID'
+npm.cmd run playlist:probe
+```
+
+Use `PLAYLIST_PROBE_URL` for npm execution, especially on Windows: the URL is inherited as data instead of being inserted into a shell command.
+Direct Node.js execution still accepts one URL argument, which takes precedence over the environment variable.
+YouTube Mix/radio links (`list=RD...`) are outside the current probe scope; use a separately created public or unlisted playlist.
+
+This metadata-only diagnostic does not start Discord, download audio, or change the queue.
+Every candidate requires review; `audioVerified` remains `false`, and `hasMore` identifies an incomplete playlist sample.
+Missing candidates and provider failures have different statuses. An exit code of `0` reports a completed metadata probe, not verified playback.
+Spotify access and queue import remain pending. See the [probe guide](docs/testing/playlist-source-probe-testing.md) and [ADR-0019](docs/decisions/records/ADR-0019-cross-catalog-source-probe.md) (Russian).
+
+The [live metadata acceptance](docs/testing/results/2026-12-06-playlist-probe-acceptance.md) records five inspected YouTube items, candidates for two items, and no confirmed recording matches in the submitted sample.
+This verifies the metadata probe; new-track audio playback and catalog coverage remain unverified.
+
 ## Development requirements
 
 - Node.js 24.23.0 or a newer release within Node.js 24.
