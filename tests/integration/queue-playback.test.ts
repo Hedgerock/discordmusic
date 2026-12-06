@@ -1,3 +1,4 @@
+import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import {
@@ -61,7 +62,7 @@ class ControlledState extends EventEmitter {
     this.emit(status, before, this.state);
   }
 }
-function setup(count = 2, analysis?: AnalysisPool) {
+function setup(count = 2, analysis?: AnalysisPool, diagnosticLog?: DiagnosticLog) {
   const controller = new AbortController();
   const trace: string[] = [];
   const snapshots: QueueSnapshot[] = [];
@@ -151,6 +152,7 @@ function setup(count = 2, analysis?: AnalysisPool) {
     signal: controller.signal,
     onSnapshot: (value) => snapshots.push(value),
     ...(analysis ? { analysis } : {}),
+    ...(diagnosticLog ? { diagnosticLog } : {}),
   });
   const execute = () =>
     adapter.requestQueue({
@@ -239,6 +241,95 @@ function analysisPool(options: { denied?: boolean; pendingClose?: boolean } = {}
 }
 
 describe('one voice connection across queue item lifecycles', () => {
+  it('should_record_aborted_startup_when_session_is_cancelled_before_playing', async () => {
+    //given
+    const records: Record<string, unknown>[] = [];
+    const app = setup(1, undefined, new DiagnosticLog((line) => records.push(JSON.parse(line))));
+    const result = app.execute();
+    onTestFinished(async () => {
+      app.controller.abort(new SessionStop());
+      await result;
+    });
+    await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
+    app.connection.move(VoiceConnectionStatus.Ready);
+    await vi.waitFor(() => expect(app.player.play).toHaveBeenCalledOnce());
+    //when
+    app.controller.abort(new SessionStop());
+    //then
+    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
+    expect(
+      records.filter((record) => record.event === 'phase.end' && record.phase === 'startup'),
+    ).toMatchObject([{ outcome: 'aborted' }]);
+  });
+  it.each([false, true])(
+    'should_preserve_audio_and_correlate_startup_when_diagnostic_writer_throws_is_%s',
+    async (throws) => {
+      //given
+      const records: Record<string, unknown>[] = [];
+      const app = setup(
+        1,
+        undefined,
+        new DiagnosticLog((line) => {
+          if (throws) throw new Error('writer unavailable');
+          records.push(JSON.parse(line));
+        }),
+      );
+      const result = app.execute();
+      onTestFinished(async () => {
+        app.controller.abort(new SessionStop());
+        await result;
+      });
+      //when
+      await app.ready(0);
+      const snapshot = app.snapshots.at(-1)!;
+      const firstByte = source.open.mock.calls[0]?.[2] as (() => void) | undefined;
+      firstByte?.();
+      firstByte?.();
+      app.resources[0]!.playStream.emit('readable');
+      expect(
+        records.some((record) => record.phase === 'opus_first_packet' && record.outcome === 'ok'),
+      ).toBe(false);
+      app.resources[0]!.playStream.write(Buffer.alloc(192));
+      app.resources[0]!.playStream.emit('readable');
+      app.finish(0);
+      //then
+      expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
+      expect(app.adapter.diagnostics().connections).toBe(1);
+      if (!throws) {
+        const ends = records.filter((record) => record.event === 'phase.end');
+        expect(ends.map((record) => record.phase)).toEqual(
+          expect.arrayContaining([
+            'ffmpeg_verify',
+            'channel_access',
+            'metadata',
+            'attribution',
+            'voice_ready',
+            'source_open',
+            'ffmpeg_spawn',
+            'resource_create',
+            'play_gate',
+            'source_first_byte',
+            'opus_first_packet',
+            'audio_start',
+            'startup',
+            'cleanup',
+          ]),
+        );
+        expect(ends.filter((record) => record.phase === 'source_first_byte')).toHaveLength(1);
+        expect(ends.filter((record) => record.phase === 'opus_first_packet')).toHaveLength(1);
+        expect(
+          ends.every(
+            (record) =>
+              record.outcome === 'ok' &&
+              record.itemId === snapshot.currentItemId &&
+              record.sessionId === snapshot.sessionId &&
+              record.runtimeId === snapshot.runtimeId,
+          ),
+        ).toBe(true);
+        expect(JSON.stringify(records)).not.toMatch(/approved-ffmpeg|private|https:/);
+      }
+    },
+  );
   it('should_warm_analysis_after_metadata_without_blocking_voice_playback', async () => {
     //given
     const { pool, leases } = analysisPool();

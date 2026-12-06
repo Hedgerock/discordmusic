@@ -1,3 +1,9 @@
+import type {
+  DiagnosticTrace,
+  FinishDiagnostic,
+  DiagnosticPhase,
+} from '../diagnostics/diagnostic-log.js';
+import { diagnosticOutcome } from '../diagnostics/diagnostic-log.js';
 import {
   AudioPlayerStatus,
   createAudioPlayer,
@@ -39,6 +45,7 @@ export interface MusicPlaybackOptions {
   readonly source: Pick<AudiusSource, 'resolve' | 'open'>;
   readonly announce: (signal: AbortSignal) => Promise<SessionAttribution>;
   readonly signal: AbortSignal;
+  readonly trace?: DiagnosticTrace;
   readonly voiceSession?: MusicVoiceSession;
   readonly waitForPlay?: (signal: AbortSignal) => Promise<void>;
   readonly externalPauseLimit?: boolean;
@@ -129,6 +136,11 @@ export class MusicPlayback implements PlaybackPort {
     let message: SessionAttribution | undefined;
     let publication: Promise<void> | undefined;
     let openingSource: Promise<Readable> | undefined;
+    let attribution: FinishDiagnostic | undefined;
+    let sourceOpen: FinishDiagnostic | undefined;
+    let firstByte: FinishDiagnostic | undefined;
+    let firstPacket: FinishDiagnostic | undefined;
+    let packetReady: (() => void) | undefined;
     const fail = (cause: unknown) => {
       if (!closing) {
         failure ??= { cause: signal.aborted ? signal.reason : cause };
@@ -153,12 +165,27 @@ export class MusicPlayback implements PlaybackPort {
     };
     const wait = <T>(promise: Promise<T>, time: number, phase: string) =>
       bounded(promise, time, phase, signal);
+    const observe = <T>(phase: DiagnosticPhase, job: () => Promise<T>) =>
+      this.options.trace ? this.options.trace.run(phase, job, signal) : job();
+    const measureSync = <T>(phase: DiagnosticPhase, job: () => T): T => {
+      const finish = this.options.trace?.span(phase);
+      try {
+        const value = job();
+        finish?.('ok');
+        return value;
+      } catch (cause: unknown) {
+        finish?.(diagnosticOutcome(cause, signal));
+        throw cause;
+      }
+    };
     try {
       signal.throwIfAborted();
-      const track = await wait(
-        this.options.source.resolve(this.options.trackId, signal),
-        musicLimits.metadata,
-        'track resolution',
+      const track = await observe('metadata', () =>
+        wait(
+          this.options.source.resolve(this.options.trackId, signal),
+          musicLimits.metadata,
+          'track resolution',
+        ),
       );
       signal.throwIfAborted();
       if (this.options.analysis) {
@@ -175,6 +202,7 @@ export class MusicPlayback implements PlaybackPort {
           this.closeAnalysis();
         }
       }
+      attribution = this.options.trace?.span('attribution');
       publication = this.options.announce(signal).then(async (created) => {
         if (closing || signal.aborted) {
           try {
@@ -187,12 +215,11 @@ export class MusicPlayback implements PlaybackPort {
         } else message = created;
       });
       await wait(publication, musicLimits.message, 'attribution publication');
+      attribution?.('ok');
       signal.throwIfAborted();
       if (this.options.voiceSession) {
-        player = await wait(
-          this.options.voiceSession.ready(),
-          musicLimits.connection,
-          'voice connection',
+        player = await observe('voice_ready', () =>
+          wait(this.options.voiceSession!.ready(), musicLimits.connection, 'voice connection'),
         );
       } else {
         connection = joinVoiceChannel({
@@ -210,7 +237,12 @@ export class MusicPlayback implements PlaybackPort {
           'voice connection',
         );
       }
-      openingSource = this.options.source.open(track, signal).then((created) => {
+      firstByte = this.options.trace?.span('source_first_byte');
+      sourceOpen = this.options.trace?.span('source_open');
+      const opening = this.options.trace
+        ? this.options.source.open(track, signal, () => firstByte?.('ok'))
+        : this.options.source.open(track, signal);
+      openingSource = opening.then((created) => {
         created.on('error', fail);
         if (closing || signal.aborted) {
           try {
@@ -225,15 +257,31 @@ export class MusicPlayback implements PlaybackPort {
         return created;
       });
       source = await wait(openingSource, musicLimits.headers * 4, 'audio open');
-      opus = this.pcmObserver
-        ? transcodeMp3(source, this.options.ffmpegPath, signal, this.pcmObserver)
-        : transcodeMp3(source, this.options.ffmpegPath, signal);
+      sourceOpen?.('ok');
+      firstPacket = this.options.trace?.span('opus_first_packet');
+      opus = measureSync('ffmpeg_spawn', () =>
+        this.pcmObserver
+          ? transcodeMp3(source!, this.options.ffmpegPath, signal, this.pcmObserver)
+          : transcodeMp3(source!, this.options.ffmpegPath, signal),
+      );
       void opus.completed.catch(fail);
-      resource = createAudioResource(opus.stream, {
-        inputType: StreamType.OggOpus,
-        inlineVolume: false,
-      });
+      resource = measureSync('resource_create', () =>
+        createAudioResource(opus!.stream, {
+          inputType: StreamType.OggOpus,
+          inlineVolume: false,
+        }),
+      );
       this.currentResource = resource;
+      if (firstPacket) {
+        packetReady = () => {
+          if (resource!.playStream.readableLength === 0) return;
+          firstPacket?.('ok');
+          resource!.playStream.off('readable', packetReady!);
+        };
+        // AudioResource already observes readable; no packet is read or placed in flowing mode.
+        resource.playStream.on('readable', packetReady);
+        packetReady();
+      }
       resource.playStream.on('error', fail);
       if (this.options.voiceSession) {
         this.options.voiceSession.useResource(resource);
@@ -244,14 +292,17 @@ export class MusicPlayback implements PlaybackPort {
         if (!connection!.subscribe(player)) throw new MusicPilotFailure('voice subscription');
       }
       this.currentPlayer = player!;
-      if (this.options.waitForPlay) await this.options.waitForPlay(signal);
+      if (this.options.waitForPlay)
+        await observe('play_gate', () => this.options.waitForPlay!(signal));
       signal.throwIfAborted();
-      player!.play(resource);
-      await wait(
-        entersState(player!, AudioPlayerStatus.Playing, signal),
-        musicLimits.start,
-        'audio start',
-      );
+      await observe('audio_start', async () => {
+        player!.play(resource!);
+        await wait(
+          entersState(player!, AudioPlayerStatus.Playing, signal),
+          musicLimits.start,
+          'audio start',
+        );
+      });
       notify('playing');
       await waitForPlaybackEnd(
         player!,
@@ -268,6 +319,13 @@ export class MusicPlayback implements PlaybackPort {
     } catch (cause: unknown) {
       failure ??= { cause: signal.aborted ? signal.reason : cause };
     } finally {
+      const cleanup = this.options.trace?.span('cleanup');
+      const outcome = failure ? diagnosticOutcome(failure.cause, signal) : 'aborted';
+      attribution?.(outcome);
+      sourceOpen?.(outcome);
+      firstByte?.(outcome);
+      firstPacket?.(outcome);
+      if (packetReady) resource?.playStream.off('readable', packetReady);
       this.positionMs();
       closing = true;
       this.detachResource();
@@ -325,6 +383,7 @@ export class MusicPlayback implements PlaybackPort {
       if (message)
         await release(() => bounded(message!.close(), musicLimits.cleanup, 'attribution cleanup'));
       unlink();
+      cleanup?.(this.releaseFailed ? 'failed' : 'ok');
     }
     if (failure) throw failure.cause;
   }

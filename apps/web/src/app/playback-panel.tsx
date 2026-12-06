@@ -6,6 +6,7 @@ import { VisualizationFeed } from '../lib/visualization';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserSession } from '../lib/auth';
 import {
+  browserTrace,
   changeQueue,
   applyPosition,
   formatPlaybackTime,
@@ -19,7 +20,14 @@ import {
   startPlayback,
   stopPlayback,
 } from '../lib/playback';
-import type { BrowserPlayback, BrowserTrack, PlaybackState, QueueOperation } from '../lib/playback';
+import type {
+  BrowserPlayback,
+  BrowserTrack,
+  PlaybackState,
+  QueueOperation,
+  BrowserTrace,
+  ConnectReason,
+} from '../lib/playback';
 
 const uncertain = 'Ответ команды не получен. Повторная отправка не выполняется.';
 const recovered = 'Состояние обновлено после потери ответа. Повторная команда не отправлялась.';
@@ -102,6 +110,12 @@ export default function PlaybackPanel({
     let active = true;
     let generation = 0;
     let source: EventSource | undefined;
+    let sourceTrace: BrowserTrace;
+    const closeSource = (reason: Parameters<NonNullable<BrowserTrace>['finish']>[0]) => {
+      sourceTrace?.finish(reason);
+      sourceTrace = undefined;
+      source?.close();
+    };
     let reading: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let confirmation: (() => void) | undefined;
@@ -151,44 +165,54 @@ export default function PlaybackPanel({
         }
       })
       .finally(() => clearTimeout(catalogDeadline));
-    const reconnect = () => {
+    const reconnect = (
+      reason: 'stream_error' | 'invalid_event' | 'runtime_changed' | 'snapshot_failed',
+    ) => {
       if (!active) return;
       clearTimeout(retry);
-      source?.close();
+      closeSource(reason);
       features.disconnect();
       confirmation?.();
       setConnection('offline');
       retry = setTimeout(() => {
-        void connect();
+        void connect('retry');
       }, 2_000);
     };
-    const connect = async () => {
+    const connect = async (reason: ConnectReason = 'initial') => {
       const ticket = ++generation;
       features.disconnect();
       clearTimeout(retry);
-      source?.close();
+      closeSource(reason === 'command_recovery' ? 'resync' : 'superseded');
       confirmation?.();
-      reading?.abort();
+      reading?.abort('superseded');
       reading = new AbortController();
       const controller = reading;
-      const deadline = setTimeout(() => controller.abort(), 8_000);
+      const deadline = setTimeout(() => controller.abort('snapshot_timeout'), 8_000);
       setConnection('loading');
       try {
-        const initial = await readPlayback(guildId, controller.signal);
+        const initial = await readPlayback(guildId, controller.signal, reason);
         if (!active || ticket !== generation || controller.signal.aborted) return;
         latest.current = initial;
         setSnapshot(initial);
         features.bind(initial);
-        const events = new EventSource(`/api/guilds/${guildId}/playback/events`);
+        const trace = browserTrace('sse', reason);
+        sourceTrace = trace;
+        const events = new EventSource(
+          `/api/guilds/${guildId}/playback/events${trace ? '?diagnostic=' + trace.id : ''}`,
+        );
+        events.onopen = () => {
+          if (active && events === source) trace?.emit('sse.open');
+        };
         source = events;
         events.addEventListener('playback', (event: MessageEvent<string>) => {
           if (!active || ticket !== generation || events !== source) return;
           try {
             const incoming = parsePlayback(JSON.parse(event.data) as unknown);
             if (incoming.guildId !== guildId || incoming.runtimeId !== initial.runtimeId) {
-              reconnect();
+              reconnect('runtime_changed');
               return;
             }
+            trace?.emit('sse.snapshot', incoming);
             latest.current = newerPlayback(latest.current, incoming);
             setSnapshot(latest.current);
             features.bind(latest.current!, true);
@@ -196,7 +220,7 @@ export default function PlaybackPanel({
             setConnection('live');
             setMessage((current) => (current === uncertain ? recovered : current));
           } catch {
-            reconnect();
+            reconnect('invalid_event');
           }
         });
         events.addEventListener('visualization', (event: MessageEvent<string>) => {
@@ -209,11 +233,11 @@ export default function PlaybackPanel({
             latest.current = applyPosition(latest.current, JSON.parse(event.data) as unknown);
             setSnapshot(latest.current);
           } catch {
-            reconnect();
+            reconnect('invalid_event');
           }
         });
         events.onerror = () => {
-          if (active && ticket === generation && events === source) reconnect();
+          if (active && ticket === generation && events === source) reconnect('stream_error');
         };
       } catch (cause: unknown) {
         if (!active || ticket !== generation) return;
@@ -221,12 +245,12 @@ export default function PlaybackPanel({
         else if (cause instanceof PlaybackApiFailure && [403, 404].includes(cause.status)) {
           setConnection('offline');
           setMessage(playbackError(cause.code));
-        } else reconnect();
+        } else reconnect('snapshot_failed');
       } finally {
         clearTimeout(deadline);
       }
     };
-    synchronize.current = connect;
+    synchronize.current = () => connect('command_recovery');
     void connect();
     return () => {
       active = false;
@@ -234,8 +258,8 @@ export default function PlaybackPanel({
       features.disconnect();
       mounted.current = false;
       generation++;
-      source?.close();
-      reading?.abort();
+      closeSource('effect_cleanup');
+      reading?.abort('effect_cleanup');
       catalogRequest.abort();
       command.current?.abort();
       clearTimeout(catalogDeadline);

@@ -1,3 +1,4 @@
+import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
 import {
   installVisualMetrics,
   releasePlayback,
@@ -32,6 +33,7 @@ import {
 
 describe('production web page through the actual HTTP adapter', () => {
   let backend: Server;
+  let diagnosticCapture: Record<string, unknown>[] | undefined;
   let browser: Browser;
   let context: BrowserContext;
   let frontend: ChildProcess | undefined;
@@ -53,6 +55,7 @@ describe('production web page through the actual HTTP adapter', () => {
         },
       },
       { handle: (request, response) => auth?.handle(request, response) ?? false },
+      new DiagnosticLog((line) => diagnosticCapture?.push(JSON.parse(line))),
     );
     await new Promise<void>((resolve) => backend.listen(0, '127.0.0.1', resolve));
     backendPort = (backend.address() as AddressInfo).port;
@@ -108,6 +111,62 @@ describe('production web page through the actual HTTP adapter', () => {
     await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
     return page;
   }
+  it('should_correlate_browser_snapshot_and_sse_through_next_proxy_when_diagnostics_are_enabled', async () => {
+    //given
+    const records: Record<string, unknown>[] = [];
+    diagnosticCapture = [];
+    const backendRecords = diagnosticCapture;
+    const page = await openQueue();
+    onTestFinished(async () => {
+      diagnosticCapture = undefined;
+      await page.close();
+    });
+    page.on('console', (message) => {
+      if (message.text().startsWith('[music-diagnostic] '))
+        records.push(JSON.parse(message.text().slice('[music-diagnostic] '.length)));
+    });
+    await page.evaluate(() => sessionStorage.setItem('dm.diagnostics', '1'));
+    //when
+    await page.reload();
+    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
+    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
+    await vi.waitFor(() =>
+      expect(records.some((record) => record.event === 'sse.snapshot')).toBe(true),
+    );
+    await page.getByRole('button', { name: 'Пауза', exact: true }).click();
+    await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
+    await vi.waitFor(() =>
+      expect(
+        records.some((record) => record.event === 'sse.close' && record.reason === 'resync'),
+      ).toBe(true),
+    );
+    //then
+    const snapshot = records.find(
+      (record) => record.event === 'snapshot.end' && record.reason === 'ok',
+    )!;
+    const opened = records.find((record) => record.event === 'sse.open')!;
+    expect(snapshot.requestId).toBeTypeOf('string');
+    expect(opened.requestId).toBeTypeOf('string');
+    expect(backendRecords).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: 'http.start',
+          requestId: snapshot.requestId,
+          route: 'snapshot',
+        }),
+        expect.objectContaining({
+          event: 'http.end',
+          requestId: snapshot.requestId,
+          status: 200,
+          reason: 'finish',
+        }),
+        expect.objectContaining({ event: 'sse.open', requestId: opened.requestId }),
+      ]),
+    );
+    expect(JSON.stringify([...records, ...backendRecords])).not.toMatch(
+      /private|csrf|Cookie|Approved title/,
+    );
+  }, 25000);
   async function openVisual(
     options: Parameters<typeof installVisualMetrics>[1] & { reduced?: boolean } = {},
     track = sessionTrack,

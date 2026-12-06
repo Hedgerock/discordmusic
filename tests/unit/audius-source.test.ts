@@ -12,6 +12,35 @@ const signal = () => new AbortController().signal;
 const track = () => validateTrack(approvedMetadata().data);
 
 describe('Audius source admission and transport', () => {
+  it.each([false, true])(
+    'should_preserve_every_byte_when_first_byte_observer_throws_is_%s',
+    async (throws) => {
+      //given
+      const observer = vi.fn(() => {
+        if (throws) throw new Error('observer failed');
+      });
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array());
+              controller.enqueue(Buffer.from('first'));
+              controller.enqueue(Buffer.from('second'));
+              controller.close();
+            },
+          }),
+          { headers: { 'content-type': 'audio/mpeg' } },
+        ),
+      );
+      //when
+      const audio = await new AudiusSource(undefined, fetcher).open(track(), signal(), observer);
+      const chunks: Buffer[] = [];
+      for await (const chunk of audio) chunks.push(chunk as Buffer);
+      //then
+      expect(Buffer.concat(chunks).toString()).toBe('firstsecond');
+      expect(observer).toHaveBeenCalledOnce();
+    },
+  );
   it('should_select_approved_mirror_when_primary_node_is_outside_allowlist', () => {
     //given
     const data = {

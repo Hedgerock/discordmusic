@@ -1,0 +1,240 @@
+import { randomUUID } from 'node:crypto';
+import { MusicPilotFailure } from '../music/pilot-control.js';
+
+export type DiagnosticPhase =
+  | 'access'
+  | 'ffmpeg_verify'
+  | 'channel_access'
+  | 'metadata'
+  | 'attribution'
+  | 'voice_ready'
+  | 'source_open'
+  | 'source_first_byte'
+  | 'opus_first_packet'
+  | 'audio_start'
+  | 'startup'
+  | 'cleanup'
+  | 'ffmpeg_spawn'
+  | 'resource_create'
+  | 'play_gate';
+export type DiagnosticOutcome = 'ok' | 'failed' | 'aborted' | 'timeout';
+export type CloseReason =
+  | 'finish'
+  | 'request_aborted'
+  | 'response_closed'
+  | 'request_error'
+  | 'response_error'
+  | 'backpressure_timeout'
+  | 'write_failed'
+  | 'authorization_failed'
+  | 'read_failed'
+  | 'initial_read_failed'
+  | 'context_aborted'
+  | 'session_revoked'
+  | 'server_shutdown'
+  | 'socket_closed';
+export interface DiagnosticFields {
+  readonly gatewayEvent?:
+    | 'client_ready'
+    | 'client_error'
+    | 'shard_ready'
+    | 'shard_resume'
+    | 'shard_error'
+    | 'shard_disconnect'
+    | 'shard_reconnecting'
+    | 'invalidated'
+    | undefined;
+  readonly ready?: boolean | undefined;
+  readonly sdkReady?: boolean | undefined;
+  readonly gatewayReady?: boolean | undefined;
+  readonly closing?: boolean | undefined;
+  readonly invalidated?: boolean | undefined;
+  readonly lifecycleAborted?: boolean | undefined;
+  readonly pendingShardCount?: number | undefined;
+  readonly shardId?: number | undefined;
+  readonly closeCode?: number | undefined;
+  readonly errorCode?: string | undefined;
+  readonly requestId?: string | undefined;
+  readonly runtimeId?: string | undefined;
+  readonly sessionId?: string | undefined;
+  readonly guildId?: string | undefined;
+  readonly itemId?: string | undefined;
+  readonly phase?: DiagnosticPhase | undefined;
+  readonly outcome?: DiagnosticOutcome | undefined;
+  readonly reason?: CloseReason | undefined;
+  readonly durationMs?: number | undefined;
+  readonly status?: number | undefined;
+  readonly revision?: number | undefined;
+  readonly opened?: boolean | undefined;
+  readonly graceful?: boolean | undefined;
+  readonly route?:
+    | 'health'
+    | 'session'
+    | 'guilds'
+    | 'channels'
+    | 'snapshot'
+    | 'events'
+    | 'command'
+    | 'other'
+    | undefined;
+  readonly method?: 'GET' | 'POST' | 'DELETE' | 'OTHER' | undefined;
+}
+type DiagnosticEvent =
+  | 'phase.start'
+  | 'phase.end'
+  | 'http.start'
+  | 'http.end'
+  | 'sse.open'
+  | 'sse.close'
+  | 'operation.timeout'
+  | 'session.accepted'
+  | 'backend.ready'
+  | 'backend.stopping'
+  | 'backend.readiness'
+  | 'gateway.state';
+export type FinishDiagnostic = (outcome: DiagnosticOutcome) => void;
+const phases = new Set(
+  'access ffmpeg_verify channel_access metadata attribution voice_ready source_open source_first_byte opus_first_packet audio_start startup cleanup ffmpeg_spawn resource_create play_gate'.split(
+    ' ',
+  ),
+);
+const outcomes = new Set(['ok', 'failed', 'aborted', 'timeout']);
+const reasons = new Set(
+  'finish request_aborted response_closed request_error response_error backpressure_timeout write_failed authorization_failed read_failed initial_read_failed context_aborted session_revoked server_shutdown socket_closed'.split(
+    ' ',
+  ),
+);
+const routes = new Set('health session guilds channels snapshot events command other'.split(' '));
+
+/** Only explicitly admitted fields are serialized; observer failures never own playback. */
+export class DiagnosticLog {
+  private readonly runId = randomUUID();
+  private sequence = 0;
+  private readonly started: number;
+  constructor(
+    private readonly write: (line: string) => void,
+    private readonly now: () => number = performance.now.bind(performance),
+  ) {
+    this.started = this.time();
+  }
+  scope(fields: DiagnosticFields = {}): DiagnosticTrace {
+    return new DiagnosticTrace(this, fields);
+  }
+  time(): number {
+    try {
+      const value = this.now();
+      return Number.isFinite(value) ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+  emit(event: DiagnosticEvent, fields: DiagnosticFields): void {
+    try {
+      const record: Record<string, string | number | boolean> = {
+        schema: 1,
+        origin: 'backend',
+        runId: this.runId,
+        sequence: ++this.sequence,
+        timestamp: new Date().toISOString(),
+        elapsedMs: Math.round(Math.max(0, this.time() - this.started) * 10) / 10,
+        event,
+      };
+      for (const key of ['requestId', 'runtimeId', 'sessionId', 'guildId', 'itemId'] as const) {
+        const value = fields[key];
+        if (typeof value === 'string' && /^[a-f0-9-]{1,64}$/i.test(value)) record[key] = value;
+      }
+      for (const [key, values] of [
+        [
+          'gatewayEvent',
+          new Set(
+            'client_ready client_error shard_ready shard_resume shard_error shard_disconnect shard_reconnecting invalidated'.split(
+              ' ',
+            ),
+          ),
+        ],
+        [
+          'errorCode',
+          new Set(
+            'ECONNRESET ETIMEDOUT ECONNREFUSED ENOTFOUND EAI_AGAIN EPIPE ABORT_ERR'.split(' '),
+          ),
+        ],
+        ['phase', phases],
+        ['outcome', outcomes],
+        ['reason', reasons],
+        ['route', routes],
+        ['method', new Set(['GET', 'POST', 'DELETE', 'OTHER'])],
+      ] as const) {
+        const value = fields[key];
+        if (typeof value === 'string' && values.has(value)) record[key] = value;
+      }
+      for (const key of [
+        'durationMs',
+        'status',
+        'revision',
+        'pendingShardCount',
+        'shardId',
+        'closeCode',
+      ] as const) {
+        const value = fields[key];
+        if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+          record[key] = Math.round(value * 10) / 10;
+      }
+      for (const key of [
+        'opened',
+        'graceful',
+        'ready',
+        'sdkReady',
+        'gatewayReady',
+        'closing',
+        'invalidated',
+        'lifecycleAborted',
+      ] as const)
+        if (typeof fields[key] === 'boolean') record[key] = fields[key];
+      const line = JSON.stringify(record);
+      if (Buffer.byteLength(line, 'utf8') <= 2048) this.write(line);
+    } catch {
+      /* Diagnostics cannot change the observed operation. */
+    }
+  }
+}
+export class DiagnosticTrace {
+  constructor(
+    private readonly log: DiagnosticLog,
+    private readonly fields: DiagnosticFields,
+  ) {}
+  with(fields: DiagnosticFields): DiagnosticTrace {
+    return this.log.scope({ ...this.fields, ...fields });
+  }
+  emit(event: DiagnosticEvent, fields: DiagnosticFields = {}): void {
+    this.log.emit(event, { ...this.fields, ...fields });
+  }
+  span(phase: DiagnosticPhase): FinishDiagnostic {
+    const started = this.log.time();
+    this.emit('phase.start', { phase });
+    let ended = false;
+    return (outcome) => {
+      if (ended) return;
+      ended = true;
+      this.emit('phase.end', {
+        phase,
+        outcome,
+        durationMs: Math.max(0, this.log.time() - started),
+      });
+    };
+  }
+  async run<T>(phase: DiagnosticPhase, job: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const finish = this.span(phase);
+    try {
+      const value = await job();
+      finish('ok');
+      return value;
+    } catch (cause: unknown) {
+      finish(diagnosticOutcome(cause, signal));
+      throw cause;
+    }
+  }
+}
+export function diagnosticOutcome(cause: unknown, signal?: AbortSignal): DiagnosticOutcome {
+  if (cause instanceof MusicPilotFailure && cause.phase.endsWith('(timeout)')) return 'timeout';
+  return signal?.aborted ? 'aborted' : 'failed';
+}

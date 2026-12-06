@@ -166,7 +166,11 @@ export class AudiusSource {
     }
   }
 
-  async open(track: ResolvedMusicTrack, signal: AbortSignal): Promise<Readable> {
+  async open(
+    track: ResolvedMusicTrack,
+    signal: AbortSignal,
+    onFirstByte?: () => void,
+  ): Promise<Readable> {
     const { controller, unlink } = combineAbort(signal);
     let response: Response | undefined;
     try {
@@ -219,6 +223,13 @@ export class AudiusSource {
                 controller.signal,
               );
               if (part.done) break;
+              if (bytes === 0 && part.value.byteLength > 0) {
+                try {
+                  onFirstByte?.();
+                } catch {
+                  /* The observer never owns the source. */
+                }
+              }
               bytes += part.value.byteLength;
               if (bytes > musicLimits.audioBytes) throw new MusicPilotFailure('audio size');
               yield part.value;

@@ -1,3 +1,5 @@
+import type { DiagnosticLog, FinishDiagnostic } from '../diagnostics/diagnostic-log.js';
+import { diagnosticOutcome } from '../diagnostics/diagnostic-log.js';
 import { randomUUID } from 'node:crypto';
 import type { Client } from 'discord.js';
 import { PlaybackQueue } from '../../core/model/playback-queue.js';
@@ -146,6 +148,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
     private readonly client: Client,
     private readonly options: {
       queue?: PlaybackQueue;
+      diagnosticLog?: DiagnosticLog;
       guilds: readonly GuildPlaybackConfig[];
       ffmpegPath: string;
       apiKey?: string;
@@ -206,6 +209,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
     };
     controller.signal.addEventListener('abort', aborted, { once: true });
     const source = new AudiusSource(this.options.apiKey);
+    let startup: FinishDiagnostic | undefined;
     emit();
     try {
       while (['starting', 'transitioning'].includes(queue.snapshot().state)) {
@@ -213,18 +217,32 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         playback = undefined;
         this.active = undefined;
         playingItemId = queue.snapshot().currentItemId;
-        await bounded(
-          (this.options.verify ?? verifyFfmpeg)(this.options.ffmpegPath),
-          20_000,
-          'FFmpeg verification',
-          controller.signal,
-        );
-        const channels = await bounded(
-          prepareSessionChannels(this.client, guild, request.voiceChannelId, controller.signal),
-          20_000,
-          'queue preparation',
-          controller.signal,
-        );
+        const snapshot = queue.snapshot();
+        const trace = this.options.diagnosticLog?.scope({
+          runtimeId: snapshot.runtimeId,
+          sessionId: snapshot.sessionId,
+          guildId: snapshot.guildId,
+          itemId: playingItemId,
+        });
+        startup = trace?.span('startup');
+        const verify = () =>
+          bounded(
+            (this.options.verify ?? verifyFfmpeg)(this.options.ffmpegPath),
+            20_000,
+            'FFmpeg verification',
+            controller.signal,
+          );
+        await (trace ? trace.run('ffmpeg_verify', verify, controller.signal) : verify());
+        const prepare = () =>
+          bounded(
+            prepareSessionChannels(this.client, guild, request.voiceChannelId, controller.signal),
+            20_000,
+            'queue preparation',
+            controller.signal,
+          );
+        const channels = await (trace
+          ? trace.run('channel_access', prepare, controller.signal)
+          : prepare());
         if (!this.voice) {
           unwatch = watchMusicVoiceAccess(this.client, channels.voice, channels.member, (cause) =>
             controller.abort(cause),
@@ -249,12 +267,16 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
           source,
           signal: AbortSignal.any([controller.signal, this.itemCancellation.signal]),
           externalPauseLimit: true,
+          ...(trace ? { trace } : {}),
           ...(this.options.analysis ? { analysis: { itemId, pool: this.options.analysis } } : {}),
           waitForPlay: (signal) => this.waitForPlay(itemId, signal),
           voiceSession: this.voice,
           announce: (signal) => publishAttribution(this.client, guild.textChannelId, signal),
           onState: (state) => {
-            if (state === 'playing' && queue.playing(itemId)) emit();
+            if (state === 'playing' && queue.playing(itemId)) {
+              startup?.('ok');
+              emit();
+            }
           },
           onComplete: () => {
             if (!queue.complete(itemId) && queue.snapshot().currentItemId === itemId)
@@ -279,11 +301,17 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             continue;
           throw cause;
         } finally {
+          startup?.(
+            controller.signal.aborted || this.itemCancellation?.signal.aborted
+              ? 'aborted'
+              : 'failed',
+          );
           complete = complete && !playback.cleanupIncomplete;
         }
         controller.signal.throwIfAborted();
       }
     } catch (cause: unknown) {
+      startup?.(diagnosticOutcome(cause, controller.signal));
       failure = { cause: controller.signal.aborted ? controller.signal.reason : cause };
       if (playback) queue.position(playingItemId, playback.positionMs());
       queue.stopping(failure.cause instanceof SessionStop);

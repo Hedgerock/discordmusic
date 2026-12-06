@@ -1,3 +1,5 @@
+import { requestTrace } from '../diagnostics/http-diagnostics.js';
+import type { DiagnosticTrace } from '../diagnostics/diagnostic-log.js';
 import type { ChangeQueue } from '../../core/use-case/change-queue.js';
 import type { QueueAction } from '../../core/port/queue-commands-port.js';
 import { PlaybackPayloadFailure } from './playback-streams.js';
@@ -21,6 +23,7 @@ export interface WebPlaybackOptions extends PlaybackStreamOptions {
   readonly commands: (
     signal: AbortSignal,
     assertCurrent: () => void,
+    trace?: DiagnosticTrace,
   ) => {
     readonly start: Pick<StartPlayback, 'execute'>;
     readonly stop: Pick<StopPlayback, 'execute'>;
@@ -164,9 +167,11 @@ export class WebPlaybackRoutes {
     const actor = { actorId: context.session.user.id, guildId: guildId! };
     const read = (signal: AbortSignal) =>
       context.invoke(async (operation) => {
-        const result = await this.options!.commands(operation, context.assertCurrent).read.execute(
-          actor,
-        );
+        const result = await this.options!.commands(
+          operation,
+          context.assertCurrent,
+          requestTrace(request),
+        ).read.execute(actor);
         context.assertCurrent();
         if (result.status === 'rejected')
           throw new PlaybackFailure(result.code, statusFor(result.code));
@@ -176,7 +181,11 @@ export class WebPlaybackRoutes {
       if (match?.[2]) {
         if (!this.streams.hasCapacity(context.session.key))
           throw new PlaybackFailure('SUBSCRIPTION_CAPACITY', 503);
-        await this.streams.open(request, response, guildId!, { ...context, read });
+        await this.streams.open(request, response, guildId!, {
+          ...context,
+          read,
+          trace: requestTrace(request),
+        });
       } else send(200, publicSnapshot(await read(context.signal)));
       return;
     }
@@ -237,7 +246,7 @@ export class WebPlaybackRoutes {
       throw new AuthFailure('INVALID_REQUEST', 400);
     this.charge(actor.actorId, actor.guildId);
     await context.invoke(async (signal) => {
-      const commands = this.options!.commands(signal, context.assertCurrent);
+      const commands = this.options!.commands(signal, context.assertCurrent, requestTrace(request));
       const sessionId = match?.[3]?.toLowerCase();
       if (action === 'pause' || action === 'resume') {
         const result = await commands.pause.execute({

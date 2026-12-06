@@ -1,3 +1,4 @@
+import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
 import { createReadStream } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createAudioPlayer, NoSubscriberBehavior } from '@discordjs/voice';
@@ -91,6 +92,7 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       };
       const message = { close: vi.fn().mockResolvedValue(undefined) };
       const completed = vi.fn();
+      const diagnostics: Record<string, unknown>[] = [];
       const adapter = new MusicPlayback({
         ...sessionRequest,
         trackId: 'B0aN9',
@@ -104,6 +106,7 @@ describe('music resource with real FFmpeg and optional Worker', () => {
         voiceSession: voice as unknown as MusicVoiceSession,
         analysis: { itemId: 'current-item', pool: analysis },
         onComplete: completed,
+        trace: new DiagnosticLog((line) => diagnostics.push(JSON.parse(line))).scope(),
       });
       //when
       const running = adapter.requestPlayback(sessionRequest);
@@ -146,6 +149,23 @@ describe('music resource with real FFmpeg and optional Worker', () => {
       expect(errors).toEqual([]);
       expect(source.open).toHaveBeenCalledOnce();
       expect(completed).toHaveBeenCalledOnce();
+      const packet = diagnostics.findIndex(
+        (record) =>
+          record.event === 'phase.end' &&
+          record.phase === 'opus_first_packet' &&
+          record.outcome === 'ok',
+      );
+      const playing = diagnostics.findIndex(
+        (record) =>
+          record.event === 'phase.end' && record.phase === 'audio_start' && record.outcome === 'ok',
+      );
+      expect(packet).toBeGreaterThanOrEqual(0);
+      expect(packet).toBeLessThan(playing);
+      expect(diagnostics.at(-1)).toMatchObject({
+        event: 'phase.end',
+        phase: 'cleanup',
+        outcome: 'ok',
+      });
       expect(message.close).toHaveBeenCalledOnce();
       expect(voice.releaseResource).toHaveBeenCalled();
       expect(adapter.cleanupIncomplete).toBe(false);

@@ -1,3 +1,4 @@
+import type { CloseReason, DiagnosticTrace } from '../diagnostics/diagnostic-log.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PlaybackSession, PlaybackPosition } from '../../core/model/playback-session.js';
 import type { WebSession } from '../auth/web-sessions.js';
@@ -6,6 +7,7 @@ import type { VisualizationEvent } from '../audio/visualization-event.js';
 
 export interface StreamContext {
   readonly session: WebSession;
+  readonly trace?: DiagnosticTrace | undefined;
   readonly signal: AbortSignal;
   readonly assertCurrent: () => void;
   readonly read: (signal: AbortSignal) => Promise<PlaybackSession>;
@@ -22,7 +24,7 @@ export interface PlaybackStreamOptions {
 }
 interface Stream {
   readonly sessionKey: string;
-  readonly close: () => void;
+  readonly close: (reason: CloseReason) => void;
 }
 export class PlaybackPayloadFailure extends Error {
   readonly code = 'SNAPSHOT_TOO_LARGE';
@@ -90,6 +92,8 @@ export class PlaybackStreams {
   ): Promise<void> {
     const controller = new AbortController();
     const signal = AbortSignal.any([context.signal, controller.signal]);
+    const started = performance.now();
+    const trace = context.trace?.with({ guildId });
     let ended = false;
     let opened = false;
     let running = false;
@@ -110,9 +114,18 @@ export class PlaybackStreams {
     let lastPosition = -1;
     let backpressured = false;
     let drainTimer: ReturnType<typeof setTimeout> | undefined;
-    const close = () => {
+    const close = (reason: CloseReason) => {
       if (ended) return;
       ended = true;
+      trace?.emit('sse.close', {
+        reason,
+        opened,
+        graceful: opened && !response.destroyed && !backpressured,
+        durationMs: performance.now() - started,
+        runtimeId: authorized?.runtimeId,
+        sessionId: authorized?.sessionId ?? undefined,
+        itemId: authorized?.currentItemId ?? undefined,
+      });
       controller.abort();
       clearTimeout(drainTimer);
       response.off('drain', drained);
@@ -122,10 +135,10 @@ export class PlaybackStreams {
       clearInterval(visualizationClock);
       clearTimeout(expiry);
       unsubscribe();
-      signal.removeEventListener('abort', close);
-      request.off('aborted', close);
-      response.off('close', close);
-      response.off('error', close);
+      signal.removeEventListener('abort', signalAborted);
+      request.off('aborted', requestAborted);
+      response.off('close', responseClosed);
+      response.off('error', responseFailed);
       this.streams.delete(entry);
       try {
         if (opened && !response.destroyed) {
@@ -136,6 +149,10 @@ export class PlaybackStreams {
         /* The socket is already closed. */
       }
     };
+    const signalAborted = () => close('context_aborted');
+    const requestAborted = () => close('request_aborted');
+    const responseClosed = () => close('response_closed');
+    const responseFailed = () => close('response_error');
     const entry: Stream = { sessionKey: context.session.key, close };
     this.streams.add(entry);
     const drained = () => {
@@ -146,17 +163,17 @@ export class PlaybackStreams {
     const write = (value: string) => {
       if (ended || backpressured) return;
       if (response.destroyed) {
-        close();
+        close('socket_closed');
         return;
       }
       try {
         if (!response.write(value)) {
           backpressured = true;
           response.once('drain', drained);
-          drainTimer = setTimeout(close, 5000);
+          drainTimer = setTimeout(() => close('backpressure_timeout'), 5000);
         }
       } catch {
-        close();
+        close('write_failed');
       }
     };
     const sendPosition = () => {
@@ -164,6 +181,11 @@ export class PlaybackStreams {
         return;
       try {
         context.assertCurrent();
+      } catch {
+        close('authorization_failed');
+        return;
+      }
+      try {
         const sample = this.options.position(guildId);
         if (
           !sample ||
@@ -179,7 +201,7 @@ export class PlaybackStreams {
         lastPosition = sample.positionMs;
         write('event: position\ndata: ' + JSON.stringify(sample) + '\n\n');
       } catch {
-        close();
+        close('read_failed');
       }
     };
     const sendVisualization = () => {
@@ -199,7 +221,7 @@ export class PlaybackStreams {
       try {
         context.assertCurrent();
       } catch {
-        close();
+        close('authorization_failed');
         return;
       }
       const basis = authorized;
@@ -235,7 +257,7 @@ export class PlaybackStreams {
       try {
         context.assertCurrent();
       } catch {
-        close();
+        close('authorization_failed');
         return;
       }
       lastVisualizationAt = now;
@@ -266,6 +288,11 @@ export class PlaybackStreams {
             });
             response.flushHeaders();
             opened = true;
+            trace?.emit('sse.open', {
+              runtimeId: snapshot.runtimeId,
+              sessionId: snapshot.sessionId ?? undefined,
+              itemId: snapshot.currentItemId ?? undefined,
+            });
           }
           if (snapshot.runtimeId !== runtimeId || snapshot.revision > revision) {
             runtimeId = snapshot.runtimeId;
@@ -285,17 +312,17 @@ export class PlaybackStreams {
           sendPosition();
           sendVisualization();
         })
-        .catch(close);
+        .catch(() => close('read_failed'));
     };
-    signal.addEventListener('abort', close, { once: true });
-    request.once('aborted', close);
-    response.once('close', close);
-    response.once('error', close);
+    signal.addEventListener('abort', signalAborted, { once: true });
+    request.once('aborted', requestAborted);
+    response.once('close', responseClosed);
+    response.once('error', responseFailed);
     unsubscribe = this.options.subscribe(guildId, changed);
     try {
       context.assertCurrent();
       if (signal.aborted) {
-        close();
+        close('context_aborted');
         return;
       }
       // Subscribe before the initial authorization so intervening revisions are not lost.
@@ -313,20 +340,24 @@ export class PlaybackStreams {
           context.assertCurrent();
           write(': heartbeat\n\n');
         } catch {
-          close();
+          close('authorization_failed');
         }
       }, this.options.heartbeatMs ?? 15_000);
-      expiry = setTimeout(close, Math.max(0, context.session.expiresAt - Date.now()));
+      expiry = setTimeout(
+        () => close('session_revoked'),
+        Math.max(0, context.session.expiresAt - Date.now()),
+      );
     } catch (cause: unknown) {
-      close();
+      close('initial_read_failed');
       throw cause;
     }
   }
   revoke(sessionKey: string): void {
-    for (const entry of this.streams) if (entry.sessionKey === sessionKey) entry.close();
+    for (const entry of this.streams)
+      if (entry.sessionKey === sessionKey) entry.close('session_revoked');
   }
   close(): void {
     this.closed = true;
-    for (const entry of this.streams) entry.close();
+    for (const entry of this.streams) entry.close('server_shutdown');
   }
 }

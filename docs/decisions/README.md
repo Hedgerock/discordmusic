@@ -19,3 +19,4 @@
 | ADR-0012 | [Визуализация по серверным аудиопризнакам](records/ADR-0012-audio-reactive-visualization.md)                  |
 | ADR-0013 | [Ограниченная очередь анализа при опережении декодирования](records/ADR-0013-analysis-decode-ahead-queue.md)  |
 | ADR-0014 | [Запуск выбранного трека при ручной навигации с паузы](records/ADR-0014-manual-navigation-starts-playback.md) |
+| ADR-0015 | [Коррелированная диагностика запуска и HTTP/SSE](records/ADR-0015-correlated-playback-diagnostics.md)         |

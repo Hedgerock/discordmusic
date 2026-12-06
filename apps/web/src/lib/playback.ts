@@ -313,13 +313,43 @@ export async function readCatalog(signal: AbortSignal): Promise<BrowserTrack> {
     throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
   return track(value.tracks[0]);
 }
-export async function readPlayback(guildId: string, signal: AbortSignal): Promise<BrowserPlayback> {
+export async function readPlayback(
+  guildId: string,
+  signal: AbortSignal,
+  reason: ConnectReason = 'initial',
+): Promise<BrowserPlayback> {
   if (!id(guildId)) throw new PlaybackApiFailure(400, 'INVALID_REQUEST');
-  const snapshot = parsePlayback(
-    await (await request(`/api/guilds/${guildId}/playback`, signal)).json(),
-  );
-  if (snapshot.guildId !== guildId) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
-  return snapshot;
+  const trace = browserTrace('snapshot', reason);
+  let status: number | undefined;
+  try {
+    const response = await request(
+      `/api/guilds/${guildId}/playback`,
+      signal,
+      trace ? { headers: { 'X-Music-Trace': trace.id } } : {},
+    );
+    status = response.status;
+    const snapshot = parsePlayback(await response.json());
+    if (snapshot.guildId !== guildId) throw new PlaybackApiFailure(503, 'INVALID_RESPONSE');
+    trace?.finish('ok', { ...snapshot, status });
+    return snapshot;
+  } catch (cause: unknown) {
+    const abortReason = ['snapshot_timeout', 'superseded', 'effect_cleanup'].includes(
+      signal.reason as string,
+    )
+      ? (signal.reason as 'snapshot_timeout' | 'superseded' | 'effect_cleanup')
+      : 'aborted';
+    trace?.finish(
+      signal.aborted
+        ? abortReason
+        : cause instanceof PlaybackApiFailure
+          ? cause.code === 'INVALID_RESPONSE'
+            ? 'invalid_response'
+            : 'http_error'
+          : 'transport_or_body',
+      { guildId, status: cause instanceof PlaybackApiFailure ? cause.status : status },
+    );
+    throw cause;
+  }
 }
 export async function startPlayback(
   guildId: string,
@@ -476,3 +506,90 @@ export const playbackError = (code: string): string =>
     DISCORD_UNAVAILABLE: 'Discord временно недоступен. Попробуйте позже.',
     AUTH_REQUIRED: 'Срок входа истёк. Войдите снова.',
   })[code] ?? 'Не удалось выполнить запрос. Обновите состояние и попробуйте снова.';
+
+export type ConnectReason = 'initial' | 'retry' | 'command_recovery';
+type Reason =
+  | ConnectReason
+  | 'ok'
+  | 'http_error'
+  | 'invalid_response'
+  | 'transport_or_body'
+  | 'aborted'
+  | 'snapshot_timeout'
+  | 'superseded'
+  | 'effect_cleanup'
+  | 'stream_error'
+  | 'invalid_event'
+  | 'runtime_changed'
+  | 'snapshot_failed'
+  | 'resync';
+interface Fields {
+  readonly reason?: Reason | undefined;
+  readonly status?: number | undefined;
+  readonly runtimeId?: string | undefined;
+  readonly guildId?: string | undefined;
+  readonly sessionId?: string | null | undefined;
+  readonly currentItemId?: string | null | undefined;
+  readonly revision?: number | undefined;
+}
+type Event =
+  'snapshot.start' | 'snapshot.end' | 'sse.start' | 'sse.open' | 'sse.snapshot' | 'sse.close';
+let pageId: string | undefined;
+
+/** Opt-in per tab; no storage reads during rendering and no response bodies in logs. */
+export function browserTrace(kind: 'snapshot' | 'sse', reason: ConnectReason = 'initial') {
+  try {
+    if (typeof window === 'undefined' || window.sessionStorage.getItem('dm.diagnostics') !== '1')
+      return;
+    pageId ??= crypto.randomUUID();
+    const runId = pageId;
+    const id = crypto.randomUUID();
+    const started = performance.now();
+    let ended = false;
+    const emit = (event: Event, fields: Fields = {}) => {
+      try {
+        const record: Record<string, string | number> = {
+          schema: 1,
+          origin: 'browser',
+          runId,
+          timestamp: new Date().toISOString(),
+          requestId: id,
+          event,
+          durationMs: Math.round((performance.now() - started) * 10) / 10,
+        };
+        for (const key of ['runtimeId', 'guildId', 'sessionId', 'currentItemId'] as const) {
+          const value = fields[key];
+          if (typeof value === 'string' && /^[a-f0-9-]{1,64}$/i.test(value))
+            record[key === 'currentItemId' ? 'itemId' : key] = value;
+        }
+        for (const key of ['status', 'revision'] as const) {
+          const value = fields[key];
+          if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+            record[key] = value;
+        }
+        if (
+          fields.reason &&
+          new Set(
+            'initial retry command_recovery ok http_error invalid_response transport_or_body aborted snapshot_timeout superseded effect_cleanup stream_error invalid_event runtime_changed snapshot_failed resync'.split(
+              ' ',
+            ),
+          ).has(fields.reason)
+        )
+          record.reason = fields.reason;
+        console.info('[music-diagnostic] ' + JSON.stringify(record));
+      } catch {
+        /* Logging does not own the request or stream. */
+      }
+    };
+    const finish = (reason: Reason, fields: Fields = {}) => {
+      if (ended) return;
+      ended = true;
+      emit(kind === 'snapshot' ? 'snapshot.end' : 'sse.close', { ...fields, reason });
+    };
+    emit(kind === 'snapshot' ? 'snapshot.start' : 'sse.start', { reason });
+    return { id, emit, finish };
+  } catch {
+    return; /* Blocked storage also disables diagnostics. */
+  }
+}
+export type BrowserTrace = ReturnType<typeof browserTrace>;

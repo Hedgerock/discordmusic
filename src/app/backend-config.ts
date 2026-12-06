@@ -13,6 +13,7 @@ export interface BackendConfig {
   readonly apiKey?: string;
   readonly port: number;
   readonly auth?: WebAuthConfig;
+  readonly diagnostics?: boolean;
 }
 export function readBackendConfig(environment: NodeJS.ProcessEnv): BackendConfig {
   const token = environment.DISCORD_TOKEN?.trim();
@@ -31,6 +32,9 @@ export function readBackendConfig(environment: NodeJS.ProcessEnv): BackendConfig
     throw new BackendFailure('configuration: SERVER_PORT must be between 0 and 65535');
   const apiKey = environment.AUDIUS_API_KEY?.trim();
   const auth = readWebAuthConfig(environment);
+  const diagnostics = environment.MUSIC_DIAGNOSTICS?.trim();
+  if (diagnostics && diagnostics !== '0' && diagnostics !== '1')
+    throw new BackendFailure('configuration: MUSIC_DIAGNOSTICS must be 0 or 1');
   return {
     token,
     guilds: [{ guildId, textChannelId }],
@@ -38,6 +42,7 @@ export function readBackendConfig(environment: NodeJS.ProcessEnv): BackendConfig
     port: Number(portText),
     ...(apiKey ? { apiKey } : {}),
     ...(auth ? { auth } : {}),
+    ...(diagnostics === '1' ? { diagnostics: true } : {}),
   };
 }
 export function readId(

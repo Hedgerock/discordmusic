@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  browserTrace,
   applyPosition,
   changeQueue,
   setPlaybackPaused,
@@ -47,7 +48,73 @@ const playing = {
 };
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 describe('browser playback contract and ordering', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it.each(['ok', 'transport_or_body', 'snapshot_timeout'] as const)(
+    'should_correlate_snapshot_without_private_data_when_diagnostic_outcome_is_%s',
+    async (outcome) => {
+      //given
+      vi.stubGlobal('window', { sessionStorage: { getItem: () => '1' } });
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const abort = new AbortController();
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
+        if (outcome === 'transport_or_body') throw new TypeError('private-cookie');
+        if (outcome === 'snapshot_timeout') {
+          abort.abort('snapshot_timeout');
+          throw new Error('private-token');
+        }
+        return response(playing);
+      });
+      vi.stubGlobal('fetch', fetcher);
+      //when
+      if (outcome === 'ok')
+        await readPlayback(sessionRequest.guildId, abort.signal, 'command_recovery');
+      else
+        await expect(readPlayback(sessionRequest.guildId, abort.signal)).rejects.toBeInstanceOf(
+          Error,
+        );
+      //then
+      const records = info.mock.calls.map(([line]) =>
+        JSON.parse(String(line).replace('[music-diagnostic] ', '')),
+      );
+      const header = (fetcher.mock.calls[0]![1]!.headers as Record<string, string>)[
+        'X-Music-Trace'
+      ];
+      expect(records).toHaveLength(2);
+      expect(records[0]).toMatchObject({ requestId: header, event: 'snapshot.start' });
+      expect(records[1]).toMatchObject({
+        requestId: header,
+        event: 'snapshot.end',
+        reason: outcome,
+      });
+      expect(JSON.stringify(records)).not.toMatch(/private|attribution|title|csrf|Cookie/);
+    },
+  );
+  it.each(['disabled', 'blocked'] as const)(
+    'should_preserve_requests_when_browser_diagnostics_are_%s',
+    async (setting) => {
+      //given
+      vi.stubGlobal('window', {
+        sessionStorage: {
+          getItem: () => {
+            if (setting === 'blocked') throw new Error();
+            return null;
+          },
+        },
+      });
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(playing));
+      vi.stubGlobal('fetch', fetcher);
+      //when
+      await readPlayback(sessionRequest.guildId, new AbortController().signal);
+      //then
+      expect(fetcher.mock.calls[0]![1]!.headers).toBeUndefined();
+      expect(info).not.toHaveBeenCalled();
+      expect(browserTrace('sse')).toBeUndefined();
+    },
+  );
   it('should_apply_clock_only_to_current_playing_revision_when_frames_are_reordered', () => {
     //given
     const current = parsePlayback({ ...playing, positionMs: 4_000 });

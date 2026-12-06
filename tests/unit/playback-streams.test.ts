@@ -1,3 +1,4 @@
+import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +20,83 @@ function signedIn() {
 }
 describe('bounded playback observers', () => {
   afterEach(() => vi.useRealTimers());
+  it.each([
+    'response_closed',
+    'request_aborted',
+    'context_aborted',
+    'session_revoked',
+    'server_shutdown',
+    'backpressure_timeout',
+    'read_failed',
+  ] as const)(
+    'should_report_close_once_and_release_resources_when_reason_is_%s',
+    async (reason) => {
+      //given
+      vi.useFakeTimers();
+      const { store, created } = signedIn();
+      const playback = createWebPlayback();
+      const snapshot = playback.sessions.read(sessionRequest.guildId)!;
+      const records: Record<string, unknown>[] = [];
+      const unsubscribe = vi.fn();
+      const streams = new PlaybackStreams({
+        subscribe: () => unsubscribe,
+        checkIntervalMs: 100000,
+        heartbeatMs: 100000,
+        ...(reason === 'read_failed'
+          ? {
+              position: () => {
+                throw new Error('private-position');
+              },
+            }
+          : {}),
+      });
+      const request = new EventEmitter();
+      const response = Object.assign(new EventEmitter(), {
+        destroyed: false,
+        writeHead: vi.fn(),
+        flushHeaders: vi.fn(),
+        write: vi.fn(() => reason !== 'backpressure_timeout'),
+        end: vi.fn(),
+        destroy: vi.fn(),
+      });
+      const abort = new AbortController();
+      //when
+      await streams.open(
+        request as IncomingMessage,
+        response as unknown as ServerResponse,
+        sessionRequest.guildId,
+        {
+          session: created.session,
+          signal: abort.signal,
+          assertCurrent: () => {},
+          read: async () => snapshot,
+          trace: new DiagnosticLog((line) => records.push(JSON.parse(line))).scope({
+            requestId: 'abc',
+          }),
+        },
+      );
+      if (reason === 'response_closed') response.emit('close');
+      else if (reason === 'request_aborted') request.emit('aborted');
+      else if (reason === 'context_aborted') abort.abort();
+      else if (reason === 'session_revoked') streams.revoke(created.session.key);
+      else if (reason === 'server_shutdown') streams.close();
+      else await vi.advanceTimersByTimeAsync(5000);
+      streams.close();
+      //then
+      expect(records.filter((record) => record.event === 'sse.close')).toMatchObject([
+        { reason, opened: true, requestId: 'abc' },
+      ]);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(
+        response.listenerCount('drain') +
+          response.listenerCount('close') +
+          request.listenerCount('aborted'),
+      ).toBe(0);
+      if (reason === 'backpressure_timeout') expect(response.destroy).toHaveBeenCalledOnce();
+      store.close();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
   it('should_reject_oversized_initial_snapshot_before_headers_and_release_subscription', async () => {
     //given
     const { store, created } = signedIn();

@@ -1,3 +1,5 @@
+import { requestTrace } from '../diagnostics/http-diagnostics.js';
+import type { DiagnosticTrace } from '../diagnostics/diagnostic-log.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WebAuthConfig } from '../../app/web-auth-config.js';
 import type { UserDirectoryPort } from '../../core/port/user-directory-port.js';
@@ -123,6 +125,7 @@ export class WebAuthRoutes {
   private async invoke<T>(
     job: (signal: AbortSignal) => Promise<T>,
     parent: AbortSignal,
+    trace?: DiagnosticTrace,
   ): Promise<T> {
     if (this.operations.size >= (this.options?.maxInFlight ?? 32))
       throw new AuthFailure('AUTH_CAPACITY', 503);
@@ -146,7 +149,10 @@ export class WebAuthRoutes {
     this.operations.set(controller, operation);
     // Keep the slot until the actual operation settles, including after a timeout.
     void operation.finally(() => this.operations.delete(controller)).catch(() => {});
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => {
+      trace?.emit('operation.timeout');
+      controller.abort();
+    }, 20_000);
     try {
       if (signal.aborted) onAbort();
       return await Promise.race([operation, abort]);
@@ -297,7 +303,7 @@ export class WebAuthRoutes {
           )
             throw new AuthFailure('AUTH_FORBIDDEN', 403);
         },
-        invoke: (job, parent) => this.invoke(job, parent),
+        invoke: (job, parent) => this.invoke(job, parent, requestTrace(request)),
       });
       return;
     }

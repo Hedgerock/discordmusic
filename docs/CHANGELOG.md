@@ -2,11 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Opt-in correlated startup and HTTP/SSE diagnostics measure preparation stages, first input and Opus readiness, and cleanup. Browser attempt IDs pass through the existing proxy; records distinguish cancellation and stream closure without logging private headers, media URLs, or response bodies.
+
 ### Changed
 
 - Selecting the next or previous track from pause now starts the selected track after preparation. Successful navigation cancels the old pause deadline; rejected navigation and future-queue editing retain pause.
 
 ### Fixed
+
+- Discord readiness now handles shard re-identification as well as resumed sessions and keeps admission closed while another shard is recovering. Cancelled playback still requires an explicit new start; invalidated sessions retain their restart requirement.
+- Opt-in diagnostics expose readiness inputs and gateway transitions and split FFmpeg setup, resource creation, and the play gate. Parent cancellation before playback is classified as an aborted startup.
 
 - Audio integration tests prepare the real analysis worker before exercising successful coverage, capture live state at native packet consumption, and report early adapter failures directly. Local test budgets now follow the existing phase limits, and cleanup always closes the analysis pool; runtime limits, test parallelism, and coverage thresholds are unchanged.
 

@@ -35,30 +35,30 @@ npm ci
 
 ## Команды
 
-| Команда | Назначение |
-| --- | --- |
-| `npm run setup:ffmpeg` | Явная установка закреплённого FFmpeg 9.1 в локальный `tools/ffmpeg/` для музыкального пилота Windows x64 |
-| `npm run music:smoke` | Сборка и отдельный полный музыкальный прогон Audius с временной атрибуцией |
-| `npm run build` | Последовательная сборка backend и Next.js |
-| `npm run build:server` | Сборка `src/` в `dist/` через TypeScript |
-| `npm run build:web` | Production-сборка workspace Next.js |
-| `npm run web:dev` | Локальная страница Next.js с rewrite к HTTP backend |
-| `npm run web:start` | Запуск заранее собранного frontend |
-| `npm run http:smoke` | Локальный HTTP-адаптер с неготовым probe, без подключения Discord |
-| `npm run server:start` | Постоянный Discord-клиент, реестр сеансов и HTTP health на loopback |
-| `npm run session:smoke` | Реальный полный трек и второй сеанс с остановкой на одном клиенте |
-| `npm run setup:web-tests` | Явная установка локального браузера Playwright |
-| `npm start` | Запуск собранной диагностической точки входа |
-| `npm run voice:smoke` | Сборка и отдельный одноразовый запуск в Discord с локальной `.env` |
-| `npm run typecheck` | Проверки типов backend, тестов, ядра и независимого frontend |
-| `npm run typecheck:server` | NodeNext-проверка backend и отдельная проверка ядра |
-| `npm run typecheck:web` | Проверка workspace с bundler resolution и React JSX |
-| `npm run typecheck:core` | Проверка ядра без глобальных типов Node.js и тестового раннера |
-| `npm run lint` | Проверка ESLint без допустимых предупреждений |
-| `npm run format:check` | Проверка форматирования кода и конфигурации |
-| `npm run format` | Применение форматирования кода и конфигурации |
-| `npm test` | Сборка backend и тесты Vitest, включая отдельную production-сборку frontend и Chromium |
-| `npm run check` | Последовательное выполнение проверки форматирования, линтера, типов, сборки и тестов |
+| Команда                    | Назначение                                                                                               |
+| -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `npm run setup:ffmpeg`     | Явная установка закреплённого FFmpeg 9.1 в локальный `tools/ffmpeg/` для музыкального пилота Windows x64 |
+| `npm run music:smoke`      | Сборка и отдельный полный музыкальный прогон Audius с временной атрибуцией                               |
+| `npm run build`            | Последовательная сборка backend и Next.js                                                                |
+| `npm run build:server`     | Сборка `src/` в `dist/` через TypeScript                                                                 |
+| `npm run build:web`        | Production-сборка workspace Next.js                                                                      |
+| `npm run web:dev`          | Локальная страница Next.js с rewrite к HTTP backend                                                      |
+| `npm run web:start`        | Запуск заранее собранного frontend                                                                       |
+| `npm run http:smoke`       | Локальный HTTP-адаптер с неготовым probe, без подключения Discord                                        |
+| `npm run server:start`     | Постоянный Discord-клиент, реестр сеансов и HTTP health на loopback                                      |
+| `npm run session:smoke`    | Реальный полный трек и второй сеанс с остановкой на одном клиенте                                        |
+| `npm run setup:web-tests`  | Явная установка локального браузера Playwright                                                           |
+| `npm start`                | Запуск собранной диагностической точки входа                                                             |
+| `npm run voice:smoke`      | Сборка и отдельный одноразовый запуск в Discord с локальной `.env`                                       |
+| `npm run typecheck`        | Проверки типов backend, тестов, ядра и независимого frontend                                             |
+| `npm run typecheck:server` | NodeNext-проверка backend и отдельная проверка ядра                                                      |
+| `npm run typecheck:web`    | Проверка workspace с bundler resolution и React JSX                                                      |
+| `npm run typecheck:core`   | Проверка ядра без глобальных типов Node.js и тестового раннера                                           |
+| `npm run lint`             | Проверка ESLint без допустимых предупреждений                                                            |
+| `npm run format:check`     | Проверка форматирования кода и конфигурации                                                              |
+| `npm run format`           | Применение форматирования кода и конфигурации                                                            |
+| `npm test`                 | Сборка backend и тесты Vitest, включая отдельную production-сборку frontend и Chromium                   |
+| `npm run check`            | Последовательное выполнение проверки форматирования, линтера, типов, сборки и тестов                     |
 
 При отказе одного шага `check` последующие шаги не запускаются.
 Команда `check` не изменяет исходники.
@@ -172,3 +172,9 @@ Markdown-документы проверяются по [правилам раз
 ## Связанное решение
 
 - [ADR-0001: Среда разработки и проверка проекта](decisions/records/ADR-0001-development-toolchain.md).
+
+## Диагностика запуска
+
+`MUSIC_DIAGNOSTICS=1` включает ограниченные JSON-записи постоянного backend.
+Настройка вкладки и сравнение первого и повторного запуска описаны в [процедуре](testing/startup-diagnostics-testing.md).
+По умолчанию диагностические заголовки, параметр SSE и записи отсутствуют.

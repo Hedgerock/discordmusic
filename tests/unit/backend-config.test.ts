@@ -6,6 +6,21 @@ const environment = {
   DISCORD_TEXT_CHANNEL_ID: '345678901234567890',
 };
 describe('persistent backend configuration', () => {
+  it.each(['', '0', '1'])(
+    'should_enable_diagnostics_only_when_flag_is_one_and_value_is_%s',
+    (MUSIC_DIAGNOSTICS) => {
+      //given & when
+      const result = readBackendConfig({ ...environment, MUSIC_DIAGNOSTICS });
+      //then
+      expect(result.diagnostics ?? false).toBe(MUSIC_DIAGNOSTICS === '1');
+    },
+  );
+  it('should_reject_invalid_diagnostic_setting_without_echoing_value', () => {
+    //given & when & then
+    expect(() => readBackendConfig({ ...environment, MUSIC_DIAGNOSTICS: 'private-value' })).toThrow(
+      'MUSIC_DIAGNOSTICS must be 0 or 1',
+    );
+  });
   it('should_use_fixed_text_channel_and_local_port_when_only_runtime_settings_are_present', () => {
     //given & when
     const result = readBackendConfig(environment);
