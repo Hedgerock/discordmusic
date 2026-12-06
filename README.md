@@ -7,18 +7,19 @@ A Discord bot project for shared music listening in voice channels on public and
 The primary interface is a Next.js web panel backed by a persistent Node.js Discord service.
 Playback currently uses one approved Audius track: Purrple Cat — “Secret of the Forest”. Repeated queue entries have separate occurrence IDs.
 
-| Capability                                            | State                                                             |
-| ----------------------------------------------------- | ----------------------------------------------------------------- |
-| Discord OAuth and server/channel selection            | Implemented; live verification recorded                           |
-| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                           |
-| Per-server queue, history, next/previous, and reorder | Implemented; complete queue navigation acceptance remains pending |
-| Tunnel, ordinary spectrum, and color controls         | Implemented; live renderer acceptance remains pending             |
-| Search, saved playlists, seeking, and mini-window     | Planned                                                           |
+| Capability                                            | State                                                          |
+| ----------------------------------------------------- | -------------------------------------------------------------- |
+| Discord OAuth and server/channel selection            | Implemented; live verification recorded                        |
+| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                        |
+| Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending  |
+| Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                        |
+| YouTube and Spotify playlist links                    | Planned; source access and audio playback require verification |
+| Search, saved playlists, seeking, and mini-window     | Planned                                                        |
 
 Automated HTTP/browser tests use substitute services; local FFmpeg tests exercise real audio conversion.
 Live observations and their limits are recorded in the [music](docs/testing/results/2026-12-02-audius-live-smoke.md), [runtime](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md), and [OAuth](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) reports (Russian).
 
-The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-acceptance.md) and [queue review](docs/testing/results/2026-12-04-web-queue-precommit-review.md) distinguish passed checks from open scenarios.
+The [web playback acceptance](docs/testing/results/2026-12-03-web-playback-acceptance.md), [queue review](docs/testing/results/2026-12-04-web-queue-precommit-review.md), [navigation acceptance](docs/testing/results/2026-12-05-manual-navigation-acceptance.md), and [renderer acceptance](docs/testing/results/2026-12-05-visualization-ui-acceptance.md) distinguish passed checks from open scenarios.
 The [player design](docs/design/player-experience.md) defines the tunnel as the primary view and retains the ordinary player as an alternative.
 
 Audio analysis is connected to backend sessions through one bounded shared pool. Authorized `visualization` events use the existing playback SSE subscription.
@@ -26,18 +27,18 @@ The page consumes these features through the same subscription: a WebGL2 tunnel 
 Local view/color settings preserve music, while pause, reduced motion, hidden tabs, and stale data suspend animation.
 See the [renderer architecture](docs/architecture/visualization-client.md), [live renderer procedure](docs/testing/visualization-ui-testing.md), and [accepted server-stage results](docs/testing/results/2026-12-05-visualization-sse-acceptance.md) (Russian).
 
-## Planned capabilities
+## First release target
 
-- Sign in with Discord and control playback from a dedicated web page.
-- Select an available server and voice channel through the interface.
-- Find and select tracks from a permitted catalog as source support expands.
-- Play tracks sequentially with a separate queue for each server.
-- Pause, resume, skip, and stop playback.
-- Save playlists and add them to the playback queue.
-- Configure server-specific behavior.
+The first release focuses on the existing web player, playlist links from YouTube and Spotify, and shared control by participants in the same Discord voice channel.
+These integrations are planned; the current audio source remains the single approved Audius track.
 
-YouTube and Spotify integrations require separate investigation of available APIs,
-playback options, access conditions, and service limitations.
+Source feasibility comes first: reading playlist metadata does not provide an audio stream for Discord.
+New Spotify development-mode apps have restricted playlist access and a small authorized-user allowance.
+Provider support and playback conditions must be verified before implementation is presented as complete.
+
+The delivery order is source verification, playlist import into the existing queue, two-account shared-room acceptance, and a deployed beta.
+General catalog search, a saved-playlist editor, seeking, and the mini-window follow the first beta.
+The [release plan](docs/roadmap/first-release.md) and [ADR-0018](docs/decisions/records/ADR-0018-link-playlist-release-scope.md) record the scope and outstanding source checks (Russian).
 
 ## Development requirements
 
@@ -109,7 +110,7 @@ npm.cmd run server:start
 ```
 
 `/api/health` returns `200` while the Discord runtime is ready and `503` while unavailable.
-The existing page can display this readiness. Playback routes and buttons are not implemented yet.
+The page displays this readiness and provides playback controls after Discord sign-in and access verification.
 Ctrl+C requests session cleanup and closes the HTTP server and Discord client.
 
 The explicit two-session diagnostic uses the same client for a complete track and a second playback stopped after three seconds.
@@ -150,17 +151,21 @@ Use access refresh after moving voice channels in Discord; a failed channel list
 
 Select a server and voice channel, join that channel in Discord, and use the play, pause/resume, and stop controls.
 The page shows preparation, playback, cleanup, connection status, and the bot's last confirmed audio position.
+
 Pause retains the current track and voice connection. A continuous pause is limited to ten minutes; source or permission failures may end it earlier.
 The position bar is read-only. Use the add control to append occurrences, next/previous to navigate, and row controls to remove or reorder upcoming items.
 A pointer drag previews placement; keyboard move uses arrows/Home/End, Enter to confirm, and Escape to cancel. The confirmed server order is shared across tabs.
-Tracks advance in one voice connection. A transition made while paused sends no new music until explicit resume; it does not reset the continuous pause deadline.
+
+Tracks advance in one voice connection. Manual next/previous starts the selected track, including from pause; adding upcoming items preserves the current pause.
 Stop clears upcoming items; failure retains unplayed items for display. History is held in memory, with at most 50 upcoming and 20 prior occurrences.
 Seeking, saved playlists, and a mini-player remain planned.
 The [queue acceptance procedure](docs/testing/playback-queue-testing.md) (Russian) defines the pending live scenarios.
+
 Current Google Chrome and Microsoft Edge are the primary browser targets.
 Closing the page or signing out preserves music.
 The [pause and position procedure](docs/testing/player-pause-testing.md) (Russian) defines live acceptance.
 The [web playback procedure](docs/testing/web-playback-testing.md) (Russian) describes manual acceptance.
+
 Without OAuth settings, backend health and existing smoke commands remain available; sign-in reports unavailable.
 The [OAuth test guide](docs/testing/discord-oauth-testing.md) (Russian) defines setup and live acceptance.
 
