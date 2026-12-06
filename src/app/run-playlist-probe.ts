@@ -2,6 +2,11 @@ import { searchAudiusCandidates } from "@discordmusic/adapters/catalog/audius-ca
 import type { AudiusCandidate } from "@discordmusic/adapters/catalog/audius-candidates.js";
 import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
 import {
+    assessAndRankCandidates,
+    probeSearchPlan,
+} from "@discordmusic/adapters/catalog/probe-search.js";
+import type { AssessedAudiusCandidate } from "@discordmusic/adapters/catalog/probe-search.js";
+import {
     playlistProbeLimit,
     readYoutubeProbe,
     youtubePlaylistId,
@@ -14,7 +19,16 @@ export interface PlaylistProbeItem extends YoutubeProbeItem {
         | "candidates_found"
         | "no_candidates"
         | "source_error";
-    readonly candidates: readonly AudiusCandidate[];
+    readonly artistHint: string | null;
+    readonly searches: readonly {
+        query: string;
+        status: "ok" | "error";
+        candidateCount?: number;
+        reason?: string;
+    }[];
+    readonly candidateCount: number;
+    readonly candidatesTruncated: boolean;
+    readonly candidates: readonly AssessedAudiusCandidate[];
     readonly reason?: string;
 }
 
@@ -45,51 +59,105 @@ export async function runPlaylistProbe(
             signal.throwIfAborted();
             const index = cursor++;
             const item = playlist.items[index]!;
+            const plan = probeSearchPlan(item.title, item.channel);
+            const searches: {
+                query: string;
+                status: "ok" | "error";
+                candidateCount?: number;
+                reason?: string;
+            }[] = [];
+            const candidates = new Map<string, AudiusCandidate>();
 
             if (!item.available) {
                 results[index] = {
                     ...item,
                     status: "unavailable_video",
+                    artistHint: plan.artistHint,
+                    searches: [],
+                    candidateCount: 0,
+                    candidatesTruncated: false,
                     candidates: [],
                 };
 
                 continue;
             }
 
-            try {
-                const candidates = await searchAudiusCandidates(
-                    item.title,
-                    environment.AUDIUS_API_KEY?.trim(),
-                    signal,
-                    fetcher,
-                );
+            const expected = {
+                title: item.title,
+                artist: plan.artistHint,
+                durationSeconds: item.durationSeconds,
+            };
+            let ranked: readonly AssessedAudiusCandidate[] = [];
+            let reason: string | undefined;
 
-                results[index] = {
-                    ...item,
-                    status: candidates.length
-                        ? "candidates_found"
-                        : "no_candidates",
-                    candidates,
-                };
-            } catch (cause: unknown) {
-                signal.throwIfAborted();
-                results[index] = {
-                    ...item,
-                    status: "source_error",
-                    candidates: [],
-                    reason:
+            for (const query of plan.queries) {
+                try {
+                    const found = await searchAudiusCandidates(
+                        query,
+                        environment.AUDIUS_API_KEY?.trim(),
+                        signal,
+                        fetcher,
+                    );
+
+                    searches.push({
+                        query,
+                        status: "ok",
+                        candidateCount: found.length,
+                    });
+
+                    for (const candidate of found) {
+                        if (!candidates.has(candidate.id)) {
+                            candidates.set(candidate.id, candidate);
+                        }
+                    }
+
+                    ranked = assessAndRankCandidates(expected, [
+                        ...candidates.values(),
+                    ]);
+
+                    if (
+                        ranked.some(
+                            (candidate) =>
+                                candidate.assessment.status ===
+                                    "metadata_aligned" &&
+                                candidate.apiStreamable,
+                        )
+                    ) {
+                        break;
+                    }
+                } catch (cause: unknown) {
+                    signal.throwIfAborted();
+                    reason =
                         cause instanceof PlaylistProbeFailure
                             ? cause.code
-                            : "AUDIUS_REQUEST_FAILED",
-                };
+                            : "AUDIUS_REQUEST_FAILED";
+                    searches.push({ query, status: "error", reason });
+
+                    break;
+                }
             }
+
+            results[index] = {
+                ...item,
+                artistHint: plan.artistHint,
+                searches,
+                status: reason
+                    ? "source_error"
+                    : candidates.size
+                      ? "candidates_found"
+                      : "no_candidates",
+                candidateCount: candidates.size,
+                candidatesTruncated: candidates.size > 5,
+                candidates: ranked.slice(0, 5),
+                ...(reason ? { reason } : {}),
+            };
         }
     };
 
     await Promise.all([inspect(), inspect()]);
 
     return {
-        schema: 1,
+        schema: 2,
         provider: "youtube",
         playlistId,
         limit: playlistProbeLimit,

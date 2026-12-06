@@ -13,6 +13,40 @@ export interface YoutubeProbeItem {
     readonly title: string;
     readonly channel: string | null;
     readonly available: boolean;
+    readonly durationSeconds: number | null;
+}
+
+export function youtubeDurationSeconds(value: unknown): number | null {
+    if (typeof value !== "string" || value.length > 128) {
+        return null;
+    }
+
+    const match = value.match(
+        /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/u,
+    );
+
+    if (!match || !match.slice(1).some((part) => part !== undefined)) {
+        return null;
+    }
+
+    if (
+        value.includes("T") &&
+        !match.slice(2).some((part) => part !== undefined)
+    ) {
+        return null;
+    }
+
+    const seconds =
+        Number(match[1] ?? 0) * 86400 +
+        Number(match[2] ?? 0) * 3600 +
+        Number(match[3] ?? 0) * 60 +
+        Number(match[4] ?? 0);
+
+    return Number.isFinite(seconds) &&
+        seconds > 0 &&
+        seconds <= Number.MAX_SAFE_INTEGER
+        ? seconds
+        : null;
 }
 
 export function youtubePlaylistId(value: string): string {
@@ -98,7 +132,10 @@ export async function readYoutubeProbe(
         };
     });
     const ids = [...new Set(entries.flatMap((item) => item.videoId ?? []))];
-    const videos = new Map<string, { title: string; channel: string }>();
+    const videos = new Map<
+        string,
+        { title: string; channel: string; durationSeconds: number | null }
+    >();
 
     if (ids.length) {
         const videoUrl = new URL(
@@ -106,10 +143,10 @@ export async function readYoutubeProbe(
         );
 
         videoUrl.search = new URLSearchParams({
-            part: "snippet,status",
+            part: "snippet,status,contentDetails",
             id: ids.join(","),
             key: apiKey,
-            fields: "items(id,snippet(title,channelTitle),status(privacyStatus,uploadStatus))",
+            fields: "items(id,snippet(title,channelTitle),status(privacyStatus,uploadStatus),contentDetails(duration))",
         }).toString();
         const response = record(
             await probeJson(videoUrl, "YOUTUBE", signal, fetcher),
@@ -139,6 +176,11 @@ export async function readYoutubeProbe(
                 videos.set(id, {
                     title: text(snippet.title),
                     channel: text(snippet.channelTitle),
+                    durationSeconds: youtubeDurationSeconds(
+                        video.contentDetails === undefined
+                            ? undefined
+                            : record(video.contentDetails).duration,
+                    ),
                 });
             }
         }
@@ -153,6 +195,7 @@ export async function readYoutubeProbe(
                 title: video?.title ?? item.title,
                 channel: video?.channel ?? null,
                 available: Boolean(video),
+                durationSeconds: video?.durationSeconds ?? null,
             };
         }),
         hasMore:

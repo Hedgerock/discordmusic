@@ -62,6 +62,15 @@ Spotify access and queue import remain pending. See the [probe guide](docs/testi
 The [live metadata acceptance](docs/testing/results/2026-12-06-playlist-probe-acceptance.md) records five inspected YouTube items, candidates for two items, and no confirmed recording matches in the submitted sample.
 This verifies the metadata probe; new-track audio playback and catalog coverage remain unverified.
 
+Schema 2 adds YouTube duration, a Topic-channel artist hint, bounded fallback search, and ranked metadata assessments.
+Every candidate still requires review, including `metadata_aligned`; the probe never selects or plays a recording automatically.
+Up to two searches per item are allowed, with at most two active searches and five displayed candidates per item.
+See [ADR-0020](docs/decisions/records/ADR-0020-recording-metadata-assessment.md) and the [comparison procedure](docs/testing/playlist-source-probe-testing.md#ручное-сравнение-версии-2) (Russian).
+
+The [schema 2 live acceptance](docs/testing/results/2026-12-06-recording-metadata-live-review.md) covers nine candidates with metadata differences and a separate known-track control that returned `metadata_aligned`.
+Both probes exited successfully; full checks and the build were confirmed.
+This accepts metadata assessment only. Playback through a playlist mapping, new audio sources, and Spotify remain pending.
+
 ## Development requirements
 
 - Node.js 24.23.0 or a newer release within Node.js 24.
