@@ -1,565 +1,836 @@
-'use client';
+"use client";
 
-import QueuePanel from './queue-panel';
-import VisualizationPanel from './visualization-panel';
-import { VisualizationFeed } from '../lib/visualization';
-import { useEffect, useRef, useState } from 'react';
-import type { BrowserSession } from '../lib/auth';
+import { useEffect, useRef, useState } from "react";
+
+import QueuePanel from "@discordmusic/web/app/queue-panel";
+import VisualizationPanel from "@discordmusic/web/app/visualization-panel";
+import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
+import type { BrowserSession } from "@discordmusic/web/lib/auth";
 import {
-  browserTrace,
-  changeQueue,
-  applyPosition,
-  formatPlaybackTime,
-  setPlaybackPaused,
-  newerPlayback,
-  parsePlayback,
-  playbackError,
-  PlaybackApiFailure,
-  readCatalog,
-  readPlayback,
-  startPlayback,
-  stopPlayback,
-} from '../lib/playback';
+    applyPosition,
+    browserTrace,
+    changeQueue,
+    formatPlaybackTime,
+    newerPlayback,
+    parsePlayback,
+    PlaybackApiFailure,
+    playbackError,
+    readCatalog,
+    readPlayback,
+    setPlaybackPaused,
+    startPlayback,
+    stopPlayback,
+} from "@discordmusic/web/lib/playback";
 import type {
-  BrowserPlayback,
-  BrowserTrack,
-  PlaybackState,
-  QueueOperation,
-  BrowserTrace,
-  ConnectReason,
-} from '../lib/playback';
+    BrowserPlayback,
+    BrowserTrace,
+    BrowserTrack,
+    ConnectReason,
+    PlaybackState,
+    QueueOperation,
+} from "@discordmusic/web/lib/playback";
 
-const uncertain = 'Ответ команды не получен. Повторная отправка не выполняется.';
-const recovered = 'Состояние обновлено после потери ответа. Повторная команда не отправлялась.';
+const uncertain =
+    "Ответ команды не получен. Повторная отправка не выполняется.";
+const recovered =
+    "Состояние обновлено после потери ответа. Повторная команда не отправлялась.";
 const labels: Record<PlaybackState, string> = {
-  idle: 'Музыка пока не играет',
-  starting: 'Готовим трек к воспроизведению…',
-  playing: 'Трек воспроизводится',
-  paused: 'Воспроизведение на паузе',
-  transitioning: 'Готовим следующий трек…',
-  stopping: 'Останавливаем и освобождаем ресурсы…',
-  completed: 'Трек завершён',
-  stopped: 'Воспроизведение остановлено',
-  failed: 'Сеанс завершился с ошибкой',
+    idle: "Музыка пока не играет",
+    starting: "Готовим трек к воспроизведению…",
+    playing: "Трек воспроизводится",
+    paused: "Воспроизведение на паузе",
+    transitioning: "Готовим следующий трек…",
+    stopping: "Останавливаем и освобождаем ресурсы…",
+    completed: "Трек завершён",
+    stopped: "Воспроизведение остановлено",
+    failed: "Сеанс завершился с ошибкой",
 };
+
 function ControlIcon({
-  kind,
+    kind,
 }: {
-  readonly kind: 'play' | 'pause' | 'stop' | 'previous' | 'next' | 'add';
+    readonly kind: "play" | "pause" | "stop" | "previous" | "next" | "add";
 }) {
-  return (
-    <svg
-      width="22"
-      height="22"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      focusable="false"
-      fill="currentColor"
-    >
-      {kind === 'previous' || kind === 'next' ? (
-        <>
-          <path d={kind === 'next' ? 'M5 5v14l10-7z' : 'M19 5v14L9 12z'} />
-          <rect x={kind === 'next' ? 17 : 4} y="5" width="3" height="14" />
-        </>
-      ) : kind === 'add' ? (
-        <path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" />
-      ) : kind === 'play' ? (
-        <path d="M8 5v14l11-7z" />
-      ) : kind === 'pause' ? (
-        <>
-          <rect x="6" y="5" width="4" height="14" rx="1" />
-          <rect x="14" y="5" width="4" height="14" rx="1" />
-        </>
-      ) : (
-        <rect x="5" y="5" width="14" height="14" rx="2" />
-      )}
-    </svg>
-  );
+    return (
+        <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+            fill="currentColor"
+        >
+            {kind === "previous" || kind === "next" ? (
+                <>
+                    <path
+                        d={kind === "next" ? "M5 5v14l10-7z" : "M19 5v14L9 12z"}
+                    />
+                    <rect
+                        x={kind === "next" ? 17 : 4}
+                        y="5"
+                        width="3"
+                        height="14"
+                    />
+                </>
+            ) : kind === "add" ? (
+                <path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z" />
+            ) : kind === "play" ? (
+                <path d="M8 5v14l11-7z" />
+            ) : kind === "pause" ? (
+                <>
+                    <rect x="6" y="5" width="4" height="14" rx="1" />
+                    <rect x="14" y="5" width="4" height="14" rx="1" />
+                </>
+            ) : (
+                <rect x="5" y="5" width="14" height="14" rx="2" />
+            )}
+        </svg>
+    );
 }
 export default function PlaybackPanel({
-  session,
-  guildId,
-  channelId,
-  onAuthRequired,
+    session,
+    guildId,
+    channelId,
+    onAuthRequired,
 }: {
-  readonly session: BrowserSession;
-  readonly guildId: string;
-  readonly channelId: string;
-  readonly onAuthRequired: () => void;
+    readonly session: BrowserSession;
+    readonly guildId: string;
+    readonly channelId: string;
+    readonly onAuthRequired: () => void;
 }) {
-  const [features] = useState(() => new VisualizationFeed());
-  const [snapshot, setSnapshot] = useState<BrowserPlayback | null>(null);
-  const [catalog, setCatalog] = useState<BrowserTrack | null>(null);
-  const [catalogFailed, setCatalogFailed] = useState(false);
-  const [connection, setConnection] = useState<'loading' | 'live' | 'offline'>('loading');
-  const [message, setMessage] = useState('');
-  const [pending, setPending] = useState(false);
-  const latest = useRef<BrowserPlayback | null>(null);
-  const auth = useRef(onAuthRequired);
-  const command = useRef<AbortController | null>(null);
-  const mounted = useRef(false);
-  const synchronize = useRef<() => Promise<void>>(async () => {});
-  const confirmQueue = useRef<
-    (origin: BrowserPlayback, revision: number, signal: AbortSignal) => Promise<boolean>
-  >(async () => false);
-  useEffect(() => {
-    auth.current = onAuthRequired;
-  }, [onAuthRequired]);
-  useEffect(() => {
-    mounted.current = true;
-    let active = true;
-    let generation = 0;
-    let source: EventSource | undefined;
-    let sourceTrace: BrowserTrace;
-    const closeSource = (reason: Parameters<NonNullable<BrowserTrace>['finish']>[0]) => {
-      sourceTrace?.finish(reason);
-      sourceTrace = undefined;
-      source?.close();
-    };
-    let reading: AbortController | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let confirmation: (() => void) | undefined;
-    confirmQueue.current = (origin, revision, signal) =>
-      new Promise<boolean>((resolve) => {
-        const ticket = generation;
-        const events = source;
-        const finish = (confirmed: boolean) => {
-          if (confirmation === check) confirmation = undefined;
-          signal.removeEventListener('abort', check);
-          resolve(confirmed);
+    const [features] = useState(() => new VisualizationFeed());
+
+    const [snapshot, setSnapshot] = useState<BrowserPlayback | null>(null);
+
+    const [catalog, setCatalog] = useState<BrowserTrack | null>(null);
+
+    const [catalogFailed, setCatalogFailed] = useState(false);
+
+    const [connection, setConnection] = useState<
+        "loading" | "live" | "offline"
+    >("loading");
+
+    const [message, setMessage] = useState("");
+
+    const [pending, setPending] = useState(false);
+
+    const latest = useRef<BrowserPlayback | null>(null);
+
+    const auth = useRef(onAuthRequired);
+
+    const command = useRef<AbortController | null>(null);
+
+    const mounted = useRef(false);
+
+    const synchronize = useRef<() => Promise<void>>(async () => {});
+
+    const confirmQueue = useRef<
+        (
+            origin: BrowserPlayback,
+            revision: number,
+            signal: AbortSignal,
+        ) => Promise<boolean>
+    >(async () => false);
+
+    useEffect(() => {
+        auth.current = onAuthRequired;
+    }, [onAuthRequired]);
+
+    useEffect(() => {
+        mounted.current = true;
+        let active = true;
+        let generation = 0;
+        let source: EventSource | undefined;
+        let sourceTrace: BrowserTrace;
+        const closeSource = (
+            reason: Parameters<NonNullable<BrowserTrace>["finish"]>[0],
+        ) => {
+            sourceTrace?.finish(reason);
+            sourceTrace = undefined;
+            source?.close();
         };
-        const check = () => {
-          const current = latest.current;
-          if (
-            !active ||
-            signal.aborted ||
-            ticket !== generation ||
-            !events ||
-            events !== source ||
-            events.readyState !== EventSource.OPEN ||
-            !current ||
-            current.runtimeId !== origin.runtimeId ||
-            current.guildId !== origin.guildId ||
-            current.sessionId !== origin.sessionId
-          )
-            finish(false);
-          else if (current.revision >= revision) finish(true);
-        };
-        confirmation = check;
-        signal.addEventListener('abort', check, { once: true });
-        check();
-      });
-    const catalogRequest = new AbortController();
-    const catalogDeadline = setTimeout(() => {
-      catalogRequest.abort();
-      if (active) setCatalogFailed(true);
-    }, 8_000);
-    void readCatalog(catalogRequest.signal)
-      .then((track) => {
-        if (active && !catalogRequest.signal.aborted) setCatalog(track);
-      })
-      .catch((cause: unknown) => {
-        if (active && !catalogRequest.signal.aborted) {
-          if (cause instanceof PlaybackApiFailure && cause.status === 401) auth.current();
-          else setCatalogFailed(true);
-        }
-      })
-      .finally(() => clearTimeout(catalogDeadline));
-    const reconnect = (
-      reason: 'stream_error' | 'invalid_event' | 'runtime_changed' | 'snapshot_failed',
-    ) => {
-      if (!active) return;
-      clearTimeout(retry);
-      closeSource(reason);
-      features.disconnect();
-      confirmation?.();
-      setConnection('offline');
-      retry = setTimeout(() => {
-        void connect('retry');
-      }, 2_000);
-    };
-    const connect = async (reason: ConnectReason = 'initial') => {
-      const ticket = ++generation;
-      features.disconnect();
-      clearTimeout(retry);
-      closeSource(reason === 'command_recovery' ? 'resync' : 'superseded');
-      confirmation?.();
-      reading?.abort('superseded');
-      reading = new AbortController();
-      const controller = reading;
-      const deadline = setTimeout(() => controller.abort('snapshot_timeout'), 8_000);
-      setConnection('loading');
-      try {
-        const initial = await readPlayback(guildId, controller.signal, reason);
-        if (!active || ticket !== generation || controller.signal.aborted) return;
-        latest.current = initial;
-        setSnapshot(initial);
-        features.bind(initial);
-        const trace = browserTrace('sse', reason);
-        sourceTrace = trace;
-        const events = new EventSource(
-          `/api/guilds/${guildId}/playback/events${trace ? '?diagnostic=' + trace.id : ''}`,
-        );
-        events.onopen = () => {
-          if (active && events === source) trace?.emit('sse.open');
-        };
-        source = events;
-        events.addEventListener('playback', (event: MessageEvent<string>) => {
-          if (!active || ticket !== generation || events !== source) return;
-          try {
-            const incoming = parsePlayback(JSON.parse(event.data) as unknown);
-            if (incoming.guildId !== guildId || incoming.runtimeId !== initial.runtimeId) {
-              reconnect('runtime_changed');
-              return;
+        let reading: AbortController | undefined;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let confirmation: (() => void) | undefined;
+
+        confirmQueue.current = (origin, revision, signal) =>
+            new Promise<boolean>((resolve) => {
+                const ticket = generation;
+                const events = source;
+                const finish = (confirmed: boolean) => {
+                    if (confirmation === check) {
+                        confirmation = undefined;
+                    }
+
+                    signal.removeEventListener("abort", check);
+                    resolve(confirmed);
+                };
+                const check = () => {
+                    const current = latest.current;
+
+                    if (
+                        !active ||
+                        signal.aborted ||
+                        ticket !== generation ||
+                        !events ||
+                        events !== source ||
+                        events.readyState !== EventSource.OPEN ||
+                        !current ||
+                        current.runtimeId !== origin.runtimeId ||
+                        current.guildId !== origin.guildId ||
+                        current.sessionId !== origin.sessionId
+                    ) {
+                        finish(false);
+                    } else if (current.revision >= revision) {
+                        finish(true);
+                    }
+                };
+
+                confirmation = check;
+                signal.addEventListener("abort", check, { once: true });
+                check();
+            });
+        const catalogRequest = new AbortController();
+        const catalogDeadline = setTimeout(() => {
+            catalogRequest.abort();
+
+            if (active) {
+                setCatalogFailed(true);
             }
-            trace?.emit('sse.snapshot', incoming);
-            latest.current = newerPlayback(latest.current, incoming);
-            setSnapshot(latest.current);
-            features.bind(latest.current!, true);
-            confirmation?.();
-            setConnection('live');
-            setMessage((current) => (current === uncertain ? recovered : current));
-          } catch {
-            reconnect('invalid_event');
-          }
-        });
-        events.addEventListener('visualization', (event: MessageEvent<string>) => {
-          if (!active || ticket !== generation || events !== source) return;
-          features.accept(event.data, performance.now());
-        });
-        events.addEventListener('position', (event: MessageEvent<string>) => {
-          if (!active || ticket !== generation || events !== source) return;
-          try {
-            latest.current = applyPosition(latest.current, JSON.parse(event.data) as unknown);
-            setSnapshot(latest.current);
-          } catch {
-            reconnect('invalid_event');
-          }
-        });
-        events.onerror = () => {
-          if (active && ticket === generation && events === source) reconnect('stream_error');
-        };
-      } catch (cause: unknown) {
-        if (!active || ticket !== generation) return;
-        if (cause instanceof PlaybackApiFailure && cause.status === 401) auth.current();
-        else if (cause instanceof PlaybackApiFailure && [403, 404].includes(cause.status)) {
-          setConnection('offline');
-          setMessage(playbackError(cause.code));
-        } else reconnect('snapshot_failed');
-      } finally {
-        clearTimeout(deadline);
-      }
-    };
-    synchronize.current = () => connect('command_recovery');
-    void connect();
-    return () => {
-      active = false;
-      confirmation?.();
-      features.disconnect();
-      mounted.current = false;
-      generation++;
-      closeSource('effect_cleanup');
-      reading?.abort('effect_cleanup');
-      catalogRequest.abort();
-      command.current?.abort();
-      clearTimeout(catalogDeadline);
-      clearTimeout(retry);
-    };
-  }, [features, guildId, session.csrfToken]);
-  const run = async (
-    action: 'start' | 'stop' | 'pause' | 'resume' | 'queue',
-    operation?: QueueOperation,
-  ) => {
-    if (command.current || connection !== 'live') return false;
-    const current = latest.current;
-    if (
-      !current ||
-      (action === 'start' && (!catalog || !channelId)) ||
-      (action !== 'start' && !current.sessionId)
-    )
-      return false;
-    const controller = new AbortController();
-    command.current = controller;
-    setPending(true);
-    setMessage('Отправляем команду…');
-    let timedOut = false;
-    let accepted = false;
-    let synchronizeNeeded = true;
-    const deadline = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 8_000);
-    try {
-      if (action === 'start')
-        await startPlayback(
-          guildId,
-          channelId,
-          catalog!.trackReference,
-          crypto.randomUUID(),
-          session.csrfToken,
-          controller.signal,
-        );
-      else if (action === 'queue') {
-        const revision = await changeQueue(
-          current,
-          operation!,
-          session.csrfToken,
-          controller.signal,
-        );
-        if (mounted.current) setMessage('Ожидаем обновление очереди…');
-        synchronizeNeeded = !(await confirmQueue.current(current, revision, controller.signal));
-      } else if (action === 'stop')
-        await stopPlayback(guildId, current.sessionId!, session.csrfToken, controller.signal);
-      else
-        await setPlaybackPaused(
-          guildId,
-          current.sessionId!,
-          action === 'pause',
-          current.controlVersion,
-          current.currentItemId!,
-          session.csrfToken,
-          controller.signal,
-        );
-      accepted = true;
-      if (mounted.current)
-        setMessage(
-          action === 'start'
-            ? 'Запрос на воспроизведение принят.'
-            : action === 'stop'
-              ? 'Запрос на остановку принят.'
-              : action === 'pause'
-                ? 'Пауза подтверждена.'
-                : action === 'queue'
-                  ? 'Команда очереди принята.'
-                  : 'Продолжение подтверждено.',
-        );
-    } catch (cause: unknown) {
-      if (!mounted.current) return false;
-      if (cause instanceof PlaybackApiFailure && cause.status === 401) auth.current();
-      else
-        setMessage(
-          cause instanceof PlaybackApiFailure && cause.code !== 'INVALID_RESPONSE'
-            ? playbackError(cause.code)
-            : uncertain,
-        );
-    } finally {
-      clearTimeout(deadline);
-      if (synchronizeNeeded && mounted.current && (!controller.signal.aborted || timedOut))
-        await synchronize.current();
-      if (command.current === controller) command.current = null;
-      if (mounted.current) setPending(false);
-    }
-    return accepted;
-  };
-  const busy =
-    snapshot !== null &&
-    ['starting', 'transitioning', 'playing', 'paused', 'stopping'].includes(snapshot.state);
-  const confirmed = connection === 'live';
-  const selected = snapshot?.track ?? catalog;
-  return (
-    <section className="playback-card" aria-labelledby="playback-heading">
-      <h3 id="playback-heading">
-        {snapshot && ['completed', 'stopped', 'failed'].includes(snapshot.state)
-          ? 'Последний трек'
-          : 'Музыка на сервере'}
-      </h3>
-      <div className="playback-layout">
-        <div className="player-deck">
-          <VisualizationPanel feed={features} />
-          {selected && (
-            <>
-              <p className="track-title">{selected.title}</p>
-              <p className="track-artist">{selected.artist}</p>
-              <details className="track-attribution">
-                <summary>Источник и атрибуция</summary>
-                <p>{selected.attribution}</p>
-              </details>
-            </>
-          )}
-          {catalogFailed && (
-            <p>Каталог временно недоступен. Обновите доступ, чтобы попробовать снова.</p>
-          )}
-          <div
-            className="playback-status"
-            role="status"
-            aria-live="polite"
-            data-playback-state={snapshot?.state ?? 'unknown'}
-          >
-            <p>
-              {connection === 'loading'
-                ? 'Проверяем состояние воспроизведения…'
-                : connection === 'offline'
-                  ? 'Связь потеряна. Состояние не подтверждено; музыка на сервере может продолжаться.'
-                  : snapshot
-                    ? labels[snapshot.state]
-                    : 'Получаем состояние…'}
-            </p>
-            {snapshot?.error && <p>{playbackError(snapshot.error.code)}</p>}
-            {snapshot?.cleanupComplete === false && (
-              <p>Новый запуск заблокирован до проверки очистки и перезапуска backend.</p>
-            )}
-          </div>
-          {selected && (
-            <div
-              className="playback-progress"
-              data-moving={confirmed && snapshot?.state === 'playing'}
-            >
-              <progress
-                aria-label="Позиция воспроизведения"
-                aria-valuetext={
-                  formatPlaybackTime(snapshot?.positionMs ?? 0) +
-                  ' из ' +
-                  formatPlaybackTime(selected.durationSeconds * 1000)
+        }, 8_000);
+
+        void readCatalog(catalogRequest.signal)
+            .then((track) => {
+                if (active && !catalogRequest.signal.aborted) {
+                    setCatalog(track);
                 }
-                value={snapshot?.positionMs ?? 0}
-                max={selected.durationSeconds * 1000}
-              />
-              <p className="playback-time">
-                <span data-testid="playback-position">
-                  {formatPlaybackTime(snapshot?.positionMs ?? 0)}
-                </span>
-                <span>{formatPlaybackTime(selected.durationSeconds * 1000)}</span>
-              </p>
-              <p className="clock-note">
-                {confirmed ? 'Последняя подтверждённая позиция бота' : 'Позиция не подтверждена'}
-              </p>
+            })
+            .catch((cause: unknown) => {
+                if (active && !catalogRequest.signal.aborted) {
+                    if (
+                        cause instanceof PlaybackApiFailure &&
+                        cause.status === 401
+                    ) {
+                        auth.current();
+                    } else {
+                        setCatalogFailed(true);
+                    }
+                }
+            })
+            .finally(() => clearTimeout(catalogDeadline));
+        const reconnect = (
+            reason:
+                | "stream_error"
+                | "invalid_event"
+                | "runtime_changed"
+                | "snapshot_failed",
+        ) => {
+            if (!active) {
+                return;
+            }
+
+            clearTimeout(retry);
+            closeSource(reason);
+            features.disconnect();
+            confirmation?.();
+            setConnection("offline");
+            retry = setTimeout(() => {
+                void connect("retry");
+            }, 2_000);
+        };
+        const connect = async (reason: ConnectReason = "initial") => {
+            const ticket = ++generation;
+
+            features.disconnect();
+            clearTimeout(retry);
+            closeSource(
+                reason === "command_recovery" ? "resync" : "superseded",
+            );
+            confirmation?.();
+            reading?.abort("superseded");
+            reading = new AbortController();
+            const controller = reading;
+            const deadline = setTimeout(
+                () => controller.abort("snapshot_timeout"),
+                8_000,
+            );
+
+            setConnection("loading");
+
+            try {
+                const initial = await readPlayback(
+                    guildId,
+                    controller.signal,
+                    reason,
+                );
+
+                if (
+                    !active ||
+                    ticket !== generation ||
+                    controller.signal.aborted
+                ) {
+                    return;
+                }
+
+                latest.current = initial;
+                setSnapshot(initial);
+                features.bind(initial);
+                const trace = browserTrace("sse", reason);
+
+                sourceTrace = trace;
+                const events = new EventSource(
+                    `/api/guilds/${guildId}/playback/events${trace ? "?diagnostic=" + trace.id : ""}`,
+                );
+
+                events.onopen = () => {
+                    if (active && events === source) {
+                        trace?.emit("sse.open");
+                    }
+                };
+                source = events;
+                events.addEventListener(
+                    "playback",
+                    (event: MessageEvent<string>) => {
+                        if (
+                            !active ||
+                            ticket !== generation ||
+                            events !== source
+                        ) {
+                            return;
+                        }
+
+                        try {
+                            const incoming = parsePlayback(
+                                JSON.parse(event.data) as unknown,
+                            );
+
+                            if (
+                                incoming.guildId !== guildId ||
+                                incoming.runtimeId !== initial.runtimeId
+                            ) {
+                                reconnect("runtime_changed");
+
+                                return;
+                            }
+
+                            trace?.emit("sse.snapshot", incoming);
+                            latest.current = newerPlayback(
+                                latest.current,
+                                incoming,
+                            );
+                            setSnapshot(latest.current);
+                            features.bind(latest.current!, true);
+                            confirmation?.();
+                            setConnection("live");
+                            setMessage((current) =>
+                                current === uncertain ? recovered : current,
+                            );
+                        } catch {
+                            reconnect("invalid_event");
+                        }
+                    },
+                );
+                events.addEventListener(
+                    "visualization",
+                    (event: MessageEvent<string>) => {
+                        if (
+                            !active ||
+                            ticket !== generation ||
+                            events !== source
+                        ) {
+                            return;
+                        }
+
+                        features.accept(event.data, performance.now());
+                    },
+                );
+                events.addEventListener(
+                    "position",
+                    (event: MessageEvent<string>) => {
+                        if (
+                            !active ||
+                            ticket !== generation ||
+                            events !== source
+                        ) {
+                            return;
+                        }
+
+                        try {
+                            latest.current = applyPosition(
+                                latest.current,
+                                JSON.parse(event.data) as unknown,
+                            );
+                            setSnapshot(latest.current);
+                        } catch {
+                            reconnect("invalid_event");
+                        }
+                    },
+                );
+                events.onerror = () => {
+                    if (active && ticket === generation && events === source) {
+                        reconnect("stream_error");
+                    }
+                };
+            } catch (cause: unknown) {
+                if (!active || ticket !== generation) {
+                    return;
+                }
+
+                if (
+                    cause instanceof PlaybackApiFailure &&
+                    cause.status === 401
+                ) {
+                    auth.current();
+                } else if (
+                    cause instanceof PlaybackApiFailure &&
+                    [403, 404].includes(cause.status)
+                ) {
+                    setConnection("offline");
+                    setMessage(playbackError(cause.code));
+                } else {
+                    reconnect("snapshot_failed");
+                }
+            } finally {
+                clearTimeout(deadline);
+            }
+        };
+
+        synchronize.current = () => connect("command_recovery");
+        void connect();
+
+        return () => {
+            active = false;
+            confirmation?.();
+            features.disconnect();
+            mounted.current = false;
+            generation++;
+            closeSource("effect_cleanup");
+            reading?.abort("effect_cleanup");
+            catalogRequest.abort();
+            command.current?.abort();
+            clearTimeout(catalogDeadline);
+            clearTimeout(retry);
+        };
+    }, [features, guildId, session.csrfToken]);
+
+    const run = async (
+        action: "start" | "stop" | "pause" | "resume" | "queue",
+        operation?: QueueOperation,
+    ) => {
+        if (command.current || connection !== "live") {
+            return false;
+        }
+
+        const current = latest.current;
+
+        if (
+            !current ||
+            (action === "start" && (!catalog || !channelId)) ||
+            (action !== "start" && !current.sessionId)
+        ) {
+            return false;
+        }
+
+        const controller = new AbortController();
+
+        command.current = controller;
+        setPending(true);
+        setMessage("Отправляем команду…");
+        let timedOut = false;
+        let accepted = false;
+        let synchronizeNeeded = true;
+        const deadline = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, 8_000);
+
+        try {
+            if (action === "start") {
+                await startPlayback(
+                    guildId,
+                    channelId,
+                    catalog!.trackReference,
+                    crypto.randomUUID(),
+                    session.csrfToken,
+                    controller.signal,
+                );
+            } else if (action === "queue") {
+                const revision = await changeQueue(
+                    current,
+                    operation!,
+                    session.csrfToken,
+                    controller.signal,
+                );
+
+                if (mounted.current) {
+                    setMessage("Ожидаем обновление очереди…");
+                }
+
+                synchronizeNeeded = !(await confirmQueue.current(
+                    current,
+                    revision,
+                    controller.signal,
+                ));
+            } else if (action === "stop") {
+                await stopPlayback(
+                    guildId,
+                    current.sessionId!,
+                    session.csrfToken,
+                    controller.signal,
+                );
+            } else {
+                await setPlaybackPaused(
+                    guildId,
+                    current.sessionId!,
+                    action === "pause",
+                    current.controlVersion,
+                    current.currentItemId!,
+                    session.csrfToken,
+                    controller.signal,
+                );
+            }
+
+            accepted = true;
+
+            if (mounted.current) {
+                setMessage(
+                    action === "start"
+                        ? "Запрос на воспроизведение принят."
+                        : action === "stop"
+                          ? "Запрос на остановку принят."
+                          : action === "pause"
+                            ? "Пауза подтверждена."
+                            : action === "queue"
+                              ? "Команда очереди принята."
+                              : "Продолжение подтверждено.",
+                );
+            }
+        } catch (cause: unknown) {
+            if (!mounted.current) {
+                return false;
+            }
+
+            if (cause instanceof PlaybackApiFailure && cause.status === 401) {
+                auth.current();
+            } else {
+                setMessage(
+                    cause instanceof PlaybackApiFailure &&
+                        cause.code !== "INVALID_RESPONSE"
+                        ? playbackError(cause.code)
+                        : uncertain,
+                );
+            }
+        } finally {
+            clearTimeout(deadline);
+
+            if (
+                synchronizeNeeded &&
+                mounted.current &&
+                (!controller.signal.aborted || timedOut)
+            ) {
+                await synchronize.current();
+            }
+
+            if (command.current === controller) {
+                command.current = null;
+            }
+
+            if (mounted.current) {
+                setPending(false);
+            }
+        }
+
+        return accepted;
+    };
+    const busy =
+        snapshot !== null &&
+        ["starting", "transitioning", "playing", "paused", "stopping"].includes(
+            snapshot.state,
+        );
+    const confirmed = connection === "live";
+    const selected = snapshot?.track ?? catalog;
+
+    return (
+        <section className="playback-card" aria-labelledby="playback-heading">
+            <h3 id="playback-heading">
+                {snapshot &&
+                ["completed", "stopped", "failed"].includes(snapshot.state)
+                    ? "Последний трек"
+                    : "Музыка на сервере"}
+            </h3>
+            <div className="playback-layout">
+                <div className="player-deck">
+                    <VisualizationPanel feed={features} />
+                    {selected && (
+                        <>
+                            <p className="track-title">{selected.title}</p>
+                            <p className="track-artist">{selected.artist}</p>
+                            <details className="track-attribution">
+                                <summary>Источник и атрибуция</summary>
+                                <p>{selected.attribution}</p>
+                            </details>
+                        </>
+                    )}
+                    {catalogFailed && (
+                        <p>
+                            Каталог временно недоступен. Обновите доступ, чтобы
+                            попробовать снова.
+                        </p>
+                    )}
+                    <div
+                        className="playback-status"
+                        role="status"
+                        aria-live="polite"
+                        data-playback-state={snapshot?.state ?? "unknown"}
+                    >
+                        <p>
+                            {connection === "loading"
+                                ? "Проверяем состояние воспроизведения…"
+                                : connection === "offline"
+                                  ? "Связь потеряна. Состояние не подтверждено; музыка на сервере может продолжаться."
+                                  : snapshot
+                                    ? labels[snapshot.state]
+                                    : "Получаем состояние…"}
+                        </p>
+                        {snapshot?.error && (
+                            <p>{playbackError(snapshot.error.code)}</p>
+                        )}
+                        {snapshot?.cleanupComplete === false && (
+                            <p>
+                                Новый запуск заблокирован до проверки очистки и
+                                перезапуска backend.
+                            </p>
+                        )}
+                    </div>
+                    {selected && (
+                        <div
+                            className="playback-progress"
+                            data-moving={
+                                confirmed && snapshot?.state === "playing"
+                            }
+                        >
+                            <progress
+                                aria-label="Позиция воспроизведения"
+                                aria-valuetext={
+                                    formatPlaybackTime(
+                                        snapshot?.positionMs ?? 0,
+                                    ) +
+                                    " из " +
+                                    formatPlaybackTime(
+                                        selected.durationSeconds * 1000,
+                                    )
+                                }
+                                value={snapshot?.positionMs ?? 0}
+                                max={selected.durationSeconds * 1000}
+                            />
+                            <p className="playback-time">
+                                <span data-testid="playback-position">
+                                    {formatPlaybackTime(
+                                        snapshot?.positionMs ?? 0,
+                                    )}
+                                </span>
+                                <span>
+                                    {formatPlaybackTime(
+                                        selected.durationSeconds * 1000,
+                                    )}
+                                </span>
+                            </p>
+                            <p className="clock-note">
+                                {confirmed
+                                    ? "Последняя подтверждённая позиция бота"
+                                    : "Позиция не подтверждена"}
+                            </p>
+                        </div>
+                    )}
+                    {!channelId && (
+                        <p>
+                            Выберите голосовой канал и войдите в него в Discord.
+                        </p>
+                    )}
+                    <div className="playback-actions">
+                        <button
+                            className="player-button"
+                            aria-label="Предыдущий трек"
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                !snapshot ||
+                                !["playing", "paused"].includes(
+                                    snapshot.state,
+                                ) ||
+                                !snapshot.history.length
+                            }
+                            onClick={() => {
+                                void run("queue", { action: "previous" });
+                            }}
+                        >
+                            <ControlIcon kind="previous" />
+                            <span
+                                className="control-tooltip"
+                                aria-hidden="true"
+                            >
+                                Предыдущий
+                            </span>
+                        </button>
+
+                        <button
+                            className="player-button"
+                            aria-label="Включить трек"
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                busy ||
+                                !channelId ||
+                                !catalog ||
+                                snapshot?.cleanupComplete === false
+                            }
+                            onClick={() => {
+                                void run("start");
+                            }}
+                        >
+                            <ControlIcon kind="play" />
+                            <span
+                                className="control-tooltip"
+                                aria-hidden="true"
+                            >
+                                Включить трек
+                            </span>
+                        </button>
+                        <button
+                            className="player-button"
+                            aria-label={
+                                snapshot?.state === "paused"
+                                    ? "Продолжить"
+                                    : "Пауза"
+                            }
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                !snapshot ||
+                                !["playing", "paused"].includes(snapshot.state)
+                            }
+                            onClick={() => {
+                                void run(
+                                    snapshot?.state === "paused"
+                                        ? "resume"
+                                        : "pause",
+                                );
+                            }}
+                        >
+                            <ControlIcon
+                                kind={
+                                    snapshot?.state === "paused"
+                                        ? "play"
+                                        : "pause"
+                                }
+                            />
+                            <span
+                                className="control-tooltip"
+                                aria-hidden="true"
+                            >
+                                {snapshot?.state === "paused"
+                                    ? "Продолжить"
+                                    : "Пауза"}
+                            </span>
+                        </button>
+                        <button
+                            className="player-button"
+                            aria-label="Следующий трек"
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                !snapshot ||
+                                !["playing", "paused"].includes(
+                                    snapshot.state,
+                                ) ||
+                                !snapshot.upcoming.length
+                            }
+                            onClick={() => {
+                                void run("queue", { action: "next" });
+                            }}
+                        >
+                            <ControlIcon kind="next" />
+                            <span
+                                className="control-tooltip"
+                                aria-hidden="true"
+                            >
+                                Следующий
+                            </span>
+                        </button>
+                        <button
+                            className="player-button"
+                            aria-label="Остановить"
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                !busy ||
+                                snapshot?.state === "stopping"
+                            }
+                            onClick={() => {
+                                void run("stop");
+                            }}
+                        >
+                            <ControlIcon kind="stop" />
+                            <span
+                                className="control-tooltip"
+                                aria-hidden="true"
+                            >
+                                Остановить
+                            </span>
+                        </button>
+                    </div>
+
+                    {snapshot && snapshot.upcoming.length > 0 && (
+                        <p className="clock-note">
+                            Остановка очищает следующие треки.
+                        </p>
+                    )}
+                </div>
+                <aside className="player-queue" aria-label="Очередь и история">
+                    <div className="queue-add">
+                        <button
+                            className="player-button"
+                            aria-label="Добавить в очередь"
+                            disabled={
+                                !confirmed ||
+                                pending ||
+                                !snapshot ||
+                                ![
+                                    "starting",
+                                    "transitioning",
+                                    "playing",
+                                    "paused",
+                                ].includes(snapshot.state) ||
+                                !catalog ||
+                                snapshot.upcoming.length >= 50
+                            }
+                            onClick={() => {
+                                void run("queue", {
+                                    action: "add",
+                                    trackReference: catalog!.trackReference,
+                                });
+                            }}
+                        >
+                            <ControlIcon kind="add" />
+                            <span>Добавить в очередь</span>
+                        </button>
+                        {!busy && <p>Сначала включите трек.</p>}
+                    </div>
+                    {snapshot && (
+                        <QueuePanel
+                            snapshot={snapshot}
+                            online={connection !== "offline"}
+                            disabled={!confirmed || pending}
+                            onCommand={(operation) => run("queue", operation)}
+                        />
+                    )}
+                </aside>
             </div>
-          )}
-          {!channelId && <p>Выберите голосовой канал и войдите в него в Discord.</p>}
-          <div className="playback-actions">
-            <button
-              className="player-button"
-              aria-label="Предыдущий трек"
-              disabled={
-                !confirmed ||
-                pending ||
-                !snapshot ||
-                !['playing', 'paused'].includes(snapshot.state) ||
-                !snapshot.history.length
-              }
-              onClick={() => {
-                void run('queue', { action: 'previous' });
-              }}
-            >
-              <ControlIcon kind="previous" />
-              <span className="control-tooltip" aria-hidden="true">
-                Предыдущий
-              </span>
-            </button>
-
-            <button
-              className="player-button"
-              aria-label="Включить трек"
-              disabled={
-                !confirmed ||
-                pending ||
-                busy ||
-                !channelId ||
-                !catalog ||
-                snapshot?.cleanupComplete === false
-              }
-              onClick={() => {
-                void run('start');
-              }}
-            >
-              <ControlIcon kind="play" />
-              <span className="control-tooltip" aria-hidden="true">
-                Включить трек
-              </span>
-            </button>
-            <button
-              className="player-button"
-              aria-label={snapshot?.state === 'paused' ? 'Продолжить' : 'Пауза'}
-              disabled={
-                !confirmed ||
-                pending ||
-                !snapshot ||
-                !['playing', 'paused'].includes(snapshot.state)
-              }
-              onClick={() => {
-                void run(snapshot?.state === 'paused' ? 'resume' : 'pause');
-              }}
-            >
-              <ControlIcon kind={snapshot?.state === 'paused' ? 'play' : 'pause'} />
-              <span className="control-tooltip" aria-hidden="true">
-                {snapshot?.state === 'paused' ? 'Продолжить' : 'Пауза'}
-              </span>
-            </button>
-            <button
-              className="player-button"
-              aria-label="Следующий трек"
-              disabled={
-                !confirmed ||
-                pending ||
-                !snapshot ||
-                !['playing', 'paused'].includes(snapshot.state) ||
-                !snapshot.upcoming.length
-              }
-              onClick={() => {
-                void run('queue', { action: 'next' });
-              }}
-            >
-              <ControlIcon kind="next" />
-              <span className="control-tooltip" aria-hidden="true">
-                Следующий
-              </span>
-            </button>
-            <button
-              className="player-button"
-              aria-label="Остановить"
-              disabled={!confirmed || pending || !busy || snapshot?.state === 'stopping'}
-              onClick={() => {
-                void run('stop');
-              }}
-            >
-              <ControlIcon kind="stop" />
-              <span className="control-tooltip" aria-hidden="true">
-                Остановить
-              </span>
-            </button>
-          </div>
-
-          {snapshot && snapshot.upcoming.length > 0 && (
-            <p className="clock-note">Остановка очищает следующие треки.</p>
-          )}
-        </div>
-        <aside className="player-queue" aria-label="Очередь и история">
-          <div className="queue-add">
-            <button
-              className="player-button"
-              aria-label="Добавить в очередь"
-              disabled={
-                !confirmed ||
-                pending ||
-                !snapshot ||
-                !['starting', 'transitioning', 'playing', 'paused'].includes(snapshot.state) ||
-                !catalog ||
-                snapshot.upcoming.length >= 50
-              }
-              onClick={() => {
-                void run('queue', { action: 'add', trackReference: catalog!.trackReference });
-              }}
-            >
-              <ControlIcon kind="add" />
-              <span>Добавить в очередь</span>
-            </button>
-            {!busy && <p>Сначала включите трек.</p>}
-          </div>
-          {snapshot && (
-            <QueuePanel
-              snapshot={snapshot}
-              online={connection !== 'offline'}
-              disabled={!confirmed || pending}
-              onCommand={(operation) => run('queue', operation)}
-            />
-          )}
-        </aside>
-      </div>
-      {message && (
-        <p className="account-message" aria-live="polite">
-          {message}
-        </p>
-      )}
-    </section>
-  );
+            {message && (
+                <p className="account-message" aria-live="polite">
+                    {message}
+                </p>
+            )}
+        </section>
+    );
 }

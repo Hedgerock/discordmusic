@@ -1,451 +1,634 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  browserTrace,
-  applyPosition,
-  changeQueue,
-  setPlaybackPaused,
-  formatPlaybackTime,
-  newerPlayback,
-  parsePlayback,
-  readPlayback,
-  readCatalog,
-  startPlayback,
-  stopPlayback,
-} from '../../apps/web/src/lib/playback.js';
-import { sessionRequest, sessionTrack } from '../support/session-fixture.js';
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-const runtimeId = '43acdf53-47f8-43ce-978c-4f2251d5250a';
-const sessionId = 'e6e562f2-98ca-4eb4-89e1-1c5cdd9502b1';
+import {
+    applyPosition,
+    browserTrace,
+    changeQueue,
+    formatPlaybackTime,
+    newerPlayback,
+    parsePlayback,
+    readCatalog,
+    readPlayback,
+    setPlaybackPaused,
+    startPlayback,
+    stopPlayback,
+} from "@discordmusic/web/lib/playback.js";
+import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
+
+const runtimeId = "43acdf53-47f8-43ce-978c-4f2251d5250a";
+const sessionId = "e6e562f2-98ca-4eb4-89e1-1c5cdd9502b1";
 const idle = {
-  runtimeId,
-  guildId: sessionRequest.guildId,
-  revision: 0,
-  controlVersion: 0,
-  positionMs: 0,
-  state: 'idle',
-  currentItemId: null,
-  queueVersion: 0,
-  pauseRequested: false,
-  upcoming: [],
-  history: [],
-  tracks: [],
-  sessionId: null,
-  voiceChannelId: null,
-  track: null,
-  error: null,
-  cleanupComplete: null,
+    runtimeId,
+    guildId: sessionRequest.guildId,
+    revision: 0,
+    controlVersion: 0,
+    positionMs: 0,
+    state: "idle",
+    currentItemId: null,
+    queueVersion: 0,
+    pauseRequested: false,
+    upcoming: [],
+    history: [],
+    tracks: [],
+    sessionId: null,
+    voiceChannelId: null,
+    track: null,
+    error: null,
+    cleanupComplete: null,
 };
 const playing = {
-  ...idle,
-  revision: 2,
-  state: 'playing',
-  currentItemId: sessionId,
-  queueVersion: 1,
-  tracks: [sessionTrack],
-  sessionId,
-  voiceChannelId: sessionRequest.voiceChannelId,
-  track: sessionTrack,
+    ...idle,
+    revision: 2,
+    state: "playing",
+    currentItemId: sessionId,
+    queueVersion: 1,
+    tracks: [sessionTrack],
+    sessionId,
+    voiceChannelId: sessionRequest.voiceChannelId,
+    track: sessionTrack,
 };
-const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-describe('browser playback contract and ordering', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-  it.each(['ok', 'transport_or_body', 'snapshot_timeout'] as const)(
-    'should_correlate_snapshot_without_private_data_when_diagnostic_outcome_is_%s',
-    async (outcome) => {
-      //given
-      vi.stubGlobal('window', { sessionStorage: { getItem: () => '1' } });
-      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-      const abort = new AbortController();
-      const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
-        if (outcome === 'transport_or_body') throw new TypeError('private-cookie');
-        if (outcome === 'snapshot_timeout') {
-          abort.abort('snapshot_timeout');
-          throw new Error('private-token');
-        }
-        return response(playing);
-      });
-      vi.stubGlobal('fetch', fetcher);
-      //when
-      if (outcome === 'ok')
-        await readPlayback(sessionRequest.guildId, abort.signal, 'command_recovery');
-      else
-        await expect(readPlayback(sessionRequest.guildId, abort.signal)).rejects.toBeInstanceOf(
-          Error,
-        );
-      //then
-      const records = info.mock.calls.map(([line]) =>
-        JSON.parse(String(line).replace('[music-diagnostic] ', '')),
-      );
-      const header = (fetcher.mock.calls[0]![1]!.headers as Record<string, string>)[
-        'X-Music-Trace'
-      ];
-      expect(records).toHaveLength(2);
-      expect(records[0]).toMatchObject({ requestId: header, event: 'snapshot.start' });
-      expect(records[1]).toMatchObject({
-        requestId: header,
-        event: 'snapshot.end',
-        reason: outcome,
-      });
-      expect(JSON.stringify(records)).not.toMatch(/private|attribution|title|csrf|Cookie/);
-    },
-  );
-  it.each(['disabled', 'blocked'] as const)(
-    'should_preserve_requests_when_browser_diagnostics_are_%s',
-    async (setting) => {
-      //given
-      vi.stubGlobal('window', {
-        sessionStorage: {
-          getItem: () => {
-            if (setting === 'blocked') throw new Error();
-            return null;
-          },
+const response = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), { status });
+
+describe("browser playback contract and ordering", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+    it.each(["ok", "transport_or_body", "snapshot_timeout"] as const)(
+        "should_correlate_snapshot_without_private_data_when_diagnostic_outcome_is_%s",
+        async (outcome) => {
+            //given
+            vi.stubGlobal("window", { sessionStorage: { getItem: () => "1" } });
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+            const abort = new AbortController();
+            const fetcher = vi
+                .fn<typeof fetch>()
+                .mockImplementation(async () => {
+                    if (outcome === "transport_or_body") {
+                        throw new TypeError("private-cookie");
+                    }
+
+                    if (outcome === "snapshot_timeout") {
+                        abort.abort("snapshot_timeout");
+
+                        throw new Error("private-token");
+                    }
+
+                    return response(playing);
+                });
+
+            vi.stubGlobal("fetch", fetcher);
+
+            //when
+            if (outcome === "ok") {
+                await readPlayback(
+                    sessionRequest.guildId,
+                    abort.signal,
+                    "command_recovery",
+                );
+            } else {
+                await expect(
+                    readPlayback(sessionRequest.guildId, abort.signal),
+                ).rejects.toBeInstanceOf(Error);
+            }
+
+            //then
+            const records = info.mock.calls.map(([line]) =>
+                JSON.parse(String(line).replace("[music-diagnostic] ", "")),
+            );
+            const header = (
+                fetcher.mock.calls[0]![1]!.headers as Record<string, string>
+            )["X-Music-Trace"];
+
+            expect(records).toHaveLength(2);
+            expect(records[0]).toMatchObject({
+                requestId: header,
+                event: "snapshot.start",
+            });
+            expect(records[1]).toMatchObject({
+                requestId: header,
+                event: "snapshot.end",
+                reason: outcome,
+            });
+            expect(JSON.stringify(records)).not.toMatch(
+                /private|attribution|title|csrf|Cookie/,
+            );
         },
-      });
-      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(playing));
-      vi.stubGlobal('fetch', fetcher);
-      //when
-      await readPlayback(sessionRequest.guildId, new AbortController().signal);
-      //then
-      expect(fetcher.mock.calls[0]![1]!.headers).toBeUndefined();
-      expect(info).not.toHaveBeenCalled();
-      expect(browserTrace('sse')).toBeUndefined();
-    },
-  );
-  it('should_apply_clock_only_to_current_playing_revision_when_frames_are_reordered', () => {
-    //given
-    const current = parsePlayback({ ...playing, positionMs: 4_000 });
-    const frame = {
-      runtimeId,
-      guildId: current.guildId,
-      sessionId,
-      currentItemId: sessionId,
-      revision: current.revision,
-      positionMs: 5_000,
-      private: 'ignored',
-    };
-    //when & then
-    expect(applyPosition(current, frame)).toEqual({ ...current, positionMs: 5_000 });
-    for (const change of [
-      { revision: 1 },
-      { sessionId: runtimeId },
-      { runtimeId: sessionId },
-      { guildId: '678901234567890123' },
-      { positionMs: 3_000 },
-    ])
-      expect(applyPosition(current, { ...frame, ...change })).toBe(current);
-    const paused = parsePlayback({
-      ...playing,
-      state: 'paused',
-      pauseRequested: true,
-      controlVersion: 1,
-    });
-    expect(applyPosition(paused, frame)).toBe(paused);
-  });
-  it.each([-1, NaN, 1.5, 190_001])(
-    'should_reject_invalid_clock_when_position_is_%s',
-    (positionMs) => {
-      //given
-      const current = parsePlayback(playing);
-      //when & then
-      expect(() =>
-        applyPosition(current, {
-          runtimeId,
-          guildId: current.guildId,
-          sessionId,
-          currentItemId: sessionId,
-          revision: current.revision,
-          positionMs,
-        }),
-      ).toThrow();
-    },
-  );
-  it('should_send_one_versioned_desired_action_when_pause_response_is_lost', async () => {
-    //given
-    const sending = vi.fn().mockRejectedValue(new TypeError('lost'));
-    vi.stubGlobal('fetch', sending);
-    //when & then
-    await expect(
-      setPlaybackPaused(
-        playing.guildId,
-        sessionId,
-        true,
-        3,
-        sessionId,
-        'csrf',
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow('lost');
-    expect(sending).toHaveBeenCalledOnce();
-    expect(sending.mock.calls[0]![0]).toContain('/' + sessionId + '/pause');
-    expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
-      expectedControlVersion: 3,
-      currentItemId: sessionId,
-    });
-    expect(sending.mock.calls[0]![1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
-    expect(formatPlaybackTime(65_999)).toBe('1:05');
-  });
+    );
+    it.each(["disabled", "blocked"] as const)(
+        "should_preserve_requests_when_browser_diagnostics_are_%s",
+        async (setting) => {
+            //given
+            vi.stubGlobal("window", {
+                sessionStorage: {
+                    getItem: () => {
+                        if (setting === "blocked") {
+                            throw new Error();
+                        }
 
-  it.each([
-    { action: 'add' as const, trackReference: sessionTrack.trackReference },
-    { action: 'remove' as const, itemId: runtimeId },
-    { action: 'move' as const, itemId: runtimeId, beforeItemId: null, expectedQueueVersion: 7 },
-    { action: 'next' as const },
-    { action: 'previous' as const },
-  ])('should_send_one_versioned_queue_command_when_$action_response_is_lost', async (operation) => {
-    //given
-    const sending = vi.fn().mockRejectedValue(new TypeError('lost'));
-    vi.stubGlobal('fetch', sending);
-    const snapshot = parsePlayback({ ...playing, queueVersion: 3, controlVersion: 4 });
-    //when
-    await expect(
-      changeQueue(snapshot, operation, 'csrf', new AbortController().signal),
-    ).rejects.toThrow('lost');
-    //then
-    expect(sending).toHaveBeenCalledOnce();
-    const options = sending.mock.calls[0]![1];
-    const body = JSON.parse(options.body as string);
-    expect(options).toMatchObject({
-      method: operation.action === 'remove' ? 'DELETE' : 'POST',
-      credentials: 'same-origin',
-      redirect: 'error',
-      headers: { 'X-CSRF-Token': 'csrf' },
-    });
-    expect(body).toMatchObject({
-      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
-      expectedQueueVersion: operation.action === 'move' ? 7 : 3,
-    });
-    if (operation.action === 'next' || operation.action === 'previous')
-      expect(body).toMatchObject({ currentItemId: sessionId, expectedControlVersion: 4 });
-    if (operation.action === 'move') expect(body.beforeItemId).toBeNull();
-  });
-  it('should_accept_held_transition_and_reject_duplicate_or_unknown_items_when_decoding_queue', () => {
-    //given
-    const item = { itemId: runtimeId, trackReference: sessionTrack.trackReference };
-    //when & then
-    expect(
-      parsePlayback({ ...playing, state: 'transitioning', pauseRequested: true, upcoming: [item] })
-        .state,
-    ).toBe('transitioning');
-    for (const upcoming of [
-      [item, item],
-      [{ ...item, itemId: sessionId }],
-      [{ ...item, trackReference: 'audius:unknown' }],
-    ])
-      expect(() => parsePlayback({ ...playing, upcoming })).toThrow();
-  });
-  it.each(['add', 'remove', 'move', 'next', 'previous'] as const)(
-    'should_return_committed_queue_revision_when_%s_receipt_matches_request_and_session',
-    async (action) => {
-      //given
-      const sending = vi.fn(async (_url: string, options: RequestInit) => {
-        const { requestId } = JSON.parse(options.body as string) as { requestId: string };
-        return response({ requestId, sessionId, revision: 4, itemId: runtimeId });
-      });
-      vi.stubGlobal('fetch', sending);
-      const snapshot = parsePlayback(playing);
-      const operation =
-        action === 'add'
-          ? { action, trackReference: sessionTrack.trackReference }
-          : action === 'remove'
-            ? { action, itemId: runtimeId }
-            : action === 'move'
-              ? { action, itemId: runtimeId, beforeItemId: null, expectedQueueVersion: 1 }
-              : { action };
-      //when
-      const revision = await changeQueue(snapshot, operation, 'csrf', new AbortController().signal);
-      //then
-      expect(revision).toBe(4);
-      expect(sending).toHaveBeenCalledOnce();
-    },
-  );
-  it.each([
-    { revision: 1 },
-    { revision: -1 },
-    { revision: 2.5 },
-    { revision: null },
-    { revision: Number.MAX_SAFE_INTEGER + 1 },
-    { requestId: runtimeId },
-    { sessionId: runtimeId },
-    { itemId: null },
-  ])('should_reject_unconfirmed_queue_receipt_when_fields_are_%j', async (change) => {
-    //given
-    const sending = vi.fn(async (_url: string, options: RequestInit) => {
-      const { requestId } = JSON.parse(options.body as string) as { requestId: string };
-      return response({ requestId, sessionId, revision: 4, itemId: runtimeId, ...change });
-    });
-    vi.stubGlobal('fetch', sending);
-    //when & then
-    await expect(
-      changeQueue(
-        parsePlayback(playing),
-        { action: 'add', trackReference: sessionTrack.trackReference },
-        'csrf',
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-    expect(sending).toHaveBeenCalledOnce();
-  });
-  it('should_keep_clock_monotonic_for_same_item_and_reset_for_successor_when_structural_snapshot_arrives', () => {
-    //given
-    const current = parsePlayback({ ...playing, positionMs: 8000 });
-    //when & then
-    expect(
-      newerPlayback(
-        current,
-        parsePlayback({ ...playing, revision: 3, queueVersion: 2, positionMs: 7000 }),
-      )?.positionMs,
-    ).toBe(8000);
-    expect(
-      newerPlayback(
-        current,
-        parsePlayback({ ...playing, revision: 3, currentItemId: runtimeId, positionMs: 0 }),
-      )?.positionMs,
-    ).toBe(0);
-    expect(
-      applyPosition(current, {
-        runtimeId,
-        guildId: playing.guildId,
-        sessionId,
-        currentItemId: runtimeId,
-        revision: 2,
-        positionMs: 9000,
-      }),
-    ).toBe(current);
-  });
+                        return null;
+                    },
+                },
+            });
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+            const fetcher = vi
+                .fn<typeof fetch>()
+                .mockResolvedValue(response(playing));
 
-  it('should_drop_private_fields_when_a_snapshot_is_decoded', () => {
-    //given
-    const incoming = {
-      ...playing,
-      cause: 'private-error',
-      track: { ...sessionTrack, temporaryUrl: 'private-url' },
-    };
-    //when
-    const result = parsePlayback(incoming);
-    //then
-    expect(result).toEqual(playing);
-    expect(JSON.stringify(result)).not.toContain('private');
-  });
-  it.each([
-    { ...idle, revision: -1 },
-    { ...idle, runtimeId: 'bad' },
-    { ...idle, state: 'unknown' },
-    { ...playing, sessionId: null },
-    { ...playing, cleanupComplete: true },
-    {
-      ...playing,
-      state: 'failed',
-      cleanupComplete: true,
-      error: { code: 'RAW_ERROR', message: 'private' },
-    },
-  ])('should_reject_when_snapshot_invariants_are_broken', (value) => {
-    //when & then
-    expect(() => parsePlayback(value)).toThrow();
-  });
-  it('should_ignore_old_other_guild_and_previous_runtime_events_when_state_is_current', () => {
-    //given
-    const current = parsePlayback(playing);
-    //when & then
-    expect(newerPlayback(current, parsePlayback(idle))).toBe(current);
-    expect(
-      newerPlayback(
-        current,
-        parsePlayback({ ...playing, guildId: '678901234567890123', revision: 5 }),
-      ),
-    ).toBe(current);
-    expect(
-      newerPlayback(current, parsePlayback({ ...playing, runtimeId: sessionId, revision: 100 })),
-    ).toBe(current);
-    expect(
-      newerPlayback(current, parsePlayback({ ...playing, revision: 3, state: 'stopping' }))?.state,
-    ).toBe('stopping');
-  });
-  it('should_reject_a_substituted_guild_when_snapshot_response_is_received', async () => {
-    //given
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(response({ ...idle, guildId: '678901234567890123' })),
+            vi.stubGlobal("fetch", fetcher);
+            //when
+            await readPlayback(
+                sessionRequest.guildId,
+                new AbortController().signal,
+            );
+            //then
+            expect(fetcher.mock.calls[0]![1]!.headers).toBeUndefined();
+            expect(info).not.toHaveBeenCalled();
+            expect(browserTrace("sse")).toBeUndefined();
+        },
     );
-    //when & then
-    await expect(
-      readPlayback(sessionRequest.guildId, new AbortController().signal),
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-  });
-  it('should_make_one_mutation_and_preserve_key_when_response_is_lost', async () => {
-    //given
-    const sending = vi.fn().mockRejectedValue(new TypeError('connection lost'));
-    vi.stubGlobal('fetch', sending);
-    //when & then
-    await expect(
-      startPlayback(
-        sessionRequest.guildId,
-        sessionRequest.voiceChannelId,
-        sessionTrack.trackReference,
-        sessionId,
-        'csrf',
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow('connection lost');
-    expect(sending).toHaveBeenCalledOnce();
-    expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
-      requestId: sessionId,
-      voiceChannelId: sessionRequest.voiceChannelId,
-      trackReference: sessionTrack.trackReference,
+    it("should_apply_clock_only_to_current_playing_revision_when_frames_are_reordered", () => {
+        //given
+        const current = parsePlayback({ ...playing, positionMs: 4_000 });
+        const frame = {
+            runtimeId,
+            guildId: current.guildId,
+            sessionId,
+            currentItemId: sessionId,
+            revision: current.revision,
+            positionMs: 5_000,
+            private: "ignored",
+        };
+
+        //when & then
+        expect(applyPosition(current, frame)).toEqual({
+            ...current,
+            positionMs: 5_000,
+        });
+
+        for (const change of [
+            { revision: 1 },
+            { sessionId: runtimeId },
+            { runtimeId: sessionId },
+            { guildId: "678901234567890123" },
+            { positionMs: 3_000 },
+        ]) {
+            expect(applyPosition(current, { ...frame, ...change })).toBe(
+                current,
+            );
+        }
+
+        const paused = parsePlayback({
+            ...playing,
+            state: "paused",
+            pauseRequested: true,
+            controlVersion: 1,
+        });
+
+        expect(applyPosition(paused, frame)).toBe(paused);
     });
-    expect(sending.mock.calls[0]![1]).toMatchObject({
-      credentials: 'same-origin',
-      redirect: 'error',
-      headers: { 'X-CSRF-Token': 'csrf' },
+    it.each([-1, NaN, 1.5, 190_001])(
+        "should_reject_invalid_clock_when_position_is_%s",
+        (positionMs) => {
+            //given
+            const current = parsePlayback(playing);
+
+            //when & then
+            expect(() =>
+                applyPosition(current, {
+                    runtimeId,
+                    guildId: current.guildId,
+                    sessionId,
+                    currentItemId: sessionId,
+                    revision: current.revision,
+                    positionMs,
+                }),
+            ).toThrow();
+        },
+    );
+    it("should_send_one_versioned_desired_action_when_pause_response_is_lost", async () => {
+        //given
+        const sending = vi.fn().mockRejectedValue(new TypeError("lost"));
+
+        vi.stubGlobal("fetch", sending);
+        //when & then
+        await expect(
+            setPlaybackPaused(
+                playing.guildId,
+                sessionId,
+                true,
+                3,
+                sessionId,
+                "csrf",
+                new AbortController().signal,
+            ),
+        ).rejects.toThrow("lost");
+        expect(sending).toHaveBeenCalledOnce();
+        expect(sending.mock.calls[0]![0]).toContain("/" + sessionId + "/pause");
+        expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
+            expectedControlVersion: 3,
+            currentItemId: sessionId,
+        });
+        expect(sending.mock.calls[0]![1].headers).toMatchObject({
+            "X-CSRF-Token": "csrf",
+        });
+        expect(formatPlaybackTime(65_999)).toBe("1:05");
     });
-  });
-  it('should_use_structured_code_when_server_denies_command', async () => {
-    //given
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(
-          response({ error: { code: 'NOT_IN_VOICE_CHANNEL', message: 'untrusted text' } }, 403),
-        ),
+
+    it.each([
+        { action: "add" as const, trackReference: sessionTrack.trackReference },
+        { action: "remove" as const, itemId: runtimeId },
+        {
+            action: "move" as const,
+            itemId: runtimeId,
+            beforeItemId: null,
+            expectedQueueVersion: 7,
+        },
+        { action: "next" as const },
+        { action: "previous" as const },
+    ])(
+        "should_send_one_versioned_queue_command_when_$action_response_is_lost",
+        async (operation) => {
+            //given
+            const sending = vi.fn().mockRejectedValue(new TypeError("lost"));
+
+            vi.stubGlobal("fetch", sending);
+            const snapshot = parsePlayback({
+                ...playing,
+                queueVersion: 3,
+                controlVersion: 4,
+            });
+
+            //when
+            await expect(
+                changeQueue(
+                    snapshot,
+                    operation,
+                    "csrf",
+                    new AbortController().signal,
+                ),
+            ).rejects.toThrow("lost");
+            //then
+            expect(sending).toHaveBeenCalledOnce();
+            const options = sending.mock.calls[0]![1];
+            const body = JSON.parse(options.body as string);
+
+            expect(options).toMatchObject({
+                method: operation.action === "remove" ? "DELETE" : "POST",
+                credentials: "same-origin",
+                redirect: "error",
+                headers: { "X-CSRF-Token": "csrf" },
+            });
+            expect(body).toMatchObject({
+                requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+                expectedQueueVersion: operation.action === "move" ? 7 : 3,
+            });
+
+            if (
+                operation.action === "next" ||
+                operation.action === "previous"
+            ) {
+                expect(body).toMatchObject({
+                    currentItemId: sessionId,
+                    expectedControlVersion: 4,
+                });
+            }
+
+            if (operation.action === "move") {
+                expect(body.beforeItemId).toBeNull();
+            }
+        },
     );
-    //when & then
-    await expect(
-      startPlayback(
-        sessionRequest.guildId,
-        sessionRequest.voiceChannelId,
-        sessionTrack.trackReference,
-        sessionId,
-        'csrf',
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ status: 403, code: 'NOT_IN_VOICE_CHANNEL' });
-  });
-  it('should_reject_stop_receipt_when_it_targets_a_different_session', async () => {
-    //given
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(response({ snapshot: { ...playing, state: 'stopping' } }, 202)),
+    it("should_accept_held_transition_and_reject_duplicate_or_unknown_items_when_decoding_queue", () => {
+        //given
+        const item = {
+            itemId: runtimeId,
+            trackReference: sessionTrack.trackReference,
+        };
+
+        //when & then
+        expect(
+            parsePlayback({
+                ...playing,
+                state: "transitioning",
+                pauseRequested: true,
+                upcoming: [item],
+            }).state,
+        ).toBe("transitioning");
+
+        for (const upcoming of [
+            [item, item],
+            [{ ...item, itemId: sessionId }],
+            [{ ...item, trackReference: "audius:unknown" }],
+        ]) {
+            expect(() => parsePlayback({ ...playing, upcoming })).toThrow();
+        }
+    });
+    it.each(["add", "remove", "move", "next", "previous"] as const)(
+        "should_return_committed_queue_revision_when_%s_receipt_matches_request_and_session",
+        async (action) => {
+            //given
+            const sending = vi.fn(
+                async (_url: string, options: RequestInit) => {
+                    const { requestId } = JSON.parse(
+                        options.body as string,
+                    ) as { requestId: string };
+
+                    return response({
+                        requestId,
+                        sessionId,
+                        revision: 4,
+                        itemId: runtimeId,
+                    });
+                },
+            );
+
+            vi.stubGlobal("fetch", sending);
+            const snapshot = parsePlayback(playing);
+            const operation =
+                action === "add"
+                    ? { action, trackReference: sessionTrack.trackReference }
+                    : action === "remove"
+                      ? { action, itemId: runtimeId }
+                      : action === "move"
+                        ? {
+                              action,
+                              itemId: runtimeId,
+                              beforeItemId: null,
+                              expectedQueueVersion: 1,
+                          }
+                        : { action };
+            //when
+            const revision = await changeQueue(
+                snapshot,
+                operation,
+                "csrf",
+                new AbortController().signal,
+            );
+
+            //then
+            expect(revision).toBe(4);
+            expect(sending).toHaveBeenCalledOnce();
+        },
     );
-    //when & then
-    await expect(
-      stopPlayback(sessionRequest.guildId, runtimeId, 'csrf', new AbortController().signal),
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-  });
-  it('should_preserve_complete_approved_attribution_when_catalog_is_read', async () => {
-    //given
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue(response({ tracks: [{ ...sessionTrack, accessToken: 'private' }] })),
+    it.each([
+        { revision: 1 },
+        { revision: -1 },
+        { revision: 2.5 },
+        { revision: null },
+        { revision: Number.MAX_SAFE_INTEGER + 1 },
+        { requestId: runtimeId },
+        { sessionId: runtimeId },
+        { itemId: null },
+    ])(
+        "should_reject_unconfirmed_queue_receipt_when_fields_are_%j",
+        async (change) => {
+            //given
+            const sending = vi.fn(
+                async (_url: string, options: RequestInit) => {
+                    const { requestId } = JSON.parse(
+                        options.body as string,
+                    ) as { requestId: string };
+
+                    return response({
+                        requestId,
+                        sessionId,
+                        revision: 4,
+                        itemId: runtimeId,
+                        ...change,
+                    });
+                },
+            );
+
+            vi.stubGlobal("fetch", sending);
+            //when & then
+            await expect(
+                changeQueue(
+                    parsePlayback(playing),
+                    {
+                        action: "add",
+                        trackReference: sessionTrack.trackReference,
+                    },
+                    "csrf",
+                    new AbortController().signal,
+                ),
+            ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+            expect(sending).toHaveBeenCalledOnce();
+        },
     );
-    //when
-    const result = await readCatalog(new AbortController().signal);
-    //then
-    expect(result).toEqual(sessionTrack);
-  });
+    it("should_keep_clock_monotonic_for_same_item_and_reset_for_successor_when_structural_snapshot_arrives", () => {
+        //given
+        const current = parsePlayback({ ...playing, positionMs: 8000 });
+
+        //when & then
+        expect(
+            newerPlayback(
+                current,
+                parsePlayback({
+                    ...playing,
+                    revision: 3,
+                    queueVersion: 2,
+                    positionMs: 7000,
+                }),
+            )?.positionMs,
+        ).toBe(8000);
+        expect(
+            newerPlayback(
+                current,
+                parsePlayback({
+                    ...playing,
+                    revision: 3,
+                    currentItemId: runtimeId,
+                    positionMs: 0,
+                }),
+            )?.positionMs,
+        ).toBe(0);
+        expect(
+            applyPosition(current, {
+                runtimeId,
+                guildId: playing.guildId,
+                sessionId,
+                currentItemId: runtimeId,
+                revision: 2,
+                positionMs: 9000,
+            }),
+        ).toBe(current);
+    });
+
+    it("should_drop_private_fields_when_a_snapshot_is_decoded", () => {
+        //given
+        const incoming = {
+            ...playing,
+            cause: "private-error",
+            track: { ...sessionTrack, temporaryUrl: "private-url" },
+        };
+        //when
+        const result = parsePlayback(incoming);
+
+        //then
+        expect(result).toEqual(playing);
+        expect(JSON.stringify(result)).not.toContain("private");
+    });
+    it.each([
+        { ...idle, revision: -1 },
+        { ...idle, runtimeId: "bad" },
+        { ...idle, state: "unknown" },
+        { ...playing, sessionId: null },
+        { ...playing, cleanupComplete: true },
+        {
+            ...playing,
+            state: "failed",
+            cleanupComplete: true,
+            error: { code: "RAW_ERROR", message: "private" },
+        },
+    ])("should_reject_when_snapshot_invariants_are_broken", (value) => {
+        //when & then
+        expect(() => parsePlayback(value)).toThrow();
+    });
+    it("should_ignore_old_other_guild_and_previous_runtime_events_when_state_is_current", () => {
+        //given
+        const current = parsePlayback(playing);
+
+        //when & then
+        expect(newerPlayback(current, parsePlayback(idle))).toBe(current);
+        expect(
+            newerPlayback(
+                current,
+                parsePlayback({
+                    ...playing,
+                    guildId: "678901234567890123",
+                    revision: 5,
+                }),
+            ),
+        ).toBe(current);
+        expect(
+            newerPlayback(
+                current,
+                parsePlayback({
+                    ...playing,
+                    runtimeId: sessionId,
+                    revision: 100,
+                }),
+            ),
+        ).toBe(current);
+        expect(
+            newerPlayback(
+                current,
+                parsePlayback({ ...playing, revision: 3, state: "stopping" }),
+            )?.state,
+        ).toBe("stopping");
+    });
+    it("should_reject_a_substituted_guild_when_snapshot_response_is_received", async () => {
+        //given
+        vi.stubGlobal(
+            "fetch",
+            vi
+                .fn()
+                .mockResolvedValue(
+                    response({ ...idle, guildId: "678901234567890123" }),
+                ),
+        );
+        //when & then
+        await expect(
+            readPlayback(sessionRequest.guildId, new AbortController().signal),
+        ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    });
+    it("should_make_one_mutation_and_preserve_key_when_response_is_lost", async () => {
+        //given
+        const sending = vi
+            .fn()
+            .mockRejectedValue(new TypeError("connection lost"));
+
+        vi.stubGlobal("fetch", sending);
+        //when & then
+        await expect(
+            startPlayback(
+                sessionRequest.guildId,
+                sessionRequest.voiceChannelId,
+                sessionTrack.trackReference,
+                sessionId,
+                "csrf",
+                new AbortController().signal,
+            ),
+        ).rejects.toThrow("connection lost");
+        expect(sending).toHaveBeenCalledOnce();
+        expect(JSON.parse(sending.mock.calls[0]![1].body as string)).toEqual({
+            requestId: sessionId,
+            voiceChannelId: sessionRequest.voiceChannelId,
+            trackReference: sessionTrack.trackReference,
+        });
+        expect(sending.mock.calls[0]![1]).toMatchObject({
+            credentials: "same-origin",
+            redirect: "error",
+            headers: { "X-CSRF-Token": "csrf" },
+        });
+    });
+    it("should_use_structured_code_when_server_denies_command", async () => {
+        //given
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue(
+                response(
+                    {
+                        error: {
+                            code: "NOT_IN_VOICE_CHANNEL",
+                            message: "untrusted text",
+                        },
+                    },
+                    403,
+                ),
+            ),
+        );
+        //when & then
+        await expect(
+            startPlayback(
+                sessionRequest.guildId,
+                sessionRequest.voiceChannelId,
+                sessionTrack.trackReference,
+                sessionId,
+                "csrf",
+                new AbortController().signal,
+            ),
+        ).rejects.toMatchObject({ status: 403, code: "NOT_IN_VOICE_CHANNEL" });
+    });
+    it("should_reject_stop_receipt_when_it_targets_a_different_session", async () => {
+        //given
+        vi.stubGlobal(
+            "fetch",
+            vi
+                .fn()
+                .mockResolvedValue(
+                    response(
+                        { snapshot: { ...playing, state: "stopping" } },
+                        202,
+                    ),
+                ),
+        );
+        //when & then
+        await expect(
+            stopPlayback(
+                sessionRequest.guildId,
+                runtimeId,
+                "csrf",
+                new AbortController().signal,
+            ),
+        ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    });
+    it("should_preserve_complete_approved_attribution_when_catalog_is_read", async () => {
+        //given
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue(
+                response({
+                    tracks: [{ ...sessionTrack, accessToken: "private" }],
+                }),
+            ),
+        );
+        //when
+        const result = await readCatalog(new AbortController().signal);
+
+        //then
+        expect(result).toEqual(sessionTrack);
+    });
 });

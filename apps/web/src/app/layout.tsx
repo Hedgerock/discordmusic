@@ -1,16 +1,20 @@
-import type { Metadata } from 'next';
-import type { ReactNode } from 'react';
-import './globals.css';
+import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import "@discordmusic/web/app/globals.css";
 
 export const metadata: Metadata = {
-  title: 'Discord Music — слушайте вместе',
-  description: 'Панель совместного прослушивания музыки в Discord.',
+    title: "Discord Music — слушайте вместе",
+    description: "Панель совместного прослушивания музыки в Discord.",
 };
 
-export default function RootLayout({ children }: { readonly children: ReactNode }) {
-  return (
-    <html lang="ru">
-      <body>{children}</body>
-    </html>
-  );
+export default function RootLayout({
+    children,
+}: {
+    readonly children: ReactNode;
+}) {
+    return (
+        <html lang="ru">
+            <body>{children}</body>
+        </html>
+    );
 }

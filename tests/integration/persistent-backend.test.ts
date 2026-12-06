@@ -1,645 +1,836 @@
-import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
-import { queueRuntimeFromRunner } from '../support/queue-runtime.js';
-import type { QueueRuntimeFactory } from '../../src/adapters/session/queue-sessions.js';
-import { Client, Events } from 'discord.js';
-import { randomUUID } from 'node:crypto';
-import type { Guild } from 'discord.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startMusicBackend } from '../../src/app/start-music-backend.js';
-import type { MusicBackend } from '../../src/app/start-music-backend.js';
-import { SessionStop } from '../../src/adapters/session/playback-sessions.js';
-import { WebSessions } from '../../src/adapters/auth/web-sessions.js';
-import type { SessionRunner } from '../../src/adapters/session/playback-sessions.js';
+import { randomUUID } from "node:crypto";
+
+import { Client, Events } from "discord.js";
+import type { Guild } from "discord.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import { queueRuntimeFromRunner } from "../support/queue-runtime.js";
+import type { QueueRuntimeFactory } from "@discordmusic/adapters/session/queue-sessions.js";
+import { startMusicBackend } from "@discordmusic/app/start-music-backend.js";
+import type { MusicBackend } from "@discordmusic/app/start-music-backend.js";
+import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
+import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
+import type { SessionRunner } from "@discordmusic/adapters/session/playback-sessions.js";
 import {
-  controlledRunner,
-  deferred,
-  sessionRequest as request,
-} from '../support/session-fixture.js';
+    controlledRunner,
+    deferred,
+    sessionRequest as request,
+} from "../support/session-fixture.js";
 
 const config = {
-  token: 'private-token',
-  guilds: [
-    { guildId: request.guildId, textChannelId: '345678901234567890' },
-    { guildId: 'second-guild', textChannelId: 'second-text' },
-  ],
-  ffmpegPath: 'test-binary',
-  port: 0,
+    token: "private-token",
+    guilds: [
+        { guildId: request.guildId, textChannelId: "345678901234567890" },
+        { guildId: "second-guild", textChannelId: "second-text" },
+    ],
+    ffmpegPath: "test-binary",
+    port: 0,
 };
+
 function setup() {
-  const client = new Client({
-    intents: [],
-    rest: { hashSweepInterval: 0, handlerSweepInterval: 0 },
-  });
-  vi.spyOn(client, 'isReady').mockReturnValue(true);
-  vi.spyOn(client, 'destroy').mockResolvedValue();
-  vi.spyOn(client, 'login').mockImplementation(async () => {
-    client.emit(Events.ClientReady, client as Client<true>);
-    return config.token;
-  });
-  const runner = controlledRunner();
-  const run: SessionRunner = (input, signal, state) => {
-    const result = runner.run(input, signal, state);
-    const current = runner.runs.at(-1)!;
-    const cancelled = () =>
-      current.result.resolve({
-        outcome: signal.reason instanceof SessionStop ? 'stopped' : 'failed',
-        cleanupComplete: true,
-        ...(signal.reason instanceof SessionStop
-          ? {}
-          : { error: { code: 'DISCORD_UNAVAILABLE' as const, message: 'Discord unavailable.' } }),
-      });
-    signal.addEventListener('abort', cancelled, { once: true });
-    if (signal.aborted) cancelled();
-    return result.finally(() => signal.removeEventListener('abort', cancelled));
-  };
-  const verify = vi.fn().mockResolvedValue(undefined);
-  const createClient = vi.fn(() => client);
-  const access = {
-    check: vi.fn().mockResolvedValue({
-      status: 'available',
-      actorVoiceChannelId: request.voiceChannelId,
-      canView: true,
-      canConnect: true,
-      botCanPlay: true,
-    }),
-  };
-  return {
-    client,
-    ...runner,
-    verify,
-    createClient,
-    dependencies: {
-      createClient,
-      verify,
-      createRunner: (): QueueRuntimeFactory => (queue, signal, changed) =>
-        queueRuntimeFromRunner(queue, signal, changed, run),
-      createAccess: () => access,
-    },
-  };
+    const client = new Client({
+        intents: [],
+        rest: { hashSweepInterval: 0, handlerSweepInterval: 0 },
+    });
+
+    vi.spyOn(client, "isReady").mockReturnValue(true);
+    vi.spyOn(client, "destroy").mockResolvedValue();
+    vi.spyOn(client, "login").mockImplementation(async () => {
+        client.emit(Events.ClientReady, client as Client<true>);
+
+        return config.token;
+    });
+    const runner = controlledRunner();
+    const run: SessionRunner = (input, signal, state) => {
+        const result = runner.run(input, signal, state);
+        const current = runner.runs.at(-1)!;
+        const cancelled = () =>
+            current.result.resolve({
+                outcome:
+                    signal.reason instanceof SessionStop ? "stopped" : "failed",
+                cleanupComplete: true,
+                ...(signal.reason instanceof SessionStop
+                    ? {}
+                    : {
+                          error: {
+                              code: "DISCORD_UNAVAILABLE" as const,
+                              message: "Discord unavailable.",
+                          },
+                      }),
+            });
+
+        signal.addEventListener("abort", cancelled, { once: true });
+
+        if (signal.aborted) {
+            cancelled();
+        }
+
+        return result.finally(() =>
+            signal.removeEventListener("abort", cancelled),
+        );
+    };
+    const verify = vi.fn().mockResolvedValue(undefined);
+    const createClient = vi.fn(() => client);
+    const access = {
+        check: vi.fn().mockResolvedValue({
+            status: "available",
+            actorVoiceChannelId: request.voiceChannelId,
+            canView: true,
+            canConnect: true,
+            botCanPlay: true,
+        }),
+    };
+
+    return {
+        client,
+        ...runner,
+        verify,
+        createClient,
+        dependencies: {
+            createClient,
+            verify,
+            createRunner: (): QueueRuntimeFactory => (queue, signal, changed) =>
+                queueRuntimeFromRunner(queue, signal, changed, run),
+            createAccess: () => access,
+        },
+    };
 }
 const opened: MusicBackend[] = [];
+
 async function open(context: ReturnType<typeof setup>, signal?: AbortSignal) {
-  const backend = await startMusicBackend(config, {
-    ...context.dependencies,
-    ...(signal ? { signal } : {}),
-  });
-  opened.push(backend);
-  return backend;
-}
-describe('persistent Discord client and session assembly', () => {
-  afterEach(async () => {
-    for (const backend of opened.splice(0)) await backend.close();
-    vi.useRealTimers();
-  });
-  it('should_link_http_access_and_new_session_when_diagnostics_are_enabled', async () => {
-    //given
-    const context = setup();
-    const records: Record<string, unknown>[] = [];
-    const store = new WebSessions();
-    const attempt = store.begin();
-    store.claim(attempt.attempt.state, attempt.browser);
-    const signedIn = store.finish(attempt.attempt, {
-      user: { id: request.actorId, displayName: 'Listener' },
-      accessToken: 'private-access',
-      expiresAt: Date.now() + 60000,
-    });
-    const publicOrigin = 'http://127.0.0.1:3000';
-    const backend = await startMusicBackend(
-      {
-        ...config,
-        auth: {
-          publicOrigin,
-          clientId: '567890123456789012',
-          clientSecret: 'private-secret',
-          secureCookies: false,
-        },
-      },
-      {
-        ...context.dependencies,
-        diagnostics: new DiagnosticLog((line) => records.push(JSON.parse(line))),
-        webAuth: {
-          store,
-          provider: {
-            authorizationUrl: () => '',
-            exchange: async () => {
-              throw new Error();
-            },
-            guildIds: async () => [request.guildId],
-          },
-          directory: () => ({
-            listGuilds: async () => ({ status: 'available', guilds: [] }),
-            listVoiceChannels: async () => ({ status: 'available', channels: [] }),
-          }),
-        },
-      },
-    );
-    opened.push(backend);
-    const requestId = randomUUID();
-    //when
-    const response = await fetch(
-      `http://127.0.0.1:${backend.address.port}/api/guilds/${request.guildId}/playback`,
-      {
-        method: 'POST',
-        headers: {
-          Cookie: `dm_session=${signedIn.token}`,
-          Origin: publicOrigin,
-          'X-CSRF-Token': signedIn.session.csrfToken,
-          'X-Music-Trace': requestId,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requestId: randomUUID(),
-          voiceChannelId: request.voiceChannelId,
-          trackReference: request.trackReference,
-        }),
-      },
-    );
-    const receipt = (await response.json()) as { sessionId: string };
-    //then
-    expect(response.status).toBe(202);
-    expect(response.headers.get('x-music-trace')).toBe(requestId);
-    expect(records).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: 'http.start',
-          requestId,
-          route: 'snapshot',
-          method: 'POST',
-        }),
-        expect.objectContaining({ event: 'phase.end', requestId, phase: 'access', outcome: 'ok' }),
-        expect.objectContaining({
-          event: 'session.accepted',
-          requestId,
-          sessionId: receipt.sessionId,
-          guildId: request.guildId,
-        }),
-        expect.objectContaining({ event: 'http.end', requestId, reason: 'finish', status: 202 }),
-      ]),
-    );
-    expect(JSON.stringify(records)).not.toMatch(/private|Cookie|csrf|Approved/);
-  });
-  it('should_prevent_admission_when_logout_happens_during_real_app_access_check', async () => {
-    //given
-    const context = setup();
-    const store = new WebSessions();
-    const attempt = store.begin();
-    store.claim(attempt.attempt.state, attempt.browser);
-    const signedIn = store.finish(attempt.attempt, {
-      user: { id: request.actorId, displayName: 'Listener' },
-      accessToken: 'private-access',
-      expiresAt: Date.now() + 60_000,
-    });
-    const publicOrigin = 'http://127.0.0.1:3000';
-    const backend = await startMusicBackend(
-      {
-        ...config,
-        auth: {
-          publicOrigin,
-          clientId: '567890123456789012',
-          clientSecret: 'private-secret',
-          secureCookies: false,
-        },
-      },
-      {
-        ...context.dependencies,
-        webAuth: {
-          store,
-          provider: {
-            authorizationUrl: () => '',
-            exchange: async () => {
-              throw new Error();
-            },
-            guildIds: async () => [request.guildId],
-          },
-          directory: () => ({
-            listGuilds: async () => ({ status: 'available', guilds: [] }),
-            listVoiceChannels: async () => ({ status: 'available', channels: [] }),
-          }),
-        },
-      },
-    );
-    opened.push(backend);
-    const access = context.dependencies.createAccess();
-    const pending = deferred<Awaited<ReturnType<typeof access.check>>>();
-    access.check.mockReturnValueOnce(pending.promise);
-    const posting = fetch(
-      `http://127.0.0.1:${backend.address.port}/api/guilds/${request.guildId}/playback`,
-      {
-        method: 'POST',
-        headers: {
-          Cookie: `dm_session=${signedIn.token}`,
-          Origin: publicOrigin,
-          'X-CSRF-Token': signedIn.session.csrfToken,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          requestId: randomUUID(),
-          voiceChannelId: request.voiceChannelId,
-          trackReference: request.trackReference,
-        }),
-      },
-    );
-    await vi.waitFor(() => expect(access.check).toHaveBeenCalled());
-    //when
-    store.logout(signedIn.session);
-    pending.resolve({
-      status: 'available',
-      actorVoiceChannelId: request.voiceChannelId,
-      canView: true,
-      canConnect: true,
-      botCanPlay: true,
-    });
-    //then
-    expect((await posting).status).toBe(401);
-    expect(context.run).not.toHaveBeenCalled();
-    expect(backend.readSnapshot(request.guildId)?.state).toBe('idle');
-  });
-  it('should_preserve_playback_when_web_session_is_logged_out', async () => {
-    //given
-    const context = setup();
-    const store = new WebSessions();
-    const login = store.begin();
-    store.claim(login.attempt.state, login.browser);
-    const signedIn = store.finish(login.attempt, {
-      user: { id: request.actorId, displayName: 'Listener' },
-      accessToken: 'private-oauth-access',
-      expiresAt: Date.now() + 60_000,
-    });
-    const publicOrigin = 'http://127.0.0.1:3000';
-    const backend = await startMusicBackend(
-      {
-        ...config,
-        auth: {
-          publicOrigin,
-          clientId: '567890123456789012',
-          clientSecret: 'private-secret',
-          secureCookies: false,
-        },
-      },
-      {
-        ...context.dependencies,
-        webAuth: {
-          store,
-          provider: {
-            authorizationUrl: () => '',
-            exchange: async () => {
-              throw new Error();
-            },
-            guildIds: async () => [],
-          },
-          directory: () => ({
-            listGuilds: async () => ({ status: 'available', guilds: [] }),
-            listVoiceChannels: async () => ({ status: 'available', channels: [] }),
-          }),
-        },
-      },
-    );
-    opened.push(backend);
-    await backend.commands.start.execute(request);
-    //when
-    const response = await fetch(`http://127.0.0.1:${backend.address.port}/auth/logout`, {
-      method: 'POST',
-      headers: {
-        Origin: publicOrigin,
-        Cookie: `dm_session=${signedIn.token}`,
-        'X-CSRF-Token': signedIn.session.csrfToken,
-      },
-    });
-    //then
-    expect(response.status).toBe(204);
-    expect(store.get(signedIn.token)).toBeUndefined();
-    expect(context.runs[0]?.signal.aborted).toBe(false);
-    expect(context.client.destroy).not.toHaveBeenCalled();
-  });
-  it('should_keep_one_client_across_completed_and_failed_sessions_when_new_commands_arrive', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    //when
-    await backend.commands.start.execute(request);
-    context.runs[0]!.state('playing');
-    context.runs[0]!.result.resolve({ outcome: 'completed', cleanupComplete: true });
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('completed'));
-    await backend.commands.start.execute({ ...request, requestId: 'second' });
-    context.runs[1]!.result.resolve({
-      outcome: 'failed',
-      cleanupComplete: true,
-      error: { code: 'SOURCE_UNAVAILABLE', message: 'Source unavailable.' },
-      cause: new Error(config.token),
-    });
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('failed'));
-    const third = await backend.commands.start.execute({ ...request, requestId: 'third' });
-    //then
-    expect(third.status).toBe('accepted');
-    expect(context.createClient).toHaveBeenCalledOnce();
-    expect(context.client.login).toHaveBeenCalledExactlyOnceWith(config.token);
-    expect(context.client.destroy).not.toHaveBeenCalled();
-    expect(backend.isReady()).toBe(true);
-    expect(JSON.stringify(backend.readSnapshot(request.guildId))).not.toContain(config.token);
-  });
-  it('should_serve_real_readiness_without_playback_routes_when_client_is_connected', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    const origin = `http://127.0.0.1:${backend.address.port}`;
-    //when
-    const ready = await fetch(`${origin}/api/health`);
-    const playback = await fetch(`${origin}/api/playback`, { method: 'POST' });
-    //then
-    expect(ready.status).toBe(200);
-    expect(await ready.json()).toEqual({ status: 'ready' });
-    expect(playback.status).toBe(404);
-    expect(context.run).not.toHaveBeenCalled();
-  });
-  it('should_restore_admission_without_restarting_audio_when_gateway_reidentifies_with_shard_ready', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    await backend.commands.start.execute(request);
-    context.client.emit(Events.ShardReconnecting, 0);
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('failed'));
-    //when
-    // The SDK manager can remain Ready and omit a second ClientReady after re-identification.
-    context.client.emit(Events.ShardReady, 0, new Set());
-    //then
-    expect(backend.isReady()).toBe(true);
-    expect((await fetch(`http://127.0.0.1:${backend.address.port}/api/health`)).status).toBe(200);
-    expect(context.run).toHaveBeenCalledOnce();
-    expect(
-      (await backend.commands.start.execute({ ...request, requestId: 'after-reidentify' })).status,
-    ).toBe('accepted');
-  });
-  it('should_keep_admission_closed_when_another_shard_is_still_reconnecting', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    context.client.emit(Events.ShardReconnecting, 0);
-    context.client.emit(Events.ShardReconnecting, 1);
-    //when
-    context.client.emit(Events.ShardResume, 0, 0);
-    context.client.emit(Events.ShardReady, 0, new Set());
-    //then
-    expect(backend.isReady()).toBe(false);
-    expect((await fetch(`http://127.0.0.1:${backend.address.port}/api/health`)).status).toBe(503);
-    context.client.emit(Events.ShardReady, 1, new Set());
-    expect(backend.isReady()).toBe(true);
-    expect(context.run).not.toHaveBeenCalled();
-  });
-  it('should_log_gate_inputs_without_error_details_when_gateway_changes_state', async () => {
-    //given
-    const context = setup();
-    const records: Record<string, unknown>[] = [];
     const backend = await startMusicBackend(config, {
-      ...context.dependencies,
-      diagnostics: new DiagnosticLog((line) => records.push(JSON.parse(line))),
+        ...context.dependencies,
+        ...(signal ? { signal } : {}),
     });
+
     opened.push(backend);
-    //when
-    context.client.emit(
-      Events.ShardError,
-      Object.assign(new Error('private-token'), { code: 'ECONNRESET' }),
-      0,
-    );
-    expect(backend.isReady()).toBe(false);
-    context.client.emit(Events.ShardReady, 0, new Set());
-    expect(backend.isReady()).toBe(true);
-    context.client.emit(Events.Error, Object.assign(new Error('private-token'), { code: 50035 }));
-    context.client.emit(Events.ShardReady, 0, new Set());
-    context.client.emit(
-      Events.Error,
-      Object.defineProperty(new Error('private-token'), 'code', {
-        get() {
-          throw new Error('private-value');
-        },
-      }),
-    );
-    context.client.emit(Events.ShardReady, 0, new Set());
-    expect(backend.isReady()).toBe(true);
-    await backend.close();
-    //then
-    expect(records).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: 'gateway.state',
-          gatewayEvent: 'shard_error',
-          shardId: 0,
-          errorCode: 'ECONNRESET',
-          gatewayReady: false,
-        }),
-        expect.objectContaining({
-          event: 'gateway.state',
-          gatewayEvent: 'shard_ready',
-          shardId: 0,
-          gatewayReady: true,
-        }),
-        expect.objectContaining({
-          event: 'backend.readiness',
-          ready: false,
-          sdkReady: true,
-          pendingShardCount: 1,
-        }),
-      ]),
-    );
-    expect(
-      records
-        .filter((record) => record.gatewayEvent === 'client_error')
-        .every((record) => !('closeCode' in record)),
-    ).toBe(true);
-    expect(JSON.stringify(records)).not.toMatch(/private-token|test-binary/);
-    expect(context.client.listenerCount(Events.ShardReady)).toBe(0);
-  });
-  it('should_cancel_sessions_and_restore_only_explicit_starts_when_gateway_recovers', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    await backend.commands.start.execute(request);
-    await backend.commands.start.execute({ ...request, guildId: 'second-guild' });
-    //when
-    context.client.emit(
-      Events.ShardDisconnect,
-      { code: 1006, wasClean: false, reason: 'test disconnect' },
-      0,
-    );
-    const unavailable = await fetch(`http://127.0.0.1:${backend.address.port}/api/health`);
-    const denied = await backend.commands.start.execute({
-      ...request,
-      requestId: 'during-disconnect',
+
+    return backend;
+}
+describe("persistent Discord client and session assembly", () => {
+    afterEach(async () => {
+        for (const backend of opened.splice(0)) {
+            await backend.close();
+        }
+
+        vi.useRealTimers();
     });
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('failed'));
-    context.client.emit(Events.ShardResume, 0, 1);
-    //then
-    expect(unavailable.status).toBe(503);
-    expect(denied).toMatchObject({ code: 'DISCORD_UNAVAILABLE' });
-    expect(context.runs.every((run) => run.signal.aborted)).toBe(true);
-    expect(context.run).toHaveBeenCalledTimes(2);
-    expect(backend.isReady()).toBe(true);
-    expect(
-      (await backend.commands.start.execute({ ...request, requestId: 'after-recovery' })).status,
-    ).toBe('accepted');
-    expect(context.client.destroy).not.toHaveBeenCalled();
-  });
-  it('should_cancel_only_affected_guild_when_guild_becomes_unavailable', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    await backend.commands.start.execute(request);
-    await backend.commands.start.execute({ ...request, guildId: 'second-guild' });
-    //when
-    context.client.emit(Events.GuildUnavailable, { id: request.guildId } as Guild);
-    //then
-    expect(context.runs[0]!.signal.aborted).toBe(true);
-    expect(context.runs[1]!.signal.aborted).toBe(false);
-    expect(backend.isReady()).toBe(true);
-  });
-  it('should_require_restart_when_session_was_invalidated', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    //when
-    context.client.emit(Events.Invalidated);
-    context.client.emit(Events.ShardResume, 0, 0);
-    //then
-    expect(backend.isReady()).toBe(false);
-    expect(await backend.commands.start.execute(request)).toMatchObject({
-      code: 'DISCORD_UNAVAILABLE',
+    it("should_link_http_access_and_new_session_when_diagnostics_are_enabled", async () => {
+        //given
+        const context = setup();
+        const records: Record<string, unknown>[] = [];
+        const store = new WebSessions();
+        const attempt = store.begin();
+
+        store.claim(attempt.attempt.state, attempt.browser);
+        const signedIn = store.finish(attempt.attempt, {
+            user: { id: request.actorId, displayName: "Listener" },
+            accessToken: "private-access",
+            expiresAt: Date.now() + 60000,
+        });
+        const publicOrigin = "http://127.0.0.1:3000";
+        const backend = await startMusicBackend(
+            {
+                ...config,
+                auth: {
+                    publicOrigin,
+                    clientId: "567890123456789012",
+                    clientSecret: "private-secret",
+                    secureCookies: false,
+                },
+            },
+            {
+                ...context.dependencies,
+                diagnostics: new DiagnosticLog((line) =>
+                    records.push(JSON.parse(line)),
+                ),
+                webAuth: {
+                    store,
+                    provider: {
+                        authorizationUrl: () => "",
+                        exchange: async () => {
+                            throw new Error();
+                        },
+                        guildIds: async () => [request.guildId],
+                    },
+                    directory: () => ({
+                        listGuilds: async () => ({
+                            status: "available",
+                            guilds: [],
+                        }),
+                        listVoiceChannels: async () => ({
+                            status: "available",
+                            channels: [],
+                        }),
+                    }),
+                },
+            },
+        );
+
+        opened.push(backend);
+        const requestId = randomUUID();
+        //when
+        const response = await fetch(
+            `http://127.0.0.1:${backend.address.port}/api/guilds/${request.guildId}/playback`,
+            {
+                method: "POST",
+                headers: {
+                    Cookie: `dm_session=${signedIn.token}`,
+                    Origin: publicOrigin,
+                    "X-CSRF-Token": signedIn.session.csrfToken,
+                    "X-Music-Trace": requestId,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    requestId: randomUUID(),
+                    voiceChannelId: request.voiceChannelId,
+                    trackReference: request.trackReference,
+                }),
+            },
+        );
+        const receipt = (await response.json()) as { sessionId: string };
+
+        //then
+        expect(response.status).toBe(202);
+        expect(response.headers.get("x-music-trace")).toBe(requestId);
+        expect(records).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    event: "http.start",
+                    requestId,
+                    route: "snapshot",
+                    method: "POST",
+                }),
+                expect.objectContaining({
+                    event: "phase.end",
+                    requestId,
+                    phase: "access",
+                    outcome: "ok",
+                }),
+                expect.objectContaining({
+                    event: "session.accepted",
+                    requestId,
+                    sessionId: receipt.sessionId,
+                    guildId: request.guildId,
+                }),
+                expect.objectContaining({
+                    event: "http.end",
+                    requestId,
+                    reason: "finish",
+                    status: 202,
+                }),
+            ]),
+        );
+        expect(JSON.stringify(records)).not.toMatch(
+            /private|Cookie|csrf|Approved/,
+        );
     });
-  });
-  it('should_destroy_client_once_and_remove_runtime_listeners_when_shutdown_repeats', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    await backend.commands.start.execute(request);
-    //when
-    const first = backend.close();
-    const second = backend.close();
-    //then
-    expect(second).toBe(first);
-    expect(await first).toBe(true);
-    expect(backend.readSnapshot(request.guildId)).toMatchObject({
-      state: 'stopped',
-      cleanupComplete: true,
+    it("should_prevent_admission_when_logout_happens_during_real_app_access_check", async () => {
+        //given
+        const context = setup();
+        const store = new WebSessions();
+        const attempt = store.begin();
+
+        store.claim(attempt.attempt.state, attempt.browser);
+        const signedIn = store.finish(attempt.attempt, {
+            user: { id: request.actorId, displayName: "Listener" },
+            accessToken: "private-access",
+            expiresAt: Date.now() + 60_000,
+        });
+        const publicOrigin = "http://127.0.0.1:3000";
+        const backend = await startMusicBackend(
+            {
+                ...config,
+                auth: {
+                    publicOrigin,
+                    clientId: "567890123456789012",
+                    clientSecret: "private-secret",
+                    secureCookies: false,
+                },
+            },
+            {
+                ...context.dependencies,
+                webAuth: {
+                    store,
+                    provider: {
+                        authorizationUrl: () => "",
+                        exchange: async () => {
+                            throw new Error();
+                        },
+                        guildIds: async () => [request.guildId],
+                    },
+                    directory: () => ({
+                        listGuilds: async () => ({
+                            status: "available",
+                            guilds: [],
+                        }),
+                        listVoiceChannels: async () => ({
+                            status: "available",
+                            channels: [],
+                        }),
+                    }),
+                },
+            },
+        );
+
+        opened.push(backend);
+        const access = context.dependencies.createAccess();
+        const pending = deferred<Awaited<ReturnType<typeof access.check>>>();
+
+        access.check.mockReturnValueOnce(pending.promise);
+        const posting = fetch(
+            `http://127.0.0.1:${backend.address.port}/api/guilds/${request.guildId}/playback`,
+            {
+                method: "POST",
+                headers: {
+                    Cookie: `dm_session=${signedIn.token}`,
+                    Origin: publicOrigin,
+                    "X-CSRF-Token": signedIn.session.csrfToken,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    requestId: randomUUID(),
+                    voiceChannelId: request.voiceChannelId,
+                    trackReference: request.trackReference,
+                }),
+            },
+        );
+
+        await vi.waitFor(() => expect(access.check).toHaveBeenCalled());
+        //when
+        store.logout(signedIn.session);
+        pending.resolve({
+            status: "available",
+            actorVoiceChannelId: request.voiceChannelId,
+            canView: true,
+            canConnect: true,
+            botCanPlay: true,
+        });
+        //then
+        expect((await posting).status).toBe(401);
+        expect(context.run).not.toHaveBeenCalled();
+        expect(backend.readSnapshot(request.guildId)?.state).toBe("idle");
     });
-    expect(backend.isReady()).toBe(false);
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-    expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
-    expect(context.client.listenerCount(Events.GuildUnavailable)).toBe(0);
-  });
-  it('should_close_shared_analysis_pool_once_when_backend_shutdown_repeats', async () => {
-    //given
-    const context = setup();
-    const analysis = { open: vi.fn(), close: vi.fn().mockResolvedValue(true) };
-    const backend = await startMusicBackend(config, { ...context.dependencies, analysis });
-    opened.push(backend);
-    await backend.commands.start.execute(request);
-    //when
-    const first = backend.close();
-    const second = backend.close();
-    //then
-    expect(second).toBe(first);
-    expect(await first).toBe(true);
-    expect(analysis.close).toHaveBeenCalledOnce();
-    expect(backend.readSnapshot(request.guildId)?.cleanupComplete).toBe(true);
-  });
-  it('should_preserve_audio_cleanup_result_when_optional_analysis_shutdown_is_unconfirmed', async () => {
-    //given
-    const context = setup();
-    const analysis = { open: vi.fn(), close: vi.fn().mockResolvedValue(false) };
-    const backend = await startMusicBackend(config, { ...context.dependencies, analysis });
-    opened.push(backend);
-    await backend.commands.start.execute(request);
-    context.runs[0]!.result.resolve({ outcome: 'completed', cleanupComplete: true });
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('completed'));
-    expect(analysis.close).not.toHaveBeenCalled();
-    //when
-    const clean = await backend.close();
-    //then
-    expect(clean).toBe(false);
-    expect(backend.readSnapshot(request.guildId)).toMatchObject({
-      state: 'completed',
-      cleanupComplete: true,
+    it("should_preserve_playback_when_web_session_is_logged_out", async () => {
+        //given
+        const context = setup();
+        const store = new WebSessions();
+        const login = store.begin();
+
+        store.claim(login.attempt.state, login.browser);
+        const signedIn = store.finish(login.attempt, {
+            user: { id: request.actorId, displayName: "Listener" },
+            accessToken: "private-oauth-access",
+            expiresAt: Date.now() + 60_000,
+        });
+        const publicOrigin = "http://127.0.0.1:3000";
+        const backend = await startMusicBackend(
+            {
+                ...config,
+                auth: {
+                    publicOrigin,
+                    clientId: "567890123456789012",
+                    clientSecret: "private-secret",
+                    secureCookies: false,
+                },
+            },
+            {
+                ...context.dependencies,
+                webAuth: {
+                    store,
+                    provider: {
+                        authorizationUrl: () => "",
+                        exchange: async () => {
+                            throw new Error();
+                        },
+                        guildIds: async () => [],
+                    },
+                    directory: () => ({
+                        listGuilds: async () => ({
+                            status: "available",
+                            guilds: [],
+                        }),
+                        listVoiceChannels: async () => ({
+                            status: "available",
+                            channels: [],
+                        }),
+                    }),
+                },
+            },
+        );
+
+        opened.push(backend);
+        await backend.commands.start.execute(request);
+        //when
+        const response = await fetch(
+            `http://127.0.0.1:${backend.address.port}/auth/logout`,
+            {
+                method: "POST",
+                headers: {
+                    Origin: publicOrigin,
+                    Cookie: `dm_session=${signedIn.token}`,
+                    "X-CSRF-Token": signedIn.session.csrfToken,
+                },
+            },
+        );
+
+        //then
+        expect(response.status).toBe(204);
+        expect(store.get(signedIn.token)).toBeUndefined();
+        expect(context.runs[0]?.signal.aborted).toBe(false);
+        expect(context.client.destroy).not.toHaveBeenCalled();
     });
-    expect(analysis.close).toHaveBeenCalledOnce();
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_avoid_client_when_ffmpeg_verification_fails', async () => {
-    //given
-    const context = setup();
-    context.verify.mockRejectedValue(new Error('binary is missing'));
-    //when & then
-    await expect(startMusicBackend(config, context.dependencies)).rejects.toMatchObject({
-      message: 'Music backend failed during FFmpeg verification.',
-      cause: { message: 'binary is missing' },
+    it("should_keep_one_client_across_completed_and_failed_sessions_when_new_commands_arrive", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        //when
+        await backend.commands.start.execute(request);
+        context.runs[0]!.state("playing");
+        context.runs[0]!.result.resolve({
+            outcome: "completed",
+            cleanupComplete: true,
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe(
+                "completed",
+            ),
+        );
+        await backend.commands.start.execute({
+            ...request,
+            requestId: "second",
+        });
+        context.runs[1]!.result.resolve({
+            outcome: "failed",
+            cleanupComplete: true,
+            error: {
+                code: "SOURCE_UNAVAILABLE",
+                message: "Source unavailable.",
+            },
+            cause: new Error(config.token),
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
+        );
+        const third = await backend.commands.start.execute({
+            ...request,
+            requestId: "third",
+        });
+
+        //then
+        expect(third.status).toBe("accepted");
+        expect(context.createClient).toHaveBeenCalledOnce();
+        expect(context.client.login).toHaveBeenCalledExactlyOnceWith(
+            config.token,
+        );
+        expect(context.client.destroy).not.toHaveBeenCalled();
+        expect(backend.isReady()).toBe(true);
+        expect(
+            JSON.stringify(backend.readSnapshot(request.guildId)),
+        ).not.toContain(config.token);
     });
-    expect(context.createClient).not.toHaveBeenCalled();
-  });
-  it('should_clean_client_and_preserve_private_cause_when_login_fails', async () => {
-    //given
-    const context = setup();
-    const cause = new Error(config.token);
-    vi.mocked(context.client.login).mockRejectedValue(cause);
-    //when & then
-    await expect(startMusicBackend(config, context.dependencies)).rejects.toMatchObject({
-      message: 'Music backend failed during Discord connection.',
-      cause,
+    it("should_serve_real_readiness_without_playback_routes_when_client_is_connected", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+        const origin = `http://127.0.0.1:${backend.address.port}`;
+        //when
+        const ready = await fetch(`${origin}/api/health`);
+        const playback = await fetch(`${origin}/api/playback`, {
+            method: "POST",
+        });
+
+        //then
+        expect(ready.status).toBe(200);
+        expect(await ready.json()).toEqual({ status: "ready" });
+        expect(playback.status).toBe(404);
+        expect(context.run).not.toHaveBeenCalled();
     });
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_clean_client_when_shutdown_arrives_during_login', async () => {
-    //given
-    const context = setup();
-    const cancellation = new AbortController();
-    const login = deferred<string>();
-    vi.mocked(context.client.login).mockReturnValue(login.promise);
-    const starting = startMusicBackend(config, {
-      ...context.dependencies,
-      signal: cancellation.signal,
+    it("should_restore_admission_without_restarting_audio_when_gateway_reidentifies_with_shard_ready", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        await backend.commands.start.execute(request);
+        context.client.emit(Events.ShardReconnecting, 0);
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
+        );
+        //when
+        // The SDK manager can remain Ready and omit a second ClientReady after re-identification.
+        context.client.emit(Events.ShardReady, 0, new Set());
+        //then
+        expect(backend.isReady()).toBe(true);
+        expect(
+            (await fetch(`http://127.0.0.1:${backend.address.port}/api/health`))
+                .status,
+        ).toBe(200);
+        expect(context.run).toHaveBeenCalledOnce();
+        expect(
+            (
+                await backend.commands.start.execute({
+                    ...request,
+                    requestId: "after-reidentify",
+                })
+            ).status,
+        ).toBe("accepted");
     });
-    const rejected = expect(starting).rejects.toThrow('Discord connection');
-    await vi.waitFor(() => expect(context.client.login).toHaveBeenCalledOnce());
-    //when
-    cancellation.abort();
-    login.resolve(config.token);
-    //then
-    await rejected;
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_bound_login_when_ready_event_never_arrives', async () => {
-    //given
-    vi.useFakeTimers();
-    const context = setup();
-    vi.mocked(context.client.login).mockResolvedValue(config.token);
-    const result = startMusicBackend(config, context.dependencies);
-    const rejected = expect(result).rejects.toThrow('Discord connection');
-    //when
-    await vi.advanceTimersByTimeAsync(20_000);
-    //then
-    await rejected;
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
-  });
-  it('should_report_unclean_shutdown_when_session_cleanup_is_incomplete', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    await backend.commands.start.execute(request);
-    context.runs[0]!.result.resolve({ outcome: 'failed', cleanupComplete: false });
-    await vi.waitFor(() => expect(backend.readSnapshot(request.guildId)?.state).toBe('failed'));
-    //when
-    const clean = await backend.close();
-    //then
-    expect(clean).toBe(false);
-    expect(context.client.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_report_unclean_shutdown_when_discord_client_cannot_be_closed', async () => {
-    //given
-    const context = setup();
-    const backend = await open(context);
-    vi.mocked(context.client.destroy).mockRejectedValue(new Error('private transport error'));
-    //when
-    const clean = await backend.close();
-    //then
-    expect(clean).toBe(false);
-    expect(backend.isReady()).toBe(false);
-    expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
-  });
+    it("should_keep_admission_closed_when_another_shard_is_still_reconnecting", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        context.client.emit(Events.ShardReconnecting, 0);
+        context.client.emit(Events.ShardReconnecting, 1);
+        //when
+        context.client.emit(Events.ShardResume, 0, 0);
+        context.client.emit(Events.ShardReady, 0, new Set());
+        //then
+        expect(backend.isReady()).toBe(false);
+        expect(
+            (await fetch(`http://127.0.0.1:${backend.address.port}/api/health`))
+                .status,
+        ).toBe(503);
+        context.client.emit(Events.ShardReady, 1, new Set());
+        expect(backend.isReady()).toBe(true);
+        expect(context.run).not.toHaveBeenCalled();
+    });
+    it("should_log_gate_inputs_without_error_details_when_gateway_changes_state", async () => {
+        //given
+        const context = setup();
+        const records: Record<string, unknown>[] = [];
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            diagnostics: new DiagnosticLog((line) =>
+                records.push(JSON.parse(line)),
+            ),
+        });
+
+        opened.push(backend);
+        //when
+        context.client.emit(
+            Events.ShardError,
+            Object.assign(new Error("private-token"), { code: "ECONNRESET" }),
+            0,
+        );
+        expect(backend.isReady()).toBe(false);
+        context.client.emit(Events.ShardReady, 0, new Set());
+        expect(backend.isReady()).toBe(true);
+        context.client.emit(
+            Events.Error,
+            Object.assign(new Error("private-token"), { code: 50035 }),
+        );
+        context.client.emit(Events.ShardReady, 0, new Set());
+        context.client.emit(
+            Events.Error,
+            Object.defineProperty(new Error("private-token"), "code", {
+                get() {
+                    throw new Error("private-value");
+                },
+            }),
+        );
+        context.client.emit(Events.ShardReady, 0, new Set());
+        expect(backend.isReady()).toBe(true);
+        await backend.close();
+        //then
+        expect(records).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    event: "gateway.state",
+                    gatewayEvent: "shard_error",
+                    shardId: 0,
+                    errorCode: "ECONNRESET",
+                    gatewayReady: false,
+                }),
+                expect.objectContaining({
+                    event: "gateway.state",
+                    gatewayEvent: "shard_ready",
+                    shardId: 0,
+                    gatewayReady: true,
+                }),
+                expect.objectContaining({
+                    event: "backend.readiness",
+                    ready: false,
+                    sdkReady: true,
+                    pendingShardCount: 1,
+                }),
+            ]),
+        );
+        expect(
+            records
+                .filter((record) => record.gatewayEvent === "client_error")
+                .every((record) => !("closeCode" in record)),
+        ).toBe(true);
+        expect(JSON.stringify(records)).not.toMatch(
+            /private-token|test-binary/,
+        );
+        expect(context.client.listenerCount(Events.ShardReady)).toBe(0);
+    });
+    it("should_cancel_sessions_and_restore_only_explicit_starts_when_gateway_recovers", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        await backend.commands.start.execute(request);
+        await backend.commands.start.execute({
+            ...request,
+            guildId: "second-guild",
+        });
+        //when
+        context.client.emit(
+            Events.ShardDisconnect,
+            { code: 1006, wasClean: false, reason: "test disconnect" },
+            0,
+        );
+        const unavailable = await fetch(
+            `http://127.0.0.1:${backend.address.port}/api/health`,
+        );
+        const denied = await backend.commands.start.execute({
+            ...request,
+            requestId: "during-disconnect",
+        });
+
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
+        );
+        context.client.emit(Events.ShardResume, 0, 1);
+        //then
+        expect(unavailable.status).toBe(503);
+        expect(denied).toMatchObject({ code: "DISCORD_UNAVAILABLE" });
+        expect(context.runs.every((run) => run.signal.aborted)).toBe(true);
+        expect(context.run).toHaveBeenCalledTimes(2);
+        expect(backend.isReady()).toBe(true);
+        expect(
+            (
+                await backend.commands.start.execute({
+                    ...request,
+                    requestId: "after-recovery",
+                })
+            ).status,
+        ).toBe("accepted");
+        expect(context.client.destroy).not.toHaveBeenCalled();
+    });
+    it("should_cancel_only_affected_guild_when_guild_becomes_unavailable", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        await backend.commands.start.execute(request);
+        await backend.commands.start.execute({
+            ...request,
+            guildId: "second-guild",
+        });
+        //when
+        context.client.emit(Events.GuildUnavailable, {
+            id: request.guildId,
+        } as Guild);
+        //then
+        expect(context.runs[0]!.signal.aborted).toBe(true);
+        expect(context.runs[1]!.signal.aborted).toBe(false);
+        expect(backend.isReady()).toBe(true);
+    });
+    it("should_require_restart_when_session_was_invalidated", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        //when
+        context.client.emit(Events.Invalidated);
+        context.client.emit(Events.ShardResume, 0, 0);
+        //then
+        expect(backend.isReady()).toBe(false);
+        expect(await backend.commands.start.execute(request)).toMatchObject({
+            code: "DISCORD_UNAVAILABLE",
+        });
+    });
+    it("should_destroy_client_once_and_remove_runtime_listeners_when_shutdown_repeats", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        await backend.commands.start.execute(request);
+        //when
+        const first = backend.close();
+        const second = backend.close();
+
+        //then
+        expect(second).toBe(first);
+        expect(await first).toBe(true);
+        expect(backend.readSnapshot(request.guildId)).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
+        expect(backend.isReady()).toBe(false);
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+        expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
+        expect(context.client.listenerCount(Events.GuildUnavailable)).toBe(0);
+    });
+    it("should_close_shared_analysis_pool_once_when_backend_shutdown_repeats", async () => {
+        //given
+        const context = setup();
+        const analysis = {
+            open: vi.fn(),
+            close: vi.fn().mockResolvedValue(true),
+        };
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            analysis,
+        });
+
+        opened.push(backend);
+        await backend.commands.start.execute(request);
+        //when
+        const first = backend.close();
+        const second = backend.close();
+
+        //then
+        expect(second).toBe(first);
+        expect(await first).toBe(true);
+        expect(analysis.close).toHaveBeenCalledOnce();
+        expect(backend.readSnapshot(request.guildId)?.cleanupComplete).toBe(
+            true,
+        );
+    });
+    it("should_preserve_audio_cleanup_result_when_optional_analysis_shutdown_is_unconfirmed", async () => {
+        //given
+        const context = setup();
+        const analysis = {
+            open: vi.fn(),
+            close: vi.fn().mockResolvedValue(false),
+        };
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            analysis,
+        });
+
+        opened.push(backend);
+        await backend.commands.start.execute(request);
+        context.runs[0]!.result.resolve({
+            outcome: "completed",
+            cleanupComplete: true,
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe(
+                "completed",
+            ),
+        );
+        expect(analysis.close).not.toHaveBeenCalled();
+        //when
+        const clean = await backend.close();
+
+        //then
+        expect(clean).toBe(false);
+        expect(backend.readSnapshot(request.guildId)).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(analysis.close).toHaveBeenCalledOnce();
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_avoid_client_when_ffmpeg_verification_fails", async () => {
+        //given
+        const context = setup();
+
+        context.verify.mockRejectedValue(new Error("binary is missing"));
+        //when & then
+        await expect(
+            startMusicBackend(config, context.dependencies),
+        ).rejects.toMatchObject({
+            message: "Music backend failed during FFmpeg verification.",
+            cause: { message: "binary is missing" },
+        });
+        expect(context.createClient).not.toHaveBeenCalled();
+    });
+    it("should_clean_client_and_preserve_private_cause_when_login_fails", async () => {
+        //given
+        const context = setup();
+        const cause = new Error(config.token);
+
+        vi.mocked(context.client.login).mockRejectedValue(cause);
+        //when & then
+        await expect(
+            startMusicBackend(config, context.dependencies),
+        ).rejects.toMatchObject({
+            message: "Music backend failed during Discord connection.",
+            cause,
+        });
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_clean_client_when_shutdown_arrives_during_login", async () => {
+        //given
+        const context = setup();
+        const cancellation = new AbortController();
+        const login = deferred<string>();
+
+        vi.mocked(context.client.login).mockReturnValue(login.promise);
+        const starting = startMusicBackend(config, {
+            ...context.dependencies,
+            signal: cancellation.signal,
+        });
+        const rejected = expect(starting).rejects.toThrow("Discord connection");
+
+        await vi.waitFor(() =>
+            expect(context.client.login).toHaveBeenCalledOnce(),
+        );
+        //when
+        cancellation.abort();
+        login.resolve(config.token);
+        //then
+        await rejected;
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_bound_login_when_ready_event_never_arrives", async () => {
+        //given
+        vi.useFakeTimers();
+        const context = setup();
+
+        vi.mocked(context.client.login).mockResolvedValue(config.token);
+        const result = startMusicBackend(config, context.dependencies);
+        const rejected = expect(result).rejects.toThrow("Discord connection");
+
+        //when
+        await vi.advanceTimersByTimeAsync(20_000);
+        //then
+        await rejected;
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+    it("should_report_unclean_shutdown_when_session_cleanup_is_incomplete", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        await backend.commands.start.execute(request);
+        context.runs[0]!.result.resolve({
+            outcome: "failed",
+            cleanupComplete: false,
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
+        );
+        //when
+        const clean = await backend.close();
+
+        //then
+        expect(clean).toBe(false);
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_report_unclean_shutdown_when_discord_client_cannot_be_closed", async () => {
+        //given
+        const context = setup();
+        const backend = await open(context);
+
+        vi.mocked(context.client.destroy).mockRejectedValue(
+            new Error("private transport error"),
+        );
+        //when
+        const clean = await backend.close();
+
+        //then
+        expect(clean).toBe(false);
+        expect(backend.isReady()).toBe(false);
+        expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
+    });
 });

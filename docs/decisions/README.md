@@ -21,3 +21,4 @@
 | ADR-0014 | [Запуск выбранного трека при ручной навигации с паузы](records/ADR-0014-manual-navigation-starts-playback.md) |
 | ADR-0015 | [Коррелированная диагностика запуска и HTTP/SSE](records/ADR-0015-correlated-playback-diagnostics.md)         |
 | ADR-0016 | [Воспроизводимые профили графики и аудиотракта](records/ADR-0016-reproducible-player-profiles.md)             |
+| ADR-0017 | [Единый стиль кода и проектные импорты](records/ADR-0017-code-style-and-source-aliases.md)                    |

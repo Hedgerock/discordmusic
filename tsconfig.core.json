@@ -1,9 +1,9 @@
 {
-  "extends": "./tsconfig.json",
-  "compilerOptions": {
-    "rootDir": "./src/core",
-    "lib": ["ES2023"],
-    "types": []
-  },
-  "include": ["src/core/**/*.ts"]
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "rootDir": "./src/core",
+        "lib": ["ES2023"],
+        "types": []
+    },
+    "include": ["src/core/**/*.ts"]
 }

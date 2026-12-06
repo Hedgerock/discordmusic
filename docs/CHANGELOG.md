@@ -10,6 +10,9 @@
 
 ### Changed
 
+- Code formatting now uses four spaces, double quotes, LF, and an 80-column guide, with enforced control blocks, statement spacing, and React hook separation. Source imports use `@discordmusic/*` and `@discordmusic/web/*`; server builds rewrite aliases for native Node.js execution. Import sorting preserves local order, comments, side-effect barriers, and reexports.
+- Added `lint:fix`, `style:fix`, and `style:check`; the main check retains style, type, build, and behavioral coverage.
+
 - Selecting the next or previous track from pause now starts the selected track after preparation. Successful navigation cancels the old pause deadline; rejected navigation and future-queue editing retain pause.
 
 ### Fixed

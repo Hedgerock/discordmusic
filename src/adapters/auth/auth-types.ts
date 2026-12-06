@@ -1,34 +1,40 @@
 export type AuthErrorCode =
-  | 'AUTH_REQUIRED'
-  | 'INVALID_LOGIN'
-  | 'AUTH_FORBIDDEN'
-  | 'AUTH_CAPACITY'
-  | 'AUTH_UNAVAILABLE'
-  | 'INVALID_REQUEST'
-  | 'PAYLOAD_TOO_LARGE';
+    | "AUTH_REQUIRED"
+    | "INVALID_LOGIN"
+    | "AUTH_FORBIDDEN"
+    | "AUTH_CAPACITY"
+    | "AUTH_UNAVAILABLE"
+    | "INVALID_REQUEST"
+    | "PAYLOAD_TOO_LARGE";
 export class AuthFailure extends Error {
-  constructor(
-    readonly code: AuthErrorCode,
-    readonly status: number,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-  }
+    constructor(
+        readonly code: AuthErrorCode,
+        readonly status: number,
+        options?: ErrorOptions,
+    ) {
+        super(code, options);
+    }
 }
 export interface OAuthIdentity {
-  readonly user: { readonly id: string; readonly displayName: string };
-  readonly accessToken: string;
-  readonly expiresAt: number;
+    readonly user: { readonly id: string; readonly displayName: string };
+    readonly accessToken: string;
+    readonly expiresAt: number;
 }
 export interface OAuthProvider {
-  authorizationUrl(state: string, challenge: string): string;
-  exchange(code: string, verifier: string, signal: AbortSignal): Promise<OAuthIdentity>;
-  guildIds(
-    accessToken: string,
-    configured: readonly string[],
-    signal: AbortSignal,
-  ): Promise<readonly string[]>;
+    authorizationUrl(state: string, challenge: string): string;
+    exchange(
+        code: string,
+        verifier: string,
+        signal: AbortSignal,
+    ): Promise<OAuthIdentity>;
+    guildIds(
+        accessToken: string,
+        configured: readonly string[],
+        signal: AbortSignal,
+    ): Promise<readonly string[]>;
 }
 export function checkAbort(signal: AbortSignal): void {
-  if (signal.aborted) throw new AuthFailure('AUTH_UNAVAILABLE', 503);
+    if (signal.aborted) {
+        throw new AuthFailure("AUTH_UNAVAILABLE", 503);
+    }
 }

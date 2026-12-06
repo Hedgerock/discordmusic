@@ -241,3 +241,9 @@ The pilot supports one approved track; it does not provide general search or a q
 They use isolated local fixtures and an own synthetic audio signal, without reading `.env` or connecting to Discord or a music provider.
 Results are written to the ignored `profiles/results/` directory.
 See the [profiling guide](docs/testing/player-profiling.md) (Russian) for setup, Chrome/Edge selection, and measurement limits.
+
+## Code style
+
+Use `npm.cmd run style:fix` to apply ESLint fixes followed by Prettier, and `npm.cmd run style:check` for validation without writes.
+The [code style standard](docs/rules/code-style.md) (Russian) covers imports, React hooks, and project source aliases.
+Server builds rewrite source aliases to ordinary relative ESM imports; no runtime alias loader is required.

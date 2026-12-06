@@ -1,29 +1,45 @@
-import type { VisualFrame } from './visualization.js';
+import type { VisualFrame } from "@discordmusic/web/lib/visualization.js";
 
 export interface VisualRenderer {
-  draw(frame: VisualFrame | null, seconds: number, color: string, autoColor: boolean): void;
-  dispose(): void;
+    draw(
+        frame: VisualFrame | null,
+        seconds: number,
+        color: string,
+        autoColor: boolean,
+    ): void;
+    dispose(): void;
 }
 
-function colorValues(color: string, seconds: number, automatic: boolean): [number, number, number] {
-  const rgb = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16) / 255);
-  if (!automatic) return rgb as [number, number, number];
-  // A slow hue rotation preserves the chosen base color at phase zero.
-  const angle = seconds * 0.035,
-    c = Math.cos(angle),
-    s = Math.sin(angle);
-  const [r, g, b] = rgb as [number, number, number];
-  return [
-    (0.213 + c * 0.787 - s * 0.213) * r +
-      (0.715 - c * 0.715 - s * 0.715) * g +
-      (0.072 - c * 0.072 + s * 0.928) * b,
-    (0.213 - c * 0.213 + s * 0.143) * r +
-      (0.715 + c * 0.285 + s * 0.14) * g +
-      (0.072 - c * 0.072 - s * 0.283) * b,
-    (0.213 - c * 0.213 - s * 0.787) * r +
-      (0.715 - c * 0.715 + s * 0.715) * g +
-      (0.072 + c * 0.928 + s * 0.072) * b,
-  ].map((v) => Math.min(1, Math.max(0, v))) as [number, number, number];
+function colorValues(
+    color: string,
+    seconds: number,
+    automatic: boolean,
+): [number, number, number] {
+    const rgb = [1, 3, 5].map(
+        (at) => Number.parseInt(color.slice(at, at + 2), 16) / 255,
+    );
+
+    if (!automatic) {
+        return rgb as [number, number, number];
+    }
+
+    // A slow hue rotation preserves the chosen base color at phase zero.
+    const angle = seconds * 0.035,
+        c = Math.cos(angle),
+        s = Math.sin(angle);
+    const [r, g, b] = rgb as [number, number, number];
+
+    return [
+        (0.213 + c * 0.787 - s * 0.213) * r +
+            (0.715 - c * 0.715 - s * 0.715) * g +
+            (0.072 - c * 0.072 + s * 0.928) * b,
+        (0.213 - c * 0.213 + s * 0.143) * r +
+            (0.715 + c * 0.285 + s * 0.14) * g +
+            (0.072 - c * 0.072 - s * 0.283) * b,
+        (0.213 - c * 0.213 - s * 0.787) * r +
+            (0.715 - c * 0.715 + s * 0.715) * g +
+            (0.072 + c * 0.928 + s * 0.072) * b,
+    ].map((v) => Math.min(1, Math.max(0, v))) as [number, number, number];
 }
 
 const vertex = `#version 300 es
@@ -101,114 +117,188 @@ void main() {
 }`;
 
 export function tunnelRenderer(canvas: HTMLCanvasElement): VisualRenderer {
-  const gl = canvas.getContext('webgl2', {
-    alpha: false,
-    antialias: false,
-    depth: false,
-    stencil: false,
-  });
-  if (!gl) throw new Error('WebGL2 unavailable.');
-  const shaders: WebGLShader[] = [];
-  let program: WebGLProgram | null = null;
-  let closed = false;
-  const dispose = () => {
-    if (closed) return;
-    closed = true;
-    try {
-      for (const shader of shaders) gl.deleteShader(shader);
-      if (program) gl.deleteProgram(program);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    } catch {
-      /* A lost graphics context has no remaining usable resources. */
+    const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+    });
+
+    if (!gl) {
+        throw new Error("WebGL2 unavailable.");
     }
-  };
-  try {
-    for (const [type, source] of [
-      [gl.VERTEX_SHADER, vertex],
-      [gl.FRAGMENT_SHADER, fragment],
-    ] as const) {
-      const shader = gl.createShader(type);
-      if (!shader) throw new Error('Shader unavailable.');
-      shaders.push(shader);
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
-        throw new Error('Shader compilation failed.');
-    }
-    program = gl.createProgram();
-    if (!program) throw new Error('Program unavailable.');
-    for (const shader of shaders) gl.attachShader(program, shader);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-      throw new Error('Program linking failed.');
-    const uniforms = Object.fromEntries(
-      ['u_size', 'u_time', 'u_level', 'u_peak', 'u_color', 'u_bands[0]'].map((name) => [
-        name,
-        gl.getUniformLocation(program!, name),
-      ]),
-    );
-    const bands = new Float32Array(16);
-    return {
-      dispose,
-      draw: (frame, seconds, color, autoColor) => {
-        if (closed || gl.isContextLost()) throw new Error('Graphics context lost.');
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.useProgram(program);
-        gl.uniform2f(uniforms.u_size!, canvas.width, canvas.height);
-        gl.uniform1f(uniforms.u_time!, seconds);
-        gl.uniform1f(uniforms.u_level!, (frame?.rms ?? 0) / 255);
-        gl.uniform1f(uniforms.u_peak!, (frame?.peak ?? 0) / 255);
-        const rgb = colorValues(color, seconds, autoColor);
-        gl.uniform3f(uniforms.u_color!, ...rgb);
-        for (let index = 0; index < 16; index++) bands[index] = (frame?.bands[index] ?? 0) / 255;
-        gl.uniform1fv(uniforms['u_bands[0]']!, bands);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      },
+
+    const shaders: WebGLShader[] = [];
+    let program: WebGLProgram | null = null;
+    let closed = false;
+    const dispose = () => {
+        if (closed) {
+            return;
+        }
+
+        closed = true;
+
+        try {
+            for (const shader of shaders) {
+                gl.deleteShader(shader);
+            }
+
+            if (program) {
+                gl.deleteProgram(program);
+            }
+
+            gl.getExtension("WEBGL_lose_context")?.loseContext();
+        } catch {
+            /* A lost graphics context has no remaining usable resources. */
+        }
     };
-  } catch (cause: unknown) {
-    dispose();
-    throw cause;
-  }
+
+    try {
+        for (const [type, source] of [
+            [gl.VERTEX_SHADER, vertex],
+            [gl.FRAGMENT_SHADER, fragment],
+        ] as const) {
+            const shader = gl.createShader(type);
+
+            if (!shader) {
+                throw new Error("Shader unavailable.");
+            }
+
+            shaders.push(shader);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                throw new Error("Shader compilation failed.");
+            }
+        }
+
+        program = gl.createProgram();
+
+        if (!program) {
+            throw new Error("Program unavailable.");
+        }
+
+        for (const shader of shaders) {
+            gl.attachShader(program, shader);
+        }
+
+        gl.linkProgram(program);
+
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            throw new Error("Program linking failed.");
+        }
+
+        const uniforms = Object.fromEntries(
+            [
+                "u_size",
+                "u_time",
+                "u_level",
+                "u_peak",
+                "u_color",
+                "u_bands[0]",
+            ].map((name) => [name, gl.getUniformLocation(program!, name)]),
+        );
+        const bands = new Float32Array(16);
+
+        return {
+            dispose,
+            draw: (frame, seconds, color, autoColor) => {
+                if (closed || gl.isContextLost()) {
+                    throw new Error("Graphics context lost.");
+                }
+
+                gl.viewport(0, 0, canvas.width, canvas.height);
+
+                gl.useProgram(program);
+
+                gl.uniform2f(uniforms.u_size!, canvas.width, canvas.height);
+                gl.uniform1f(uniforms.u_time!, seconds);
+                gl.uniform1f(uniforms.u_level!, (frame?.rms ?? 0) / 255);
+                gl.uniform1f(uniforms.u_peak!, (frame?.peak ?? 0) / 255);
+                const rgb = colorValues(color, seconds, autoColor);
+
+                gl.uniform3f(uniforms.u_color!, ...rgb);
+
+                for (let index = 0; index < 16; index++) {
+                    bands[index] = (frame?.bands[index] ?? 0) / 255;
+                }
+
+                gl.uniform1fv(uniforms["u_bands[0]"]!, bands);
+                gl.drawArrays(gl.TRIANGLES, 0, 3);
+            },
+        };
+    } catch (cause: unknown) {
+        dispose();
+
+        throw cause;
+    }
 }
 
 export function spectrumRenderer(canvas: HTMLCanvasElement): VisualRenderer {
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) throw new Error('Canvas unavailable.');
-  let closed = false;
-  return {
-    dispose: () => {
-      closed = true;
-    },
-    draw: (frame, seconds, color, autoColor) => {
-      if (closed) return;
-      const w = canvas.width,
-        h = canvas.height;
-      context.fillStyle = '#091013';
-      context.fillRect(0, 0, w, h);
-      context.strokeStyle = '#b8efb312';
-      context.lineWidth = 1;
-      context.beginPath();
-      for (let row = 1; row < 6; row++) {
-        context.moveTo(0, (h * row) / 6);
-        context.lineTo(w, (h * row) / 6);
-      }
-      context.stroke();
-      const rgb = colorValues(color, seconds, autoColor)
-        .map((v) => Math.round(v * 255))
-        .join(',');
-      const gap = Math.max(2, w / 130),
-        column = (w - gap * 17) / 16;
-      for (let index = 0; index < 16; index++) {
-        const height = Math.max(2, ((frame?.bands[index] ?? 0) / 255) * h * 0.72);
-        const x = gap + index * (column + gap),
-          y = h * 0.82 - height;
-        context.fillStyle = `rgba(${rgb},0.83)`;
-        context.fillRect(x, y, Math.max(1, column), height);
-        context.fillStyle = `rgba(${rgb},0.13)`;
-        context.fillRect(x, h * 0.82 + gap, Math.max(1, column), height * 0.14);
-        context.fillStyle = `rgba(${rgb},1)`;
-        context.fillRect(x, y, Math.max(1, column), Math.max(1, h / 180));
-      }
-    },
-  };
+    const context = canvas.getContext("2d", { alpha: false });
+
+    if (!context) {
+        throw new Error("Canvas unavailable.");
+    }
+
+    let closed = false;
+
+    return {
+        dispose: () => {
+            closed = true;
+        },
+        draw: (frame, seconds, color, autoColor) => {
+            if (closed) {
+                return;
+            }
+
+            const w = canvas.width,
+                h = canvas.height;
+
+            context.fillStyle = "#091013";
+            context.fillRect(0, 0, w, h);
+            context.strokeStyle = "#b8efb312";
+            context.lineWidth = 1;
+            context.beginPath();
+
+            for (let row = 1; row < 6; row++) {
+                context.moveTo(0, (h * row) / 6);
+                context.lineTo(w, (h * row) / 6);
+            }
+
+            context.stroke();
+            const rgb = colorValues(color, seconds, autoColor)
+                .map((v) => Math.round(v * 255))
+                .join(",");
+            const gap = Math.max(2, w / 130),
+                column = (w - gap * 17) / 16;
+
+            for (let index = 0; index < 16; index++) {
+                const height = Math.max(
+                    2,
+                    ((frame?.bands[index] ?? 0) / 255) * h * 0.72,
+                );
+                const x = gap + index * (column + gap),
+                    y = h * 0.82 - height;
+
+                context.fillStyle = `rgba(${rgb},0.83)`;
+                context.fillRect(x, y, Math.max(1, column), height);
+                context.fillStyle = `rgba(${rgb},0.13)`;
+                context.fillRect(
+                    x,
+                    h * 0.82 + gap,
+                    Math.max(1, column),
+                    height * 0.14,
+                );
+                context.fillStyle = `rgba(${rgb},1)`;
+                context.fillRect(
+                    x,
+                    y,
+                    Math.max(1, column),
+                    Math.max(1, h / 180),
+                );
+            }
+        },
+    };
 }

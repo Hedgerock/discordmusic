@@ -1,28 +1,38 @@
-import type { PlaybackSession, SessionRejection, SessionActor } from '../model/playback-session.js';
+import type {
+    PlaybackSession,
+    SessionActor,
+    SessionRejection,
+} from "@discordmusic/core/model/playback-session.js";
+
 export type QueueAction =
-  | { readonly action: 'add'; readonly trackReference: string }
-  | { readonly action: 'remove'; readonly itemId: string }
-  | { readonly action: 'move'; readonly itemId: string; readonly beforeItemId: string | null }
-  | {
-      readonly action: 'next' | 'previous';
-      readonly currentItemId: string;
-      readonly expectedControlVersion: number;
-    };
+    | { readonly action: "add"; readonly trackReference: string }
+    | { readonly action: "remove"; readonly itemId: string }
+    | {
+          readonly action: "move";
+          readonly itemId: string;
+          readonly beforeItemId: string | null;
+      }
+    | {
+          readonly action: "next" | "previous";
+          readonly currentItemId: string;
+          readonly expectedControlVersion: number;
+      };
 export type QueueCommandRequest = SessionActor &
-  QueueAction & {
-    readonly sessionId: string;
-    readonly requestId: string;
-    readonly expectedQueueVersion: number;
-  };
+    QueueAction & {
+        readonly sessionId: string;
+        readonly requestId: string;
+        readonly expectedQueueVersion: number;
+    };
 export interface QueueReceipt {
-  readonly requestId: string;
-  readonly sessionId: string;
-  readonly revision: number;
-  readonly itemId?: string;
+    readonly requestId: string;
+    readonly sessionId: string;
+    readonly revision: number;
+    readonly itemId?: string;
 }
 export type QueueCommandResult =
-  { readonly status: 'applied'; readonly receipt: QueueReceipt } | SessionRejection;
+    | { readonly status: "applied"; readonly receipt: QueueReceipt }
+    | SessionRejection;
 export interface QueueCommandsPort {
-  read(guildId: string): PlaybackSession | undefined;
-  mutateQueue(request: QueueCommandRequest): QueueCommandResult;
+    read(guildId: string): PlaybackSession | undefined;
+    mutateQueue(request: QueueCommandRequest): QueueCommandResult;
 }

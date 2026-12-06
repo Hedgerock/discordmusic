@@ -1,160 +1,216 @@
 export interface BrowserSession {
-  readonly user: { readonly id: string; readonly displayName: string };
-  readonly csrfToken: string;
-  readonly expiresAt: number;
+    readonly user: { readonly id: string; readonly displayName: string };
+    readonly csrfToken: string;
+    readonly expiresAt: number;
 }
 export interface BrowserGuild {
-  readonly id: string;
-  readonly name: string;
+    readonly id: string;
+    readonly name: string;
 }
 export interface BrowserChannel extends BrowserGuild {
-  readonly isCurrent: boolean;
+    readonly isCurrent: boolean;
 }
 export class ApiFailure extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string = 'REQUEST_FAILED',
-  ) {
-    super('The request could not be completed.');
-  }
+    constructor(
+        readonly status: number,
+        readonly code: string = "REQUEST_FAILED",
+    ) {
+        super("The request could not be completed.");
+    }
 }
 const object = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+    value !== null && typeof value === "object" && !Array.isArray(value);
 const id = (value: unknown): value is string =>
-  typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 2n ** 64n - 1n;
+    typeof value === "string" &&
+    /^[1-9][0-9]{0,19}$/.test(value) &&
+    BigInt(value) <= 2n ** 64n - 1n;
 const named = (value: unknown): value is BrowserGuild =>
-  object(value) &&
-  id(value.id) &&
-  typeof value.name === 'string' &&
-  value.name.length > 0 &&
-  Array.from(value.name).length <= 100;
+    object(value) &&
+    id(value.id) &&
+    typeof value.name === "string" &&
+    value.name.length > 0 &&
+    Array.from(value.name).length <= 100;
+
 // Backend reads have a 20-second operation budget; allow transport and JSON consumption.
 export const authReadTimeoutMs = 25_000;
 async function json(path: string, parent: AbortSignal): Promise<unknown> {
-  const timeout = new AbortController();
-  const signal = AbortSignal.any([parent, timeout.signal]);
-  const deadline = setTimeout(
-    () => timeout.abort(new ApiFailure(504, 'REQUEST_TIMEOUT')),
-    authReadTimeoutMs,
-  );
-  try {
-    signal.throwIfAborted();
-    const response = await fetch(path, {
-      signal,
-      cache: 'no-store',
-      credentials: 'same-origin',
-      redirect: 'error',
-    });
-    if (!response.ok) {
-      let code = 'REQUEST_FAILED';
-      try {
-        const body: unknown = await response.json();
-        if (
-          object(body) &&
-          object(body.error) &&
-          typeof body.error.code === 'string' &&
-          /^[A-Z_]{1,64}$/.test(body.error.code)
-        )
-          code = body.error.code;
-      } catch {
-        signal.throwIfAborted();
-      }
-      signal.throwIfAborted();
-      throw new ApiFailure(response.status, code);
-    }
-    let value: unknown;
+    const timeout = new AbortController();
+    const signal = AbortSignal.any([parent, timeout.signal]);
+    const deadline = setTimeout(
+        () => timeout.abort(new ApiFailure(504, "REQUEST_TIMEOUT")),
+        authReadTimeoutMs,
+    );
+
     try {
-      value = await response.json();
-    } catch {
-      signal.throwIfAborted();
-      throw new ApiFailure(503, 'INVALID_RESPONSE');
+        signal.throwIfAborted();
+        const response = await fetch(path, {
+            signal,
+            cache: "no-store",
+            credentials: "same-origin",
+            redirect: "error",
+        });
+
+        if (!response.ok) {
+            let code = "REQUEST_FAILED";
+
+            try {
+                const body: unknown = await response.json();
+
+                if (
+                    object(body) &&
+                    object(body.error) &&
+                    typeof body.error.code === "string" &&
+                    /^[A-Z_]{1,64}$/.test(body.error.code)
+                ) {
+                    code = body.error.code;
+                }
+            } catch {
+                signal.throwIfAborted();
+            }
+
+            signal.throwIfAborted();
+
+            throw new ApiFailure(response.status, code);
+        }
+
+        let value: unknown;
+
+        try {
+            value = await response.json();
+        } catch {
+            signal.throwIfAborted();
+
+            throw new ApiFailure(503, "INVALID_RESPONSE");
+        }
+
+        signal.throwIfAborted();
+
+        return value;
+    } finally {
+        clearTimeout(deadline);
     }
-    signal.throwIfAborted();
-    return value;
-  } finally {
-    clearTimeout(deadline);
-  }
 }
 export function authErrorDescription(cause: unknown): string {
-  const code = cause instanceof ApiFailure ? cause.code : 'REQUEST_FAILED';
-  return (
-    {
-      AUTH_CAPACITY: 'Сервис занят проверками доступа. Повторите чуть позже.',
-      AUTH_UNAVAILABLE: 'Не удалось подтвердить доступ через Discord. Повторите проверку.',
-      DISCORD_UNAVAILABLE: 'Discord временно не подтвердил доступ. Повторите проверку.',
-      REQUEST_TIMEOUT: 'Проверка доступа не завершилась вовремя. Повторите проверку.',
-      INVALID_RESPONSE: 'Получен некорректный ответ сервиса. Повторите проверку.',
-      FORBIDDEN: 'Доступ больше не подтверждён. Обновите доступ или проверьте разрешения.',
-      GUILD_UNAVAILABLE: 'Сервер больше недоступен для этой учётной записи.',
-    }[code] ?? 'Не удалось получить подтверждённый ответ. Повторите проверку.'
-  );
+    const code = cause instanceof ApiFailure ? cause.code : "REQUEST_FAILED";
+
+    return (
+        {
+            AUTH_CAPACITY:
+                "Сервис занят проверками доступа. Повторите чуть позже.",
+            AUTH_UNAVAILABLE:
+                "Не удалось подтвердить доступ через Discord. Повторите проверку.",
+            DISCORD_UNAVAILABLE:
+                "Discord временно не подтвердил доступ. Повторите проверку.",
+            REQUEST_TIMEOUT:
+                "Проверка доступа не завершилась вовремя. Повторите проверку.",
+            INVALID_RESPONSE:
+                "Получен некорректный ответ сервиса. Повторите проверку.",
+            FORBIDDEN:
+                "Доступ больше не подтверждён. Обновите доступ или проверьте разрешения.",
+            GUILD_UNAVAILABLE:
+                "Сервер больше недоступен для этой учётной записи.",
+        }[code] ??
+        "Не удалось получить подтверждённый ответ. Повторите проверку."
+    );
 }
 
-export async function readSession(signal: AbortSignal): Promise<BrowserSession | null> {
-  let value: unknown;
-  try {
-    value = await json('/api/session', signal);
-  } catch (cause: unknown) {
-    if (cause instanceof ApiFailure && cause.status === 401) return null;
-    throw cause;
-  }
-  if (
-    !object(value) ||
-    !object(value.user) ||
-    !id(value.user.id) ||
-    typeof value.user.displayName !== 'string' ||
-    !value.user.displayName.length ||
-    value.user.displayName.length > 100 ||
-    typeof value.csrfToken !== 'string' ||
-    !/^[A-Za-z0-9_-]{43}$/.test(value.csrfToken) ||
-    typeof value.expiresAt !== 'number' ||
-    !Number.isSafeInteger(value.expiresAt) ||
-    value.expiresAt <= 0
-  )
-    throw new ApiFailure(503, 'INVALID_RESPONSE');
-  return {
-    user: { id: value.user.id, displayName: value.user.displayName },
-    csrfToken: value.csrfToken,
-    expiresAt: value.expiresAt,
-  };
+export async function readSession(
+    signal: AbortSignal,
+): Promise<BrowserSession | null> {
+    let value: unknown;
+
+    try {
+        value = await json("/api/session", signal);
+    } catch (cause: unknown) {
+        if (cause instanceof ApiFailure && cause.status === 401) {
+            return null;
+        }
+
+        throw cause;
+    }
+
+    if (
+        !object(value) ||
+        !object(value.user) ||
+        !id(value.user.id) ||
+        typeof value.user.displayName !== "string" ||
+        !value.user.displayName.length ||
+        value.user.displayName.length > 100 ||
+        typeof value.csrfToken !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(value.csrfToken) ||
+        typeof value.expiresAt !== "number" ||
+        !Number.isSafeInteger(value.expiresAt) ||
+        value.expiresAt <= 0
+    ) {
+        throw new ApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return {
+        user: { id: value.user.id, displayName: value.user.displayName },
+        csrfToken: value.csrfToken,
+        expiresAt: value.expiresAt,
+    };
 }
-export async function readGuilds(signal: AbortSignal): Promise<readonly BrowserGuild[]> {
-  const value = await json('/api/guilds', signal);
-  if (
-    !object(value) ||
-    !Array.isArray(value.guilds) ||
-    value.guilds.length > 1000 ||
-    !value.guilds.every(named)
-  )
-    throw new ApiFailure(503, 'INVALID_RESPONSE');
-  return value.guilds.map(({ id, name }: BrowserGuild) => ({ id, name }));
+export async function readGuilds(
+    signal: AbortSignal,
+): Promise<readonly BrowserGuild[]> {
+    const value = await json("/api/guilds", signal);
+
+    if (
+        !object(value) ||
+        !Array.isArray(value.guilds) ||
+        value.guilds.length > 1000 ||
+        !value.guilds.every(named)
+    ) {
+        throw new ApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return value.guilds.map(({ id, name }: BrowserGuild) => ({ id, name }));
 }
 export async function readChannels(
-  guildId: string,
-  signal: AbortSignal,
+    guildId: string,
+    signal: AbortSignal,
 ): Promise<readonly BrowserChannel[]> {
-  if (!id(guildId)) throw new ApiFailure(400);
-  const value = await json(`/api/guilds/${guildId}/voice-channels`, signal);
-  if (
-    !object(value) ||
-    !Array.isArray(value.channels) ||
-    value.channels.length > 1000 ||
-    !value.channels.every(
-      (channel: unknown) =>
-        named(channel) && 'isCurrent' in channel && typeof channel.isCurrent === 'boolean',
-    )
-  )
-    throw new ApiFailure(503, 'INVALID_RESPONSE');
-  return value.channels.map(({ id, name, isCurrent }: BrowserChannel) => ({ id, name, isCurrent }));
+    if (!id(guildId)) {
+        throw new ApiFailure(400);
+    }
+
+    const value = await json(`/api/guilds/${guildId}/voice-channels`, signal);
+
+    if (
+        !object(value) ||
+        !Array.isArray(value.channels) ||
+        value.channels.length > 1000 ||
+        !value.channels.every(
+            (channel: unknown) =>
+                named(channel) &&
+                "isCurrent" in channel &&
+                typeof channel.isCurrent === "boolean",
+        )
+    ) {
+        throw new ApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return value.channels.map(({ id, name, isCurrent }: BrowserChannel) => ({
+        id,
+        name,
+        isCurrent,
+    }));
 }
-export async function logoutSession(csrfToken: string, signal: AbortSignal): Promise<void> {
-  const response = await fetch('/auth/logout', {
-    method: 'POST',
-    signal,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    redirect: 'error',
-    headers: { 'X-CSRF-Token': csrfToken },
-  });
-  if (response.status !== 204 && response.status !== 401) throw new ApiFailure(response.status);
+export async function logoutSession(
+    csrfToken: string,
+    signal: AbortSignal,
+): Promise<void> {
+    const response = await fetch("/auth/logout", {
+        method: "POST",
+        signal,
+        cache: "no-store",
+        credentials: "same-origin",
+        redirect: "error",
+        headers: { "X-CSRF-Token": csrfToken },
+    });
+
+    if (response.status !== 204 && response.status !== 401) {
+        throw new ApiFailure(response.status);
+    }
 }

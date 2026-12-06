@@ -1,2058 +1,3251 @@
-import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
+import type { ChildProcess } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createConnection } from "node:net";
+import { join } from "node:path";
+
+import type { Browser, BrowserContext } from "playwright";
 import {
-  installVisualMetrics,
-  releasePlayback,
-  visualDrawCount,
-  visualPending,
-  waitForDraws,
-} from '../support/visualization-browser.js';
-import type { ChildProcess } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { browserRendererProbe } from '../support/renderer-probe.js';
-import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { createConnection } from 'node:net';
-import { join } from 'node:path';
-import type { Browser, BrowserContext } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { createHttpServer } from '../../src/app/create-http-server.js';
-import { createBrowserOAuth } from '../support/browser-oauth.js';
-import { sessionTrack, sessionRequest } from '../support/session-fixture.js';
+    afterAll,
+    beforeAll,
+    describe,
+    expect,
+    it,
+    onTestFinished,
+    vi,
+} from "vitest";
+
+import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import {
-  browserDirectory,
-  browserJavaScript,
-  buildWebFixture,
-  createWebFixture,
-  isolatedEnvironment,
-  privateMarkers,
-  removeWebFixture,
-  screenshotDirectory,
-  startWebFixture,
-  stopNode,
-} from '../support/web-fixture.js';
+    installVisualMetrics,
+    releasePlayback,
+    visualDrawCount,
+    visualPending,
+    waitForDraws,
+} from "../support/visualization-browser.js";
+import { browserRendererProbe } from "../support/renderer-probe.js";
+import { createHttpServer } from "@discordmusic/app/create-http-server.js";
+import { createBrowserOAuth } from "../support/browser-oauth.js";
+import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
+import {
+    browserDirectory,
+    browserJavaScript,
+    buildWebFixture,
+    createWebFixture,
+    isolatedEnvironment,
+    privateMarkers,
+    removeWebFixture,
+    screenshotDirectory,
+    startWebFixture,
+    stopNode,
+} from "../support/web-fixture.js";
 
-describe('production web page through the actual HTTP adapter', () => {
-  let backend: Server;
-  let diagnosticCapture: Record<string, unknown>[] | undefined;
-  let browser: Browser;
-  let context: BrowserContext;
-  let frontend: ChildProcess | undefined;
-  let fixture: string | undefined;
-  let origin = '';
-  let ready = true;
-  let calls = 0;
-  let backendPort = 0;
-  let auth: Awaited<ReturnType<typeof createBrowserOAuth>> | undefined;
-  let frontendOutput = () => '';
-  const externalRequests: string[] = [];
+describe("production web page through the actual HTTP adapter", () => {
+    let backend: Server;
+    let diagnosticCapture: Record<string, unknown>[] | undefined;
+    let browser: Browser;
+    let context: BrowserContext;
+    let frontend: ChildProcess | undefined;
+    let fixture: string | undefined;
+    let origin = "";
+    let ready = true;
+    let calls = 0;
+    let backendPort = 0;
+    let auth: Awaited<ReturnType<typeof createBrowserOAuth>> | undefined;
+    let frontendOutput = () => "";
+    const externalRequests: string[] = [];
 
-  beforeAll(async () => {
-    backend = createHttpServer(
-      {
-        isReady: () => {
-          calls++;
-          return ready;
-        },
-      },
-      { handle: (request, response) => auth?.handle(request, response) ?? false },
-      new DiagnosticLog((line) => diagnosticCapture?.push(JSON.parse(line))),
-    );
-    await new Promise<void>((resolve) => backend.listen(0, '127.0.0.1', resolve));
-    backendPort = (backend.address() as AddressInfo).port;
-    const environment = isolatedEnvironment(`http://127.0.0.1:${backendPort}`);
-    fixture = await createWebFixture();
-    await buildWebFixture(fixture, environment);
-    const web = await startWebFixture(fixture, environment);
-    frontend = web.child;
-    origin = web.origin;
-    frontendOutput = web.output;
-    auth = await createBrowserOAuth(origin);
-    process.env.PLAYWRIGHT_BROWSERS_PATH = browserDirectory;
-    const { chromium } = await import('playwright');
-    const channel = process.env.WEB_TEST_BROWSER;
-    if (channel && !['chrome', 'msedge'].includes(channel))
-      throw new Error('Unsupported WEB_TEST_BROWSER.');
-    browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
-    context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-    await context.route('**/*', async (route) => {
-      if (new URL(route.request().url()).hostname === '127.0.0.1') await route.continue();
-      else {
-        externalRequests.push(route.request().url());
-        await route.abort();
-      }
-    });
-  }, 120_000);
-
-  afterAll(async () => {
-    await context?.close();
-    await browser?.close();
-    await auth?.close();
-    await stopNode(frontend);
-    if (backend?.listening) {
-      backend.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        backend.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-    if (fixture) await removeWebFixture(fixture);
-  }, 20_000);
-
-  async function openQueue(track = sessionTrack) {
-    auth!.reset(track);
-    auth!.playback.controls.autoPlaying = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    return page;
-  }
-  it('should_correlate_browser_snapshot_and_sse_through_next_proxy_when_diagnostics_are_enabled', async () => {
-    //given
-    const records: Record<string, unknown>[] = [];
-    diagnosticCapture = [];
-    const backendRecords = diagnosticCapture;
-    const page = await openQueue();
-    onTestFinished(async () => {
-      diagnosticCapture = undefined;
-      await page.close();
-    });
-    page.on('console', (message) => {
-      if (message.text().startsWith('[music-diagnostic] '))
-        records.push(JSON.parse(message.text().slice('[music-diagnostic] '.length)));
-    });
-    await page.evaluate(() => sessionStorage.setItem('dm.diagnostics', '1'));
-    //when
-    await page.reload();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await vi.waitFor(() =>
-      expect(records.some((record) => record.event === 'sse.snapshot')).toBe(true),
-    );
-    await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-    await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-    await vi.waitFor(() =>
-      expect(
-        records.some((record) => record.event === 'sse.close' && record.reason === 'resync'),
-      ).toBe(true),
-    );
-    //then
-    const snapshot = records.find(
-      (record) => record.event === 'snapshot.end' && record.reason === 'ok',
-    )!;
-    const opened = records.find((record) => record.event === 'sse.open')!;
-    expect(snapshot.requestId).toBeTypeOf('string');
-    expect(opened.requestId).toBeTypeOf('string');
-    expect(backendRecords).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          event: 'http.start',
-          requestId: snapshot.requestId,
-          route: 'snapshot',
-        }),
-        expect.objectContaining({
-          event: 'http.end',
-          requestId: snapshot.requestId,
-          status: 200,
-          reason: 'finish',
-        }),
-        expect.objectContaining({ event: 'sse.open', requestId: opened.requestId }),
-      ]),
-    );
-    expect(JSON.stringify([...records, ...backendRecords])).not.toMatch(
-      /private|csrf|Cookie|Approved title/,
-    );
-  }, 25000);
-  async function openVisual(
-    options: Parameters<typeof installVisualMetrics>[1] & { reduced?: boolean } = {},
-    track = sessionTrack,
-    address = origin,
-  ) {
-    auth!.reset(track, { visualization: true });
-    auth!.playback.controls.autoPlaying = true;
-    const page = await context.newPage();
-    onTestFinished(async () => {
-      await page.close();
-    });
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    page.on('console', (message) => {
-      if (/hydration|hydrated/i.test(message.text())) errors.push(message.text());
-    });
-    onTestFinished(() => {
-      expect(errors).toEqual([]);
-    });
-    await installVisualMetrics(page, options);
-    if (options.reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(address);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await page
-      .locator(
-        options.noCanvas
-          ? '[data-visual-view="static"]'
-          : '[data-visual-status="ready"], [data-visual-status="reduced"]',
-      )
-      .waitFor();
-    return page;
-  }
-  async function confirmedVisualSession() {
-    const page = await openVisual();
-    await vi.waitFor(
-      async () =>
-        expect(
-          await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
-        ).toBe(true),
-      { timeout: 5_000 },
-    );
-    const source = await page.waitForFunction(() => {
-      const sources = [...window.visualTest.sources];
-      return sources.length === 1 && sources[0]?.readyState === EventSource.OPEN
-        ? sources[0]
-        : null;
-    });
-    onTestFinished(async () => {
-      await source.dispose();
-    });
-    return { page, source };
-  }
-  describe('audio visualization', () => {
-    it('should_render_textured_audio_response_and_hold_identical_pixels_when_time_is_frozen', async () => {
-      //given
-      const page = await context.newPage();
-      onTestFinished(async () => {
-        await page.close();
-      });
-      await page.setContent('<canvas width="440" height="275"></canvas>');
-      await page.addScriptTag({ type: 'module', content: await browserRendererProbe() });
-      //when
-      const result = await page.evaluate(() => {
-        const canvas = document.querySelector('canvas')!;
-        const renderer = window.tunnelNativeTest(canvas);
-        const gl = canvas.getContext('webgl2')!;
-        const frame = {
-          sequence: 100,
-          positionMs: 10000,
-          playbackPositionMs: 10040,
-          rms: 180,
-          peak: 240,
-          bands: [180, 168, 172, 144, 137, 131, 110, 122, 94, 90, 70, 60, 52, 40, 28, 20],
-        };
-        const take = (input: typeof frame, seconds: number, color: string) => {
-          renderer.draw(input, seconds, color, false);
-          const pixels = new Uint8Array(canvas.width * canvas.height * 4);
-          gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-          return pixels;
-        };
-        const difference = (a: Uint8Array, b: Uint8Array) => {
-          let changed = 0;
-          for (let index = 0; index < a.length; index += 4)
-            if (
-              Math.abs(a[index]! - b[index]!) +
-                Math.abs(a[index + 1]! - b[index + 1]!) +
-                Math.abs(a[index + 2]! - b[index + 2]!) >
-              6
-            )
-              changed++;
-          return changed / (a.length / 4);
-        };
-        try {
-          const quiet = take(
-            { ...frame, rms: 0, peak: 0, bands: Array<number>(16).fill(0) },
-            12,
-            '#9fe7a2',
-          );
-          const active = take(frame, 12, '#9fe7a2');
-          const moved = take(frame, 12.15, '#9fe7a2');
-          const held = take(frame, 12.15, '#9fe7a2');
-          const blue = take(frame, 12.15, '#77aaff');
-          let minimum = 255,
-            maximum = 0;
-          for (let index = 0; index < active.length; index += 4) {
-            const luma = (active[index]! + active[index + 1]! + active[index + 2]!) / 3;
-            minimum = Math.min(minimum, luma);
-            maximum = Math.max(maximum, luma);
-          }
-          return {
-            range: maximum - minimum,
-            audio: difference(quiet, active),
-            motion: difference(active, moved),
-            held: moved.reduce((count, value, index) => count + Number(value !== held[index]), 0),
-            color: difference(held, blue),
-            glError: gl.getError(),
-          };
-        } finally {
-          renderer.dispose();
-        }
-      });
-      //then
-      expect(result.glError).toBe(0);
-      expect(result.range).toBeGreaterThan(40);
-      expect(result.audio).toBeGreaterThan(0.05);
-      expect(result.motion).toBeGreaterThan(0.05);
-      expect(result.held).toBe(0);
-      expect(result.color).toBeGreaterThan(0.05);
-    }, 25000);
-    it('should_recreate_canvas_when_development_strict_effects_remount', async () => {
-      //given
-      const fixture = await createWebFixture();
-      const previousAuth = auth;
-      let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
-      let temporaryAuth: Awaited<ReturnType<typeof createBrowserOAuth>> | undefined;
-      let page: import('playwright').Page | undefined;
-      try {
-        dev = await startWebFixture(
-          fixture,
-          { ...isolatedEnvironment(`http://127.0.0.1:${backendPort}`), NODE_ENV: 'development' },
-          'dev',
-        );
-        temporaryAuth = await createBrowserOAuth(dev.origin);
-        auth = temporaryAuth;
-        //when
-        page = await openVisual({}, sessionTrack, dev.origin);
-        await waitForDraws(page, 12);
-        //then
-        expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
-          'tunnel',
-        );
-        expect(await visualPending(page)).toBeLessThanOrEqual(1);
-        expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-      } finally {
-        await page?.close();
-        await temporaryAuth?.close();
-        auth = previousAuth;
-        await stopNode(dev?.child, true);
-        await removeWebFixture(fixture);
-      }
-    }, 60000);
-    it('should_keep_drawing_without_snapshot_reads_when_queue_add_is_confirmed_on_live_stream', async () => {
-      //given
-      const { page, source } = await confirmedVisualSession();
-      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
-      let reads = 0;
-      let release!: () => void;
-      const blocked = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      onTestFinished(release);
-      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
-        reads++;
-        await blocked;
-        await route.continue();
-      });
-      const draws = await visualDrawCount(page);
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-      //then
-      expect(reads).toBe(0);
-      await waitForDraws(page, draws + 6);
-      expect(
-        await source.evaluate(
-          (source) =>
-            source?.readyState === EventSource.OPEN && window.visualTest.sources.has(source),
-        ),
-      ).toBe(true);
-      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1);
-      expect(
-        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
-      ).toBe(true);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).toBe(
-        before.currentItemId,
-      );
-      expect(auth!.playback.controls.starts).toBe(1);
-    }, 25000);
-    it('should_keep_drawing_and_serialize_commands_when_snapshot_arrives_before_queue_receipt', async () => {
-      //given
-      const { page, source } = await confirmedVisualSession();
-      let release!: () => void;
-      const blocked = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      onTestFinished(release);
-      let commands = 0;
-      let reads = 0;
-      page.on('request', (request) => {
-        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
-      });
-      await page.route('**/playback/*/queue/items', async (route) => {
-        commands++;
-        const response = await route.fetch();
-        await blocked;
-        await route.fulfill({ response });
-      });
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
-      const draws = await visualDrawCount(page);
-      await waitForDraws(page, draws + 6);
-      //then
-      expect(
-        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isDisabled(),
-      ).toBe(true);
-      expect(await source.evaluate((source) => source?.readyState)).toBe(1);
-      release();
-      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-      expect(await source.evaluate((source) => window.visualTest.sources.has(source!))).toBe(true);
-      expect(reads).toBe(0);
-      expect(commands).toBe(1);
-    }, 25000);
-    it('should_wait_for_matching_live_snapshot_when_queue_receipt_arrives_first', async () => {
-      //given
-      const { page, source } = await confirmedVisualSession();
-      await page.evaluate(() => {
-        window.visualTest.holdPlayback = true;
-      });
-      let reads = 0;
-      page.on('request', (request) => {
-        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
-      });
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
-      await page.waitForFunction(() => window.visualTest.heldPlayback.length > 0);
-      //then
-      expect(
-        await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isDisabled(),
-      ).toBe(true);
-      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(0);
-      expect(await source.evaluate((source) => source?.readyState)).toBe(1);
-      await releasePlayback(page);
-      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1);
-      expect(await source.evaluate((source) => window.visualTest.sources.has(source!))).toBe(true);
-      expect(reads).toBe(0);
-    }, 25000);
-    it('should_resynchronize_once_without_repeating_queue_command_when_snapshot_confirmation_expires', async () => {
-      //given
-      const { page, source } = await confirmedVisualSession();
-      await page.evaluate(() => {
-        window.visualTest.holdPlayback = true;
-      });
-      let commands = 0;
-      let reads = 0;
-      page.on('request', (request) => {
-        if (request.url().endsWith('/queue/items')) commands++;
-      });
-      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
-        reads++;
-        await page.evaluate(() => {
-          window.visualTest.holdPlayback = false;
-        });
-        await route.continue();
-      });
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
-      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
-      await vi.waitFor(async () =>
-        expect(
-          await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).isEnabled(),
-        ).toBe(true),
-      );
-      //then
-      expect(reads).toBe(1);
-      expect(commands).toBe(1);
-      expect(await source.evaluate((source) => source?.readyState)).toBe(2);
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-      expect(auth!.playback.controls.starts).toBe(1);
-    }, 25000);
-    it('should_recover_pending_confirmation_without_repeating_command_when_live_source_fails', async () => {
-      //given
-      const { page, source } = await confirmedVisualSession();
-      await page.evaluate(() => {
-        window.visualTest.holdPlayback = true;
-      });
-      let commands = 0;
-      let reads = 0;
-      page.on('request', (request) => {
-        if (request.url().endsWith('/queue/items')) commands++;
-        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
-      });
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
-      await page.evaluate(() => {
-        window.visualTest.holdPlayback = false;
-      });
-      await source.evaluate((source) => source!.dispatchEvent(new Event('error')));
-      await page.locator('[aria-label="Следующие треки"] > li').first().waitFor();
-      await page.locator('[data-visual-status="ready"]').waitFor();
-      //then
-      expect(reads).toBe(1);
-      expect(commands).toBe(1);
-      expect(await source.evaluate((source) => source?.readyState)).toBe(2);
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-    }, 25000);
-    it('should_cancel_pending_queue_confirmation_without_snapshot_reads_when_signing_out', async () => {
-      //given
-      const { page } = await confirmedVisualSession();
-      await page.evaluate(() => {
-        window.visualTest.holdPlayback = true;
-      });
-      let reads = 0;
-      page.on('request', (request) => {
-        if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
-      });
-      //when
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await page.getByText('Ожидаем обновление очереди…', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-      await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-      //then
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(0);
-      expect(reads).toBe(0);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.upcoming).toHaveLength(1);
-      expect(auth!.playback.controls.starts).toBe(1);
-    }, 25000);
-    it.each(['next', 'previous'] as const)(
-      'should_show_playing_and_resume_visuals_when_manual_%s_is_clicked_on_pause',
-      async (action) => {
-        //given
-        const { page } = await confirmedVisualSession();
-        await addItems(page, 1);
-        if (action === 'previous') {
-          await page.getByRole('button', { name: 'Следующий трек', exact: true }).click();
-          await vi.waitFor(() => expect(auth!.playback.controls.starts).toBe(2));
-          await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-        }
-        await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-        await page.locator('[data-visual-status="paused"]').waitFor();
-        await vi.waitFor(async () =>
-          expect(
-            await page.getByRole('button', { name: 'Продолжить', exact: true }).isEnabled(),
-          ).toBe(true),
-        );
-        const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
-        const starts = auth!.playback.controls.starts;
-        const source = await page.waitForFunction(() => {
-          const sources = [...window.visualTest.sources];
-          return sources.length === 1 && sources[0]?.readyState === EventSource.OPEN
-            ? sources[0]
-            : null;
-        });
-        onTestFinished(async () => {
-          await source.dispose();
-        });
-        let resumes = 0,
-          reads = 0;
-        page.on('request', (request) => {
-          if (request.url().endsWith('/resume')) resumes++;
-          if (request.url().endsWith(`/guilds/${sessionRequest.guildId}/playback`)) reads++;
-        });
-        const draws = await visualDrawCount(page);
-        //when
-        await page
-          .getByRole('button', {
-            name: action === 'next' ? 'Следующий трек' : 'Предыдущий трек',
-            exact: true,
-          })
-          .click();
-        await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-        await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-        await page.locator('[data-visual-status="ready"]').waitFor();
-        await waitForDraws(page, draws + 6);
-        //then
-        expect(auth!.playback.sessions.read(sessionRequest.guildId)).toMatchObject({
-          state: 'playing',
-          pauseRequested: false,
-        });
-        expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
-          before.currentItemId,
-        );
-        expect(auth!.playback.controls.starts).toBe(starts + 1);
-        expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(
-          true,
-        );
-        expect(
-          await source.evaluate(
-            (source) =>
-              source?.readyState === EventSource.OPEN && window.visualTest.sources.has(source),
-          ),
-        ).toBe(true);
-        expect(resumes).toBe(0);
-        expect(reads).toBe(0);
-      },
-      25000,
-    );
-    it('should_keep_current_visuals_when_late_events_arrive_after_next_and_real_reconnect', async () => {
-      //given
-      const { page, source: previous } = await confirmedVisualSession();
-      await addItems(page, 1);
-      const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
-      let releaseRead!: () => void;
-      const blockedRead = new Promise<void>((resolve) => {
-        releaseRead = resolve;
-      });
-      onTestFinished(releaseRead);
-      await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
-        await blockedRead;
-        await route.continue();
-      });
-      //when
-      await page.getByRole('button', { name: 'Следующий трек', exact: true }).click();
-      await page.getByText('Команда очереди принята.', { exact: true }).waitFor();
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.currentItemId).not.toBe(
-        before.currentItemId,
-      );
-      await previous.evaluate((source) => source!.dispatchEvent(new Event('error')));
-      await page.waitForFunction(() => window.visualTest.sources.size === 0);
-      releaseRead();
-      await page.waitForFunction((previous) => {
-        const sources = [...window.visualTest.sources];
-        return (
-          previous?.readyState === EventSource.CLOSED &&
-          sources.length === 1 &&
-          sources[0] !== previous &&
-          sources[0]?.readyState === EventSource.OPEN
-        );
-      }, previous);
-      await page.locator('[data-visual-status="ready"]').waitFor();
-      await previous.evaluate(async (source) => {
-        if (!source) throw new Error('Expected the previous open EventSource.');
-        window.visualTest.dropVisual = true;
-        source.dispatchEvent(
-          new MessageEvent('visualization', { data: 'late malformed old event' }),
-        );
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      });
-      //then
-      expect(await page.locator('.visualization-stage').getAttribute('data-visual-status')).toBe(
-        'ready',
-      );
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-      expect(auth!.playback.controls.starts).toBe(2);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-    }, 25000);
-    it('should_render_native_tunnel_with_bounded_pixels_and_frame_rate_when_current_features_arrive', async () => {
-      //given
-      const page = await openVisual();
-      //when
-      await waitForDraws(page, 20);
-      //then
-      expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
-        'tunnel',
-      );
-      const draws = await page.evaluate(() =>
-        window.visualTest.draws.filter((draw) => draw.mode === 'tunnel'),
-      );
-      expect(draws.length).toBeGreaterThan(8);
-      for (const draw of draws) {
-        expect(draw.width).toBeLessThanOrEqual(1280);
-        expect(draw.height).toBeLessThanOrEqual(720);
-      }
-      const steady = draws.slice(-8);
-      const intervals = steady.slice(1).map((draw, i) => draw.at - steady[i]!.at);
-      expect(Math.min(...intervals)).toBeGreaterThanOrEqual(30);
-      expect(await visualPending(page)).toBeLessThanOrEqual(1);
-      expect(
-        (await page
-          .getByRole('button', { name: 'Туннель', exact: true })
-          .locator('svg')
-          .boundingBox())!.width,
-      ).toBeGreaterThanOrEqual(20);
-      await mkdir(screenshotDirectory, { recursive: true });
-      await page
-        .locator('.playback-card')
-        .screenshot({ path: join(screenshotDirectory, 'visualization-tunnel.png') });
-    }, 25000);
-    it('should_keep_audio_and_recover_visuals_when_server_analysis_is_unavailable', async () => {
-      //given
-      const page = await openVisual();
-      //when
-      auth!.controls.visualizationStatus = 'unavailable';
-      await page.locator('[data-visual-status="unavailable"]').waitFor();
-      //then
-      expect(await visualPending(page)).toBe(0);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
-      auth!.controls.visualizationStatus = 'ready';
-      await page.locator('[data-visual-status="ready"]').waitFor();
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-    }, 25000);
-    it.each([
-      { width: 1440, view: 'tunnel' },
-      { width: 400, view: 'tunnel' },
-      { width: 320, view: 'tunnel' },
-      { width: 1440, view: 'ordinary' },
-      { width: 400, view: 'ordinary' },
-      { width: 320, view: 'ordinary' },
-    ] as const)(
-      'should_record_render_budget_when_viewport_and_view_are_%j',
-      async ({ width, view }) => {
-        //given
-        const page = await openVisual();
-        await page
-          .getByRole('button', {
-            name: view === 'tunnel' ? 'Туннель' : 'Обычный плеер',
-            exact: true,
-          })
-          .click();
-        const client = await context.newCDPSession(page);
-        onTestFinished(async () => {
-          await client.detach().catch(() => {});
-        });
-        await client.send('Emulation.setDeviceMetricsOverride', {
-          width,
-          height: 1000,
-          deviceScaleFactor: 3,
-          mobile: false,
-        });
-        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-        await client.send('Performance.enable');
-        const before = (await client.send('Performance.getMetrics')).metrics;
-        const started = await page.evaluate(() => performance.now());
-        //when
-        await page.waitForTimeout(900);
-        const after = (await client.send('Performance.getMetrics')).metrics;
-        const draws = await page.evaluate(
-          (started) => window.visualTest.draws.filter((draw) => draw.at >= started),
-          started,
-        );
-        const intervals = draws.slice(1).map((draw, i) => draw.at - draws[i]!.at);
-        const delta = (name: string) =>
-          after.find((metric) => metric.name === name)!.value -
-          before.find((metric) => metric.name === name)!.value;
-        const heap = after.find((metric) => metric.name === 'JSHeapUsedSize')!.value;
-        //then
-        expect(draws.length).toBeGreaterThan(1);
-        expect(draws.every((draw) => draw.width <= 1280 && draw.height <= 720)).toBe(true);
-        expect(draws.at(-1)!.mode).toBe(view);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true,
-        );
-        expect(heap).toBeGreaterThan(0);
-        await mkdir(screenshotDirectory, { recursive: true });
-        await writeFile(
-          join(screenshotDirectory, `visualization-performance-${view}-${width}.json`),
-          JSON.stringify(
+    beforeAll(async () => {
+        backend = createHttpServer(
             {
-              browser: browser.version(),
-              viewportWidth: width,
-              requestedDpr: 3,
-              renderer: view,
-              buffer: { width: draws.at(-1)!.width, height: draws.at(-1)!.height },
-              sampleSeconds: delta('Timestamp'),
-              frameCount: draws.length,
-              frameIntervalMs: {
-                minimum: Math.min(...intervals),
-                maximum: Math.max(...intervals),
-                mean: intervals.reduce((a, b) => a + b, 0) / intervals.length,
-              },
-              rendererTaskPercent: (delta('TaskDuration') / delta('Timestamp')) * 100,
-              jsHeapUsedBytes: heap,
-              gpuLoadMeasured: false,
+                isReady: () => {
+                    calls++;
+
+                    return ready;
+                },
             },
-            null,
-            2,
-          ),
+            {
+                handle: (request, response) =>
+                    auth?.handle(request, response) ?? false,
+            },
+            new DiagnosticLog((line) =>
+                diagnosticCapture?.push(JSON.parse(line)),
+            ),
         );
-      },
-      25000,
-    );
-    it('should_switch_views_and_persist_color_without_music_commands_or_extra_streams_when_preferences_change', async () => {
-      //given
-      const page = await openVisual();
-      let requests = 0;
-      page.on('request', (request) => {
-        if (request.method() === 'POST' || request.url().endsWith('/playback/events')) requests++;
-      });
-      //when
-      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
-      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).focus();
-      await page.keyboard.press('Enter');
-      const color = page.getByLabel('Базовый цвет', { exact: true });
-      await color.evaluate((input) => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
-          input,
-          '#77aaff',
+        await new Promise<void>((resolve) =>
+            backend.listen(0, "127.0.0.1", resolve),
         );
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
-      //then
-      expect(await color.inputValue()).toBe('#77aaff');
-      expect(requests).toBe(0);
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-      expect(auth!.playback.controls.starts).toBe(1);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-      await page.reload();
-      await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-      await page
-        .getByLabel('Голосовой канал', { exact: true })
-        .selectOption(sessionRequest.voiceChannelId);
-      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).waitFor();
-      await vi.waitFor(async () =>
-        expect(
-          await page
-            .getByRole('button', { name: 'Обычный плеер', exact: true })
-            .getAttribute('aria-pressed'),
-        ).toBe('true'),
-      );
-      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
-      expect(await page.getByLabel('Базовый цвет', { exact: true }).inputValue()).toBe('#77aaff');
-      expect(await page.getByLabel('Плавная смена цвета', { exact: true }).isChecked()).toBe(true);
-      await page
-        .locator('.playback-card')
-        .screenshot({ path: join(screenshotDirectory, 'visualization-spectrum.png') });
-    }, 25000);
-    it('should_freeze_graphics_and_resume_one_loop_when_playback_is_paused_and_resumed', async () => {
-      //given
-      const page = await openVisual();
-      await waitForDraws(page);
-      //when
-      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-      await page.locator('[data-visual-status="paused"]').waitFor();
-      await vi.waitFor(async () =>
-        expect(
-          await page.getByRole('button', { name: 'Продолжить', exact: true }).isEnabled(),
-        ).toBe(true),
-      );
-      await vi.waitFor(async () => expect(await visualPending(page)).toBe(0));
-      // The confirmed pause may publish one final feature after the command reopens SSE.
-      await page.waitForTimeout(150);
-      const before = await visualDrawCount(page);
-      await page.waitForTimeout(350);
-      //then
-      expect(await visualDrawCount(page)).toBe(before);
-      await page.getByRole('button', { name: 'Продолжить', exact: true }).click();
-      await page.locator('[data-visual-status="ready"]').waitFor();
-      await vi.waitFor(async () => expect(await visualDrawCount(page)).toBeGreaterThan(before));
-      expect(await visualPending(page)).toBeLessThanOrEqual(1);
-    }, 25000);
-    it('should_stop_continuous_drawing_when_reduced_motion_is_requested', async () => {
-      //given
-      const page = await openVisual({ reduced: true });
-      await page.locator('[data-visual-status="reduced"]').waitFor();
-      //when
-      const before = await visualDrawCount(page);
-      await page.waitForTimeout(350);
-      //then
-      expect(await visualDrawCount(page)).toBe(before);
-      expect(await visualPending(page)).toBe(0);
-      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
-    }, 25000);
-    it('should_resume_from_latest_features_without_backlog_when_visibility_returns', async () => {
-      //given
-      const page = await openVisual();
-      await waitForDraws(page);
-      //when
-      await page.evaluate(() => {
-        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      const before = await visualDrawCount(page);
-      await page.waitForTimeout(350);
-      //then
-      expect(await visualDrawCount(page)).toBe(before);
-      expect(await visualPending(page)).toBe(0);
-      await page.evaluate(() => {
-        Reflect.deleteProperty(document, 'hidden');
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await vi.waitFor(async () => expect(await visualDrawCount(page)).toBeGreaterThan(before));
-      expect(await visualPending(page)).toBeLessThanOrEqual(1);
-    }, 25000);
-    it('should_freeze_on_missing_features_and_recover_without_reconnecting_when_new_frames_return', async () => {
-      //given
-      const page = await openVisual();
-      await waitForDraws(page);
-      //when
-      await page.evaluate(() => {
-        window.visualTest.dropVisual = true;
-      });
-      await page.locator('[data-visual-status="stale"]').waitFor();
-      //then
-      expect(await visualPending(page)).toBe(0);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-      await page.evaluate(() => {
-        window.visualTest.dropVisual = false;
-      });
-      await page.locator('[data-visual-status="ready"]').waitFor();
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-    }, 25000);
-    it('should_preserve_music_and_stream_when_a_visual_event_is_malformed', async () => {
-      //given
-      const page = await openVisual();
-      //when
-      await page.evaluate(() => {
-        window.visualTest.dropVisual = true;
-        [...window.visualTest.sources][0]!.dispatchEvent(
-          new MessageEvent('visualization', { data: 'malformed' }),
+        backendPort = (backend.address() as AddressInfo).port;
+        const environment = isolatedEnvironment(
+            `http://127.0.0.1:${backendPort}`,
         );
-      });
-      await page.locator('[data-visual-status="invalid"]').waitFor();
-      //then
-      expect(await visualPending(page)).toBe(0);
-      expect(await page.getByText('Трек воспроизводится', { exact: true }).isVisible()).toBe(true);
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(1);
-      await page.evaluate(() => {
-        window.visualTest.dropVisual = false;
-      });
-      await page.locator('[data-visual-status="ready"]').waitFor();
-    }, 25000);
-    it('should_fall_back_to_new_2d_canvas_when_webgl_is_unavailable', async () => {
-      //given & when
-      const page = await openVisual({ noGl: true });
-      //then
-      expect(await page.locator('.visualization-stage').getAttribute('data-visual-view')).toBe(
-        'ordinary',
-      );
-      expect(
-        await page
-          .getByText('Туннель недоступен. Включён обычный вид.', { exact: true })
-          .isVisible(),
-      ).toBe(true);
-      expect(
-        await page.evaluate(() => window.visualTest.draws.some((draw) => draw.mode === 'ordinary')),
-      ).toBe(true);
-      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
-    }, 25000);
-    it('should_release_lost_context_and_keep_controls_when_native_webgl_context_is_lost', async () => {
-      //given
-      const page = await openVisual();
-      const oldCanvas = await page.locator('.visualization-canvas').elementHandle();
-      //when
-      const lost = await page.locator('.visualization-canvas').evaluate((canvas) => {
-        const extension = (canvas as HTMLCanvasElement)
-          .getContext('webgl2')
-          ?.getExtension('WEBGL_lose_context');
-        extension?.loseContext();
-        return !!extension;
-      });
-      //then
-      expect(lost).toBe(true);
-      await page.locator('[data-visual-view="ordinary"]').waitFor();
-      expect(await oldCanvas!.evaluate((canvas) => canvas.isConnected)).toBe(false);
-      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
-    }, 25000);
-    it('should_keep_static_artwork_and_music_controls_when_all_canvas_contexts_fail', async () => {
-      //given
-      const page = await openVisual({ noCanvas: true });
-      //when & then
-      await page.locator('[data-visual-view="static"]').waitFor();
-      expect(await page.getByText('Графика недоступна.', { exact: true }).isVisible()).toBe(true);
-      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-      await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-      expect(auth!.playback.controls.pauses).toBe(1);
-      expect(await visualPending(page)).toBe(0);
-    }, 25000);
-    it('should_keep_preferences_in_memory_when_local_storage_is_blocked', async () => {
-      //given
-      const page = await openVisual({ blockedStorage: true });
-      //when
-      await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
-      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
-      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
-      //then
-      expect(
-        await page
-          .getByRole('button', { name: 'Обычный плеер', exact: true })
-          .getAttribute('aria-pressed'),
-      ).toBe('true');
-      expect(await page.getByLabel('Плавная смена цвета', { exact: true }).isChecked()).toBe(true);
-      expect(await page.getByRole('button', { name: 'Пауза', exact: true }).isEnabled()).toBe(true);
-    }, 25000);
-    it('should_bound_layout_and_canvas_with_long_metadata_when_screen_size_changes', async () => {
-      //given
-      const page = await openVisual(
-        {},
-        { ...sessionTrack, title: 'T'.repeat(256), artist: 'И'.repeat(256) },
-      );
-      //when & then
-      for (const width of [1440, 400, 320]) {
-        await page.setViewportSize({ width, height: 1000 });
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true,
-        );
-        expect(await page.locator('.track-artist').textContent()).toBe('И'.repeat(256));
-        await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-          true,
-        );
-        await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
-      }
-      await page
-        .locator('.playback-card')
-        .screenshot({ path: join(screenshotDirectory, 'visualization-narrow.png') });
-    }, 25000);
-    it('should_keep_one_loop_and_release_all_graphics_when_views_repeat_and_user_signs_out', async () => {
-      //given
-      const page = await openVisual();
-      //when
-      for (let i = 0; i < 3; i++) {
-        await page.getByRole('button', { name: 'Обычный плеер', exact: true }).click();
-        await page.getByRole('button', { name: 'Туннель', exact: true }).click();
-      }
-      await waitForDraws(page);
-      //then
-      expect(await visualPending(page)).toBeLessThanOrEqual(1);
-      await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-      await page.getByRole('link', { name: 'Войти через Discord', exact: true }).waitFor();
-      expect(await visualPending(page)).toBe(0);
-      expect(await page.evaluate(() => window.visualTest.sources.size)).toBe(0);
-      expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-    }, 25000);
-    it('should_change_hue_smoothly_and_hold_it_when_auto_color_playback_is_paused', async () => {
-      //given
-      const page = await openVisual();
-      await page.getByRole('button', { name: 'Цвет визуализации', exact: true }).click();
-      await page.getByLabel('Плавная смена цвета', { exact: true }).check();
-      //when
-      const before = await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb);
-      await page.waitForTimeout(450);
-      //then
-      expect(await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb)).not.toEqual(before);
-      await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-      await page.locator('[data-visual-status="paused"]').waitFor();
-      const paused = await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb);
-      await page.waitForTimeout(250);
-      expect(await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb)).toEqual(paused);
-    }, 25000);
-  });
 
-  async function addItems(page: import('playwright').Page, count: number) {
-    for (let i = 0; i < count; i++) {
-      await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-      await vi.waitFor(
-        async () =>
-          expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(i + 1),
-        { timeout: 5_000 },
-      );
-    }
-  }
-  it('should_wait_for_current_guild_access_before_loading_channels_when_refresh_fails', async () => {
-    //given
-    const page = await openQueue();
-    let channels = 0;
-    let fail = true;
-    page.on('request', (request) => {
-      if (request.url().endsWith('/voice-channels')) channels++;
-    });
-    await page.route('**/api/guilds', async (route) => {
-      if (fail)
-        await route.fulfill({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE' } }),
-        });
-      else await route.continue();
-    });
-    //when
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    await page
-      .getByText('Не удалось обновить доступ. Попробуйте ещё раз.', { exact: true })
-      .waitFor();
-    //then
-    expect(channels).toBe(0);
-    fail = false;
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    await page.getByLabel('Сервер', { exact: true }).waitFor();
-    await page.getByLabel('Голосовой канал', { exact: true }).waitFor();
-    expect(
-      await page
-        .getByText('Не удалось обновить доступ. Попробуйте ещё раз.', { exact: true })
-        .count(),
-    ).toBe(0);
-    expect(auth!.playback.controls.starts).toBe(1);
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_accept_current_success_when_session_and_guild_reads_each_finish_within_own_deadline', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).waitFor();
-    let sessionReads = 0,
-      guildReads = 0;
-    await page.route('**/api/session', async (route) => {
-      sessionReads++;
-      const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      await route.fulfill({ response });
-    });
-    await page.route('**/api/guilds', async (route) => {
-      guildReads++;
-      const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      await route.fulfill({ response });
-    });
-    //when
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    await page.getByText('Получаем доступные серверы…', { exact: true }).waitFor();
-    //then
-    await page.getByLabel('Сервер', { exact: true }).waitFor({ timeout: 8000 });
-    expect(sessionReads).toBe(1);
-    expect(guildReads).toBe(1);
-    expect(
-      await page
-        .getByText('Не удалось обновить доступ. Попробуйте ещё раз.', { exact: true })
-        .count(),
-    ).toBe(0);
-    await page.close();
-  }, 20_000);
-  it('should_restore_channel_picker_after_transient_503_without_restarting_music', async () => {
-    //given
-    const page = await openQueue();
-    let fail = true,
-      reads = 0;
-    await page.route('**/voice-channels', async (route) => {
-      reads++;
-      if (fail)
-        await route.fulfill({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            error: { code: 'DISCORD_UNAVAILABLE', message: 'private-error' },
-          }),
-        });
-      else await route.continue();
-    });
-    //when
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    await page.getByText('Не удалось получить каналы. Обновите доступ.', { exact: true }).waitFor();
-    await page
-      .getByText('Discord временно не подтвердил доступ. Повторите проверку.', { exact: true })
-      .waitFor();
-    fail = false;
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    //then
-    await page.getByLabel('Голосовой канал', { exact: true }).waitFor();
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    expect(reads).toBe(2);
-    expect(auth!.playback.controls.starts).toBe(1);
-    expect(await page.content()).not.toContain('private-error');
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_preserve_player_and_picker_when_focus_rechecks_only_local_session', async () => {
-    //given
-    const page = await openQueue();
-    const initial = auth!.controls.guildReads;
-    let catalog = 0,
-      subscriptions = 0;
-    auth!.controls.failGuildReadAt = initial + 2;
-    page.on('request', (request) => {
-      if (request.url().endsWith('/api/guilds') || request.url().endsWith('/voice-channels'))
-        catalog++;
-      if (request.url().endsWith('/playback/events')) subscriptions++;
-    });
-    const checked = page.waitForResponse(
-      (response) => response.url().endsWith('/api/session') && response.status() === 200,
-    );
-    //when
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await (await checked).finished();
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    //then
-    expect(catalog).toBe(0);
-    expect(auth!.controls.guildReads).toBe(initial);
-    expect(subscriptions).toBe(0);
-    expect(await page.getByLabel('Голосовой канал', { exact: true }).isVisible()).toBe(true);
-    expect(auth!.playback.controls.starts).toBe(1);
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_expire_known_session_during_pending_refresh_and_ignore_late_success', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    const page = await context.newPage();
-    let first = true;
-    await page.route('**/api/session', async (route) => {
-      const response = await route.fetch();
-      if (response.status() !== 200) {
-        await route.fulfill({ response });
-        return;
-      }
-      if (first) {
-        first = false;
-        const body = await response.json();
-        body.expiresAt = Date.now() + 3000;
-        await route.fulfill({ response, json: body });
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        await route.fulfill({ response });
-      }
-    });
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByText('Test listener', { exact: true }).waitFor();
-    //when
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    //then
-    await page.getByRole('link', { name: 'Войти через Discord' }).waitFor({ timeout: 4500 });
-    await page.getByText('Срок входа истёк. Войдите снова.', { exact: true }).waitFor();
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    expect(await page.getByRole('link', { name: 'Войти через Discord' }).isVisible()).toBe(true);
-    await page.close();
-  }, 20_000);
-  it('should_coalesce_repeated_activation_events_while_session_check_is_pending', async () => {
-    //given
-    const page = await openQueue();
-    let reads = 0;
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route('**/api/session', async (route) => {
-      reads++;
-      const response = await route.fetch();
-      await released;
-      await route.fulfill({ response });
-    });
-    //when
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await vi.waitFor(() => expect(reads).toBe(1));
-    await page.evaluate(() => {
-      for (let i = 0; i < 5; i++) {
-        window.dispatchEvent(new Event('focus'));
-        const restored = new Event('pageshow');
-        Object.defineProperty(restored, 'persisted', { value: true });
-        window.dispatchEvent(restored);
-        document.dispatchEvent(new Event('visibilitychange'));
-      }
-    });
-    //then
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    expect(reads).toBe(1);
-    release();
-    await page.unrouteAll({ behavior: 'wait' });
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_retry_only_channels_after_temporary_failure_without_reselecting_server', async () => {
-    //given
-    const page = await openQueue();
-    let fail = true;
-    await page.route('**/voice-channels', async (route) => {
-      if (fail)
-        await route.fulfill({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE' } }),
-        });
-      else await route.continue();
-    });
-    await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-    await page.getByText('Не удалось получить каналы. Обновите доступ.', { exact: true }).waitFor();
-    const initial = auth!.controls.guildReads;
-    //when
-    fail = false;
-    await page.getByRole('button', { name: 'Повторить загрузку каналов', exact: true }).click();
-    //then
-    await page.getByLabel('Голосовой канал', { exact: true }).waitFor();
-    expect(await page.getByLabel('Сервер', { exact: true }).inputValue()).toBe(
-      sessionRequest.guildId,
-    );
-    expect(auth!.controls.guildReads).toBe(initial + 1);
-    expect(auth!.playback.controls.starts).toBe(1);
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_ignore_delayed_session_success_when_logout_happens_during_focus_check', async () => {
-    //given
-    const page = await openQueue();
-    let arrived = false;
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route('**/api/session', async (route) => {
-      const response = await route.fetch();
-      arrived = true;
-      await released;
-      await route.fulfill({ response });
-    });
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await vi.waitFor(() => expect(arrived).toBe(true));
-    //when
-    await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-    release();
-    await page.unrouteAll({ behavior: 'wait' });
-    //then
-    await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    expect(await page.getByRole('link', { name: 'Войти через Discord' }).isVisible()).toBe(true);
-    await auth!.playback.sessions.close();
-    await page.close();
-  }, 25_000);
-  it.each(['focus', 'manual'] as const)(
-    'should_keep_catalog_on_session_check_failure_and_clear_warning_when_recovery_is_%s',
-    async (recovery) => {
-      //given
-      const page = await openQueue();
-      let fail = true;
-      await page.route('**/api/session', async (route) => {
-        if (fail)
-          await route.fulfill({
-            status: 503,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: { code: 'AUTH_UNAVAILABLE' } }),
-          });
-        else await route.continue();
-      });
-      //when
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      //then
-      await page
-        .getByText(
-          'Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.',
-          {
-            exact: true,
-          },
-        )
-        .waitFor();
-      expect(await page.getByLabel('Голосовой канал', { exact: true }).isVisible()).toBe(true);
-      fail = false;
-      const checked = page.waitForResponse(
-        (response) => response.url().endsWith('/api/session') && response.status() === 200,
-      );
-      if (recovery === 'focus') await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      else await page.getByRole('button', { name: 'Обновить доступ', exact: true }).click();
-      await (await checked).finished();
-      await vi.waitFor(async () =>
-        expect(
-          await page
-            .getByText(
-              'Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.',
-              { exact: true },
-            )
-            .count(),
-        ).toBe(0),
-      );
-      await page.getByLabel('Голосовой канал', { exact: true }).waitFor();
-      await page.unrouteAll({ behavior: 'wait' });
-      await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-      await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-      await page.close();
-    },
-    25_000,
-  );
-  it('should_recheck_only_session_on_visibility_restore_and_ignore_hidden_focus', async () => {
-    //given
-    const page = await openQueue();
-    let sessions = 0,
-      catalog = 0;
-    page.on('request', (request) => {
-      if (request.url().endsWith('/api/session')) sessions++;
-      if (request.url().endsWith('/api/guilds') || request.url().endsWith('/voice-channels'))
-        catalog++;
-    });
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-      window.dispatchEvent(new Event('focus'));
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    expect(sessions).toBe(0);
-    const checked = page.waitForResponse(
-      (response) => response.url().endsWith('/api/session') && response.status() === 200,
-    );
-    //when
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await (await checked).finished();
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    );
-    //then
-    expect(sessions).toBe(1);
-    expect(catalog).toBe(0);
-    expect(await page.getByLabel('Голосовой канал', { exact: true }).isVisible()).toBe(true);
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_reload_catalog_after_other_tab_rotates_session_on_activation', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    const first = await context.newPage();
-    await first.goto(origin);
-    await first.getByRole('link', { name: 'Войти через Discord' }).click();
-    await first.getByLabel('Сервер', { exact: true }).waitFor();
-    const second = await context.newPage();
-    await second.goto(origin + '/auth/discord');
-    await second.getByLabel('Сервер', { exact: true }).waitFor();
-    let catalogs = 0;
-    first.on('request', (request) => {
-      if (request.url().endsWith('/api/guilds')) catalogs++;
-    });
-    const checked = first.waitForResponse(
-      (response) => response.url().endsWith('/api/session') && response.status() === 200,
-    );
-    //when
-    await first.bringToFront();
-    await first.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await (await checked).finished();
-    //then
-    await vi.waitFor(() => expect(catalogs).toBe(1));
-    await first.getByLabel('Сервер', { exact: true }).waitFor();
-    expect(await first.getByLabel('Сервер', { exact: true }).inputValue()).toBe('');
-    await first.close();
-    await second.close();
-  }, 25_000);
-  it('should_synchronize_queue_navigation_when_two_tabs_control_one_session', async () => {
-    //given
-    const first = await openQueue();
-    await addItems(first, 2);
-    const initial = auth!.playback.sessions.read(sessionRequest.guildId)!;
-    const second = await context.newPage();
-    await second.goto(origin);
-    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await second
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await vi.waitFor(async () =>
-      expect(await second.locator('[aria-label="Следующие треки"] > li').count()).toBe(2),
-    );
-    //when
-    await first.getByRole('button', { name: 'Следующий трек', exact: true }).click();
-    //then
-    for (const page of [first, second]) {
-      await vi.waitFor(async () =>
-        expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1),
-      );
-      await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    }
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)!.currentItemId).not.toBe(
-      initial.currentItemId,
-    );
-    await second.getByRole('button', { name: 'Предыдущий трек', exact: true }).click();
-    for (const page of [first, second]) {
-      await vi.waitFor(async () =>
-        expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(2),
-      );
-      await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    }
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)!.history).toEqual([]);
-    await mkdir(screenshotDirectory, { recursive: true });
-    await first.screenshot({
-      path: join(screenshotDirectory, 'web-queue-desktop.png'),
-      fullPage: true,
-    });
-    await second.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await first.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await first.close();
-    await second.close();
-  }, 25_000);
-  it('should_commit_one_move_per_gesture_when_pointer_and_keyboard_reorder', async () => {
-    //given
-    const page = await openQueue();
-    await addItems(page, 3);
-    const ids = auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming.map((x) => x.itemId);
-    let moves = 0;
-    page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/move')) moves++;
-    });
-    const row = (id: string) => page.locator(`[data-item-id="${id}"]`);
-    //when
-    await row(ids[2]!)
-      .getByRole('button', { name: /Переместить трек/ })
-      .dragTo(row(ids[0]!));
-    //then
-    await vi.waitFor(
-      () =>
-        expect(
-          auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming.map((x) => x.itemId),
-        ).toEqual([ids[2], ids[0], ids[1]]),
-      { timeout: 5_000 },
-    );
-    const handle = row(ids[2]!).getByRole('button', { name: /Переместить трек/ });
-    await handle.click();
-    await handle.press('End');
-    await handle.press('Escape');
-    expect(moves).toBe(1);
-    await handle.click();
-    await handle.press('End');
-    await handle.press('Enter');
-    await vi.waitFor(() =>
-      expect(
-        auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming.map((x) => x.itemId),
-      ).toEqual(ids),
-    );
-    expect(moves).toBe(2);
-    await vi.waitFor(async () =>
-      expect(await handle.evaluate((element) => element === document.activeElement)).toBe(true),
-    );
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_recover_queue_without_repeating_add_when_its_response_is_lost', async () => {
-    //given
-    const page = await openQueue();
-    let commands = 0;
-    await page.route('**/playback/*/queue/items', async (route) => {
-      commands++;
-      await route.fetch();
-      await route.abort();
-    });
-    //when
-    await page.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-    //then
-    await vi.waitFor(async () =>
-      expect(await page.locator('[aria-label="Следующие треки"] > li').count()).toBe(1),
-    );
-    expect(commands).toBe(1);
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming).toHaveLength(1);
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 20_000);
-  it('should_cancel_keyboard_preview_when_another_tab_changes_queue_version', async () => {
-    //given
-    const first = await openQueue();
-    await addItems(first, 2);
-    const second = await context.newPage();
-    await second.goto(origin);
-    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await second
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await first
-      .getByRole('button', { name: /Переместить трек/ })
-      .first()
-      .click();
-    await first.getByRole('button', { name: 'Ниже', exact: true }).click();
-    //when
-    await second.getByRole('button', { name: 'Добавить в очередь', exact: true }).click();
-    //then
-    await first
-      .getByText('Очередь изменилась или связь потеряна. Перемещение отменено.', { exact: true })
-      .waitFor();
-    expect(
-      await first.getByRole('button', { name: 'Подтвердить перемещение', exact: true }).count(),
-    ).toBe(0);
-    await second.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await first.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await first.close();
-    await second.close();
-  }, 25_000);
-  it('should_keep_long_queue_metadata_within_narrow_layout_and_allow_full_disclosure', async () => {
-    //given
-    const title = 'ОченьДлинноеНазвание'.repeat(20).slice(0, 256),
-      artist = 'ОченьДлинныйИсполнитель'.repeat(20).slice(0, 256);
-    const page = await openQueue({ ...sessionTrack, title, artist });
-    await addItems(page, 2);
-    await page.setViewportSize({ width: 320, height: 900 });
-    //when
-    const first = page.locator('[aria-label="Следующие треки"] > li').first();
-    await first.locator('summary').focus();
-    await page.keyboard.press('Enter');
-    //then
-    expect(
-      await first.locator('details').evaluate((element) => (element as HTMLDetailsElement).open),
-    ).toBe(true);
-    expect(await first.locator('details p').first().textContent()).toBe(title);
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await mkdir(screenshotDirectory, { recursive: true });
-    await page
-      .locator('.queue-panel')
-      .screenshot({ path: join(screenshotDirectory, 'web-queue-narrow.png') });
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 25_000);
-  it('should_start_and_stop_shared_playback_when_two_tabs_control_the_same_server', async () => {
-    //given
-    auth!.reset();
-    const first = await context.newPage();
-    await first.goto(origin);
-    await first.getByRole('link', { name: 'Войти через Discord' }).click();
-    await first.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await first
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    //when
-    await first.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await first.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
-    const second = await context.newPage();
-    await second.goto(origin);
-    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await second
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await second.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
-    auth!.playback.runs[0]!.state('playing');
-    //then
-    await first.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    expect(auth!.playback.controls.starts).toBe(1);
-    auth!.playback.controls.positionMs = 26_000;
-    await first.locator('[data-testid=playback-position]', { hasText: /^0:26$/ }).waitFor();
-    const pauseButton = first.getByRole('button', { name: 'Пауза', exact: true });
-    await pauseButton.focus();
-    await first.keyboard.press('Space');
-    await first.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-    await second.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-    auth!.playback.controls.positionMs = 50_000;
-    await second.reload();
-    await second.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await second
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await second.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-    expect(await second.getByTestId('playback-position').textContent()).toBe('0:26');
-    expect(
-      await second
-        .getByRole('progressbar', { name: 'Позиция воспроизведения' })
-        .getAttribute('value'),
-    ).toBe('26000');
-    await second.getByRole('button', { name: 'Продолжить', exact: true }).click();
-    await first.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await second.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    await first.locator('[data-testid=playback-position]', { hasText: /^0:50$/ }).waitFor();
-    expect(auth!.playback.controls).toMatchObject({ starts: 1, stops: 0, pauses: 1, resumes: 1 });
-    await mkdir(screenshotDirectory, { recursive: true });
-    await first.screenshot({
-      path: join(screenshotDirectory, 'playback-desktop.png'),
-      fullPage: true,
-    });
-    await first.setViewportSize({ width: 320, height: 740 });
-    await first.getByText('Источник и атрибуция', { exact: true }).click();
-    await first.screenshot({
-      path: join(screenshotDirectory, 'playback-narrow.png'),
-      fullPage: true,
-    });
-    expect(
-      await first.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await second.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await first.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await second.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    expect(auth!.playback.controls.stops).toBe(1);
-    expect(externalRequests).toEqual([]);
-    await first.close();
-    await second.close();
-  }, 20_000);
+        fixture = await createWebFixture();
+        await buildWebFixture(fixture, environment);
+        const web = await startWebFixture(fixture, environment);
 
-  it('should_keep_full_long_metadata_and_accessible_controls_when_viewport_is_narrow', async () => {
-    //given
-    const title = 'Длинное название '.repeat(16).slice(0, 256);
-    const artist = 'ОченьДлинныйИсполнительБезПробелов'.repeat(10).slice(0, 256);
-    auth!.reset({ ...sessionTrack, title, artist });
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    const play = page.getByRole('button', { name: 'Включить трек', exact: true });
-    await play.waitFor();
-    //when & then
-    for (const width of [1440, 400, 320]) {
-      await page.setViewportSize({ width, height: 900 });
-      expect(await page.locator('.track-title').textContent()).toBe(title);
-      expect(await page.locator('.track-artist').textContent()).toBe(artist);
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
-    }
-    await play.focus();
-    expect(await play.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('solid');
-    expect(await play.locator('svg').getAttribute('aria-hidden')).toBe('true');
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await play.hover();
-    expect(await play.evaluate((element) => getComputedStyle(element).transform)).toBe('none');
-    await mkdir(screenshotDirectory, { recursive: true });
-    await page.screenshot({
-      path: join(screenshotDirectory, 'player-long-metadata.png'),
-      fullPage: true,
-    });
-    await page.close();
-  }, 20_000);
+        frontend = web.child;
+        origin = web.origin;
+        frontendOutput = web.output;
+        auth = await createBrowserOAuth(origin);
+        process.env.PLAYWRIGHT_BROWSERS_PATH = browserDirectory;
+        const { chromium } = await import("playwright");
+        const channel = process.env.WEB_TEST_BROWSER;
 
-  it('should_recover_confirmed_pause_without_repeating_command_when_response_is_lost', async () => {
-    //given
-    auth!.reset();
-    auth!.playback.controls.autoPlaying = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await page.getByText('Трек воспроизводится', { exact: true }).waitFor();
-    let commands = 0;
-    await page.route('**/playback/*/pause', async (route) => {
-      commands++;
-      await route.fetch();
-      await route.abort();
-    });
-    //when
-    await page.getByRole('button', { name: 'Пауза', exact: true }).click();
-    //then
-    await page.getByText('Воспроизведение на паузе', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Продолжить', exact: true }).waitFor();
-    expect(commands).toBe(1);
-    expect(auth!.playback.controls.pauses).toBe(1);
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page.getByText('Воспроизведение остановлено', { exact: true }).waitFor();
-    await page.close();
-  }, 20_000);
-
-  it('should_read_state_without_replaying_command_when_start_response_is_lost', async () => {
-    //given
-    auth!.reset();
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    let commands = 0;
-    await page.route(`**/api/guilds/${sessionRequest.guildId}/playback`, async (route) => {
-      if (route.request().method() !== 'POST') {
-        await route.continue();
-        return;
-      }
-      commands++;
-      await route.fetch();
-      await route.abort();
-    });
-    //when
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    //then
-    await page
-      .getByText('Состояние обновлено после потери ответа. Повторная команда не отправлялась.', {
-        exact: true,
-      })
-      .waitFor();
-    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
-    expect(commands).toBe(1);
-    expect(auth!.playback.controls.starts).toBe(1);
-    expect(
-      await page.getByRole('button', { name: 'Включить трек', exact: true }).isDisabled(),
-    ).toBe(true);
-    await page.close();
-  }, 15_000);
-
-  it('should_show_source_error_and_block_restart_when_cleanup_is_unconfirmed', async () => {
-    //given
-    auth!.reset();
-    auth!.playback.controls.sourceFailure = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    //when
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    //then
-    await page.getByText('Источник трека временно недоступен.', { exact: true }).waitFor();
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)?.cleanupComplete).toBe(true);
-    auth!.playback.controls.sourceFailure = false;
-    auth!.playback.controls.cleanupComplete = false;
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
-    await page
-      .getByText('Новый запуск заблокирован до проверки очистки и перезапуска backend.', {
-        exact: true,
-      })
-      .waitFor();
-    expect(
-      await page.getByRole('button', { name: 'Включить трек', exact: true }).isDisabled(),
-    ).toBe(true);
-    await page.close();
-  }, 15_000);
-
-  it('should_explain_revoked_read_access_without_stopping_music', async () => {
-    //given
-    auth!.reset();
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    await page.getByRole('button', { name: 'Включить трек', exact: true }).click();
-    await page.getByText('Готовим трек к воспроизведению…', { exact: true }).waitFor();
-    //when
-    auth!.playback.controls.read = false;
-    auth!.playback.runs[0]!.state('playing');
-    //then
-    await page
-      .getByText('Доступ к этому каналу больше не подтверждён. Обновите доступ.', { exact: true })
-      .waitFor();
-    expect(await page.getByRole('button', { name: 'Остановить', exact: true }).isDisabled()).toBe(
-      true,
-    );
-    expect(auth!.playback.controls.starts).toBe(1);
-    expect(auth!.playback.controls.stops).toBe(0);
-    expect(auth!.playback.sessions.read(sessionRequest.guildId)?.state).toBe('playing');
-    await page.close();
-  }, 15_000);
-
-  it('should_follow_actual_backend_readiness_when_user_rechecks_connection', async () => {
-    //given
-    ready = true;
-    const page = await context.newPage();
-    //when
-    await page.goto(origin);
-    await page.getByRole('status').getByText('Сервис готов', { exact: true }).waitFor();
-    const before = calls;
-    ready = false;
-    await page.getByRole('button', { name: 'Проверить снова' }).click();
-    //then
-    await page.getByRole('status').getByText('Сервис пока не готов', { exact: true }).waitFor();
-    expect(calls).toBeGreaterThan(before);
-    expect(await page.getByRole('button', { name: 'Проверить снова' }).isEnabled()).toBe(true);
-    await mkdir(screenshotDirectory, { recursive: true });
-    await page.screenshot({ path: join(screenshotDirectory, 'desktop.png'), fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: join(screenshotDirectory, 'mobile.png'), fullPage: true });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await page.setViewportSize({ width: 320, height: 740 });
-    await page.screenshot({ path: join(screenshotDirectory, 'narrow.png'), fullPage: true });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    expect(externalRequests).toEqual([]);
-    await page.close();
-  });
-
-  it('should_show_recoverable_failure_when_backend_connection_is_lost', async () => {
-    //given
-    ready = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('status').getByText('Сервис готов', { exact: true }).waitFor();
-    backend.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      backend.close((error) => (error ? reject(error) : resolve())),
-    );
-    try {
-      //when
-      await page.getByRole('button', { name: 'Проверить снова' }).click();
-      //then
-      await page
-        .getByRole('status')
-        .getByText('Не удалось подключиться', { exact: true })
-        .waitFor();
-      expect(await page.getByRole('button', { name: 'Проверить снова' }).isEnabled()).toBe(true);
-      const callback = await fetch(
-        `${origin}/auth/discord/callback?code=private-callback-on-failed-proxy&state=invalid&iss=https%3A%2F%2Fdiscord.com`,
-        { redirect: 'manual' },
-      );
-      expect(callback.status).toBe(303);
-      expect(callback.headers.get('location')).toBe('/?auth=unavailable');
-      expect(frontendOutput()).not.toContain('private-callback-on-failed-proxy');
-    } finally {
-      await new Promise<void>((resolve) => backend.listen(backendPort, '127.0.0.1', resolve));
-    }
-    await page.getByRole('button', { name: 'Проверить снова' }).click();
-    await page.getByRole('status').getByText('Сервис готов', { exact: true }).waitFor();
-    await page.close();
-  });
-
-  it('should_keep_private_values_out_when_browser_assets_are_built', async () => {
-    //given
-    expect(fixture).toBeDefined();
-    //when
-    const script = await browserJavaScript(fixture!);
-    const html = await (await fetch(origin)).text();
-    //then
-    expect(script.length).toBeGreaterThan(0);
-    for (const marker of privateMarkers) {
-      expect(script).not.toContain(marker);
-      expect(html).not.toContain(marker);
-    }
-    expect(externalRequests).toEqual([]);
-  });
-  it('should_sign_in_browse_fresh_access_and_log_out_across_tabs_when_browser_uses_real_routes', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    const page = await context.newPage();
-    await page.goto(origin);
-    //when
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByText('Test listener', { exact: true }).waitFor();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page
-      .getByLabel('Голосовой канал', { exact: true })
-      .selectOption(sessionRequest.voiceChannelId);
-    //then
-    expect(page.url()).toBe(`${origin}/`);
-    expect(await page.evaluate(() => document.cookie)).not.toContain('dm_session');
-    expect(
-      (await context.cookies(origin)).find((cookie) => cookie.name === 'dm_session'),
-    ).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/' });
-    expect(await page.getByLabel('Голосовой канал', { exact: true }).inputValue()).toBe(
-      sessionRequest.voiceChannelId,
-    );
-    await mkdir(screenshotDirectory, { recursive: true });
-    await page.screenshot({ path: join(screenshotDirectory, 'auth-desktop.png'), fullPage: true });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: join(screenshotDirectory, 'auth-mobile.png'), fullPage: true });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    ).toBe(true);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    auth!.controls.voiceAccess = false;
-    await page.getByRole('button', { name: 'Обновить доступ' }).click();
-    await page.getByLabel('Сервер', { exact: true }).selectOption(sessionRequest.guildId);
-    await page.getByText('Доступных голосовых каналов нет.', { exact: true }).waitFor();
-    const second = await context.newPage();
-    await second.goto(origin);
-    await second.getByText('Test listener', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-    await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-    await second.getByRole('button', { name: 'Обновить доступ' }).click();
-    await second.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-    expect(await page.getByText('Test listener', { exact: true }).count()).toBe(0);
-    expect(externalRequests).toEqual([]);
-    await page.close();
-    await second.close();
-  });
-  it('should_show_empty_access_and_expired_session_when_server_authorization_changes', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    const page = await context.newPage();
-    await page.goto(origin);
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page.getByText('Test listener', { exact: true }).waitFor();
-    //when
-    auth!.controls.member = false;
-    await page.getByRole('button', { name: 'Обновить доступ' }).click();
-    //then
-    await page.getByText('Доступных серверов пока нет.', { exact: true }).waitFor();
-    auth!.controls.clockOffset = 3_600_001;
-    await page.getByRole('button', { name: 'Обновить доступ' }).click();
-    await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-    await page.close();
-  });
-  it('should_recover_from_consent_denial_and_failed_exchange_without_private_values', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    auth!.controls.decline = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    //when
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    //then
-    await page.getByText('Вход отменён. Его можно начать снова.', { exact: true }).waitFor();
-    expect(auth!.controls.exchanges).toBe(0);
-    auth!.controls.decline = false;
-    auth!.controls.failExchange = true;
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page
-      .getByText('Не удалось завершить вход. Попробуйте ещё раз.', { exact: true })
-      .waitFor();
-    expect(frontendOutput()).not.toContain('oauth-private');
-    expect(await page.content()).not.toContain('oauth-private');
-    await page.close();
-  });
-  it('should_keep_logout_available_when_discord_directory_cannot_be_read', async () => {
-    //given
-    auth!.reset();
-    await context.clearCookies();
-    auth!.controls.failDirectory = true;
-    const page = await context.newPage();
-    await page.goto(origin);
-    //when
-    await page.getByRole('link', { name: 'Войти через Discord' }).click();
-    await page
-      .getByText('Не удалось обновить доступ. Попробуйте ещё раз.', { exact: true })
-      .waitFor();
-    //then
-    expect(await page.getByText('Test listener', { exact: true }).isVisible()).toBe(true);
-    await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-    await page.getByRole('link', { name: 'Войти через Discord' }).waitFor();
-    await page.close();
-  });
-  it('should_hide_callback_code_from_development_logs_when_backend_is_unreachable', async () => {
-    //given
-    const devFixture = await createWebFixture();
-    let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
-    backend.closeAllConnections();
-    await new Promise<void>((resolve, reject) =>
-      backend.close((error) => (error ? reject(error) : resolve())),
-    );
-    try {
-      dev = await startWebFixture(
-        devFixture,
-        { ...isolatedEnvironment(`http://127.0.0.1:${backendPort}`), NODE_ENV: 'development' },
-        'dev',
-      );
-      //when
-      const response = await fetch(
-        `${dev.origin}/auth/discord/callback?code=private-development-callback&state=invalid&iss=https%3A%2F%2Fdiscord.com`,
-        { redirect: 'manual' },
-      );
-      //then
-      expect(response.status).toBe(303);
-      expect(response.headers.get('location')).toBe('/?auth=unavailable');
-      expect(dev.output()).not.toContain('private-development-callback');
-    } finally {
-      try {
-        await stopNode(dev?.child, true);
-        if (dev) {
-          const address = new URL(dev.origin);
-          const listening = await new Promise<boolean>((resolve) => {
-            const socket = createConnection({ host: address.hostname, port: Number(address.port) });
-            socket.once('connect', () => {
-              socket.destroy();
-              resolve(true);
-            });
-            socket.once('error', () => {
-              socket.destroy();
-              resolve(false);
-            });
-          });
-          expect(listening).toBe(false);
+        if (channel && !["chrome", "msedge"].includes(channel)) {
+            throw new Error("Unsupported WEB_TEST_BROWSER.");
         }
-      } finally {
-        await removeWebFixture(devFixture);
-        await new Promise<void>((resolve) => backend.listen(backendPort, '127.0.0.1', resolve));
-      }
+
+        browser = await chromium.launch({
+            headless: true,
+            ...(channel ? { channel } : {}),
+        });
+        context = await browser.newContext({
+            viewport: { width: 1440, height: 1000 },
+        });
+        await context.route("**/*", async (route) => {
+            if (new URL(route.request().url()).hostname === "127.0.0.1") {
+                await route.continue();
+            } else {
+                externalRequests.push(route.request().url());
+                await route.abort();
+            }
+        });
+    }, 120_000);
+
+    afterAll(async () => {
+        await context?.close();
+        await browser?.close();
+        await auth?.close();
+        await stopNode(frontend);
+
+        if (backend?.listening) {
+            backend.closeAllConnections();
+            await new Promise<void>((resolve, reject) =>
+                backend.close((error) => (error ? reject(error) : resolve())),
+            );
+        }
+
+        if (fixture) {
+            await removeWebFixture(fixture);
+        }
+    }, 20_000);
+
+    async function openQueue(track = sessionTrack) {
+        auth!.reset(track);
+        auth!.playback.controls.autoPlaying = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+
+        return page;
     }
-  }, 60_000);
+    it("should_correlate_browser_snapshot_and_sse_through_next_proxy_when_diagnostics_are_enabled", async () => {
+        //given
+        const records: Record<string, unknown>[] = [];
+
+        diagnosticCapture = [];
+        const backendRecords = diagnosticCapture;
+        const page = await openQueue();
+
+        onTestFinished(async () => {
+            diagnosticCapture = undefined;
+            await page.close();
+        });
+        page.on("console", (message) => {
+            if (message.text().startsWith("[music-diagnostic] ")) {
+                records.push(
+                    JSON.parse(
+                        message.text().slice("[music-diagnostic] ".length),
+                    ),
+                );
+            }
+        });
+        await page.evaluate(() =>
+            sessionStorage.setItem("dm.diagnostics", "1"),
+        );
+        //when
+        await page.reload();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        await vi.waitFor(() =>
+            expect(
+                records.some((record) => record.event === "sse.snapshot"),
+            ).toBe(true),
+        );
+        await page.getByRole("button", { name: "Пауза", exact: true }).click();
+        await page
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        await vi.waitFor(() =>
+            expect(
+                records.some(
+                    (record) =>
+                        record.event === "sse.close" &&
+                        record.reason === "resync",
+                ),
+            ).toBe(true),
+        );
+        //then
+        const snapshot = records.find(
+            (record) =>
+                record.event === "snapshot.end" && record.reason === "ok",
+        )!;
+        const opened = records.find((record) => record.event === "sse.open")!;
+
+        expect(snapshot.requestId).toBeTypeOf("string");
+        expect(opened.requestId).toBeTypeOf("string");
+        expect(backendRecords).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    event: "http.start",
+                    requestId: snapshot.requestId,
+                    route: "snapshot",
+                }),
+                expect.objectContaining({
+                    event: "http.end",
+                    requestId: snapshot.requestId,
+                    status: 200,
+                    reason: "finish",
+                }),
+                expect.objectContaining({
+                    event: "sse.open",
+                    requestId: opened.requestId,
+                }),
+            ]),
+        );
+        expect(JSON.stringify([...records, ...backendRecords])).not.toMatch(
+            /private|csrf|Cookie|Approved title/,
+        );
+    }, 25000);
+    async function openVisual(
+        options: Parameters<typeof installVisualMetrics>[1] & {
+            reduced?: boolean;
+        } = {},
+        track = sessionTrack,
+        address = origin,
+    ) {
+        auth!.reset(track, { visualization: true });
+        auth!.playback.controls.autoPlaying = true;
+        const page = await context.newPage();
+
+        onTestFinished(async () => {
+            await page.close();
+        });
+        const errors: string[] = [];
+
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("console", (message) => {
+            if (/hydration|hydrated/i.test(message.text())) {
+                errors.push(message.text());
+            }
+        });
+        onTestFinished(() => {
+            expect(errors).toEqual([]);
+        });
+        await installVisualMetrics(page, options);
+
+        if (options.reduced) {
+            await page.emulateMedia({ reducedMotion: "reduce" });
+        }
+
+        await page.goto(address);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        await page
+            .locator(
+                options.noCanvas
+                    ? '[data-visual-view="static"]'
+                    : '[data-visual-status="ready"], [data-visual-status="reduced"]',
+            )
+            .waitFor();
+
+        return page;
+    }
+    async function confirmedVisualSession() {
+        const page = await openVisual();
+
+        await vi.waitFor(
+            async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Добавить в очередь",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true),
+            { timeout: 5_000 },
+        );
+        const source = await page.waitForFunction(() => {
+            const sources = [...window.visualTest.sources];
+
+            return sources.length === 1 &&
+                sources[0]?.readyState === EventSource.OPEN
+                ? sources[0]
+                : null;
+        });
+
+        onTestFinished(async () => {
+            await source.dispose();
+        });
+
+        return { page, source };
+    }
+    describe("audio visualization", () => {
+        it("should_render_textured_audio_response_and_hold_identical_pixels_when_time_is_frozen", async () => {
+            //given
+            const page = await context.newPage();
+
+            onTestFinished(async () => {
+                await page.close();
+            });
+            await page.setContent('<canvas width="440" height="275"></canvas>');
+            await page.addScriptTag({
+                type: "module",
+                content: await browserRendererProbe(),
+            });
+            //when
+            const result = await page.evaluate(() => {
+                const canvas = document.querySelector("canvas")!;
+                const renderer = window.tunnelNativeTest(canvas);
+                const gl = canvas.getContext("webgl2")!;
+                const frame = {
+                    sequence: 100,
+                    positionMs: 10000,
+                    playbackPositionMs: 10040,
+                    rms: 180,
+                    peak: 240,
+                    bands: [
+                        180, 168, 172, 144, 137, 131, 110, 122, 94, 90, 70, 60,
+                        52, 40, 28, 20,
+                    ],
+                };
+                const take = (
+                    input: typeof frame,
+                    seconds: number,
+                    color: string,
+                ) => {
+                    renderer.draw(input, seconds, color, false);
+                    const pixels = new Uint8Array(
+                        canvas.width * canvas.height * 4,
+                    );
+
+                    gl.readPixels(
+                        0,
+                        0,
+                        canvas.width,
+                        canvas.height,
+                        gl.RGBA,
+                        gl.UNSIGNED_BYTE,
+                        pixels,
+                    );
+
+                    return pixels;
+                };
+                const difference = (a: Uint8Array, b: Uint8Array) => {
+                    let changed = 0;
+
+                    for (let index = 0; index < a.length; index += 4) {
+                        if (
+                            Math.abs(a[index]! - b[index]!) +
+                                Math.abs(a[index + 1]! - b[index + 1]!) +
+                                Math.abs(a[index + 2]! - b[index + 2]!) >
+                            6
+                        ) {
+                            changed++;
+                        }
+                    }
+
+                    return changed / (a.length / 4);
+                };
+
+                try {
+                    const quiet = take(
+                        {
+                            ...frame,
+                            rms: 0,
+                            peak: 0,
+                            bands: Array<number>(16).fill(0),
+                        },
+                        12,
+                        "#9fe7a2",
+                    );
+                    const active = take(frame, 12, "#9fe7a2");
+                    const moved = take(frame, 12.15, "#9fe7a2");
+                    const held = take(frame, 12.15, "#9fe7a2");
+                    const blue = take(frame, 12.15, "#77aaff");
+                    let minimum = 255,
+                        maximum = 0;
+
+                    for (let index = 0; index < active.length; index += 4) {
+                        const luma =
+                            (active[index]! +
+                                active[index + 1]! +
+                                active[index + 2]!) /
+                            3;
+
+                        minimum = Math.min(minimum, luma);
+                        maximum = Math.max(maximum, luma);
+                    }
+
+                    return {
+                        range: maximum - minimum,
+                        audio: difference(quiet, active),
+                        motion: difference(active, moved),
+                        held: moved.reduce(
+                            (count, value, index) =>
+                                count + Number(value !== held[index]),
+                            0,
+                        ),
+                        color: difference(held, blue),
+                        glError: gl.getError(),
+                    };
+                } finally {
+                    renderer.dispose();
+                }
+            });
+
+            //then
+            expect(result.glError).toBe(0);
+            expect(result.range).toBeGreaterThan(40);
+            expect(result.audio).toBeGreaterThan(0.05);
+            expect(result.motion).toBeGreaterThan(0.05);
+            expect(result.held).toBe(0);
+            expect(result.color).toBeGreaterThan(0.05);
+        }, 25000);
+        it("should_recreate_canvas_when_development_strict_effects_remount", async () => {
+            //given
+            const fixture = await createWebFixture();
+            const previousAuth = auth;
+            let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
+            let temporaryAuth:
+                Awaited<ReturnType<typeof createBrowserOAuth>> | undefined;
+            let page: import("playwright").Page | undefined;
+
+            try {
+                dev = await startWebFixture(
+                    fixture,
+                    {
+                        ...isolatedEnvironment(
+                            `http://127.0.0.1:${backendPort}`,
+                        ),
+                        NODE_ENV: "development",
+                    },
+                    "dev",
+                );
+                temporaryAuth = await createBrowserOAuth(dev.origin);
+                auth = temporaryAuth;
+                //when
+                page = await openVisual({}, sessionTrack, dev.origin);
+                await waitForDraws(page, 12);
+                //then
+                expect(
+                    await page
+                        .locator(".visualization-stage")
+                        .getAttribute("data-visual-view"),
+                ).toBe("tunnel");
+                expect(await visualPending(page)).toBeLessThanOrEqual(1);
+                expect(
+                    await page.evaluate(() => window.visualTest.sources.size),
+                ).toBe(1);
+            } finally {
+                await page?.close();
+                await temporaryAuth?.close();
+                auth = previousAuth;
+                await stopNode(dev?.child, true);
+                await removeWebFixture(fixture);
+            }
+        }, 60000);
+        it("should_keep_drawing_without_snapshot_reads_when_queue_add_is_confirmed_on_live_stream", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            let reads = 0;
+            let release!: () => void;
+            const blocked = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+
+            onTestFinished(release);
+            await page.route(
+                `**/api/guilds/${sessionRequest.guildId}/playback`,
+                async (route) => {
+                    reads++;
+                    await blocked;
+                    await route.continue();
+                },
+            );
+            const draws = await visualDrawCount(page);
+
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByText("Команда очереди принята.", { exact: true })
+                .waitFor();
+            //then
+            expect(reads).toBe(0);
+            await waitForDraws(page, draws + 6);
+            expect(
+                await source.evaluate(
+                    (source) =>
+                        source?.readyState === EventSource.OPEN &&
+                        window.visualTest.sources.has(source),
+                ),
+            ).toBe(true);
+            expect(
+                await page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(1);
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Добавить в очередь",
+                        exact: true,
+                    })
+                    .isEnabled(),
+            ).toBe(true);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)
+                    ?.currentItemId,
+            ).toBe(before.currentItemId);
+            expect(auth!.playback.controls.starts).toBe(1);
+        }, 25000);
+        it("should_keep_drawing_and_serialize_commands_when_snapshot_arrives_before_queue_receipt", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+            let release!: () => void;
+            const blocked = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+
+            onTestFinished(release);
+            let commands = 0;
+            let reads = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request
+                        .url()
+                        .endsWith(`/guilds/${sessionRequest.guildId}/playback`)
+                ) {
+                    reads++;
+                }
+            });
+            await page.route("**/playback/*/queue/items", async (route) => {
+                commands++;
+                const response = await route.fetch();
+
+                await blocked;
+                await route.fulfill({ response });
+            });
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .locator('[aria-label="Следующие треки"] > li')
+                .first()
+                .waitFor();
+            const draws = await visualDrawCount(page);
+
+            await waitForDraws(page, draws + 6);
+            //then
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Добавить в очередь",
+                        exact: true,
+                    })
+                    .isDisabled(),
+            ).toBe(true);
+            expect(await source.evaluate((source) => source?.readyState)).toBe(
+                1,
+            );
+            release();
+            await page
+                .getByText("Команда очереди принята.", { exact: true })
+                .waitFor();
+            expect(
+                await source.evaluate((source) =>
+                    window.visualTest.sources.has(source!),
+                ),
+            ).toBe(true);
+            expect(reads).toBe(0);
+            expect(commands).toBe(1);
+        }, 25000);
+        it("should_wait_for_matching_live_snapshot_when_queue_receipt_arrives_first", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+
+            await page.evaluate(() => {
+                window.visualTest.holdPlayback = true;
+            });
+            let reads = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request
+                        .url()
+                        .endsWith(`/guilds/${sessionRequest.guildId}/playback`)
+                ) {
+                    reads++;
+                }
+            });
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByText("Ожидаем обновление очереди…", { exact: true })
+                .waitFor();
+            await page.waitForFunction(
+                () => window.visualTest.heldPlayback.length > 0,
+            );
+            //then
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Добавить в очередь",
+                        exact: true,
+                    })
+                    .isDisabled(),
+            ).toBe(true);
+            expect(
+                await page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(0);
+            expect(await source.evaluate((source) => source?.readyState)).toBe(
+                1,
+            );
+            await releasePlayback(page);
+            await page
+                .getByText("Команда очереди принята.", { exact: true })
+                .waitFor();
+            expect(
+                await page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(1);
+            expect(
+                await source.evaluate((source) =>
+                    window.visualTest.sources.has(source!),
+                ),
+            ).toBe(true);
+            expect(reads).toBe(0);
+        }, 25000);
+        it("should_resynchronize_once_without_repeating_queue_command_when_snapshot_confirmation_expires", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+
+            await page.evaluate(() => {
+                window.visualTest.holdPlayback = true;
+            });
+            let commands = 0;
+            let reads = 0;
+
+            page.on("request", (request) => {
+                if (request.url().endsWith("/queue/items")) {
+                    commands++;
+                }
+            });
+            await page.route(
+                `**/api/guilds/${sessionRequest.guildId}/playback`,
+                async (route) => {
+                    reads++;
+                    await page.evaluate(() => {
+                        window.visualTest.holdPlayback = false;
+                    });
+                    await route.continue();
+                },
+            );
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByText("Ожидаем обновление очереди…", { exact: true })
+                .waitFor();
+            await page
+                .locator('[aria-label="Следующие треки"] > li')
+                .first()
+                .waitFor();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Добавить в очередь",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true),
+            );
+            //then
+            expect(reads).toBe(1);
+            expect(commands).toBe(1);
+            expect(await source.evaluate((source) => source?.readyState)).toBe(
+                2,
+            );
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+            expect(auth!.playback.controls.starts).toBe(1);
+        }, 25000);
+        it("should_recover_pending_confirmation_without_repeating_command_when_live_source_fails", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+
+            await page.evaluate(() => {
+                window.visualTest.holdPlayback = true;
+            });
+            let commands = 0;
+            let reads = 0;
+
+            page.on("request", (request) => {
+                if (request.url().endsWith("/queue/items")) {
+                    commands++;
+                }
+
+                if (
+                    request
+                        .url()
+                        .endsWith(`/guilds/${sessionRequest.guildId}/playback`)
+                ) {
+                    reads++;
+                }
+            });
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByText("Ожидаем обновление очереди…", { exact: true })
+                .waitFor();
+            await page.evaluate(() => {
+                window.visualTest.holdPlayback = false;
+            });
+            await source.evaluate((source) =>
+                source!.dispatchEvent(new Event("error")),
+            );
+            await page
+                .locator('[aria-label="Следующие треки"] > li')
+                .first()
+                .waitFor();
+            await page.locator('[data-visual-status="ready"]').waitFor();
+            //then
+            expect(reads).toBe(1);
+            expect(commands).toBe(1);
+            expect(await source.evaluate((source) => source?.readyState)).toBe(
+                2,
+            );
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+        }, 25000);
+        it("should_cancel_pending_queue_confirmation_without_snapshot_reads_when_signing_out", async () => {
+            //given
+            const { page } = await confirmedVisualSession();
+
+            await page.evaluate(() => {
+                window.visualTest.holdPlayback = true;
+            });
+            let reads = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request
+                        .url()
+                        .endsWith(`/guilds/${sessionRequest.guildId}/playback`)
+                ) {
+                    reads++;
+                }
+            });
+            //when
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .getByText("Ожидаем обновление очереди…", { exact: true })
+                .waitFor();
+            await page
+                .getByRole("button", { name: "Выйти", exact: true })
+                .click();
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .waitFor();
+            //then
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(0);
+            expect(reads).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.upcoming,
+            ).toHaveLength(1);
+            expect(auth!.playback.controls.starts).toBe(1);
+        }, 25000);
+        it.each(["next", "previous"] as const)(
+            "should_show_playing_and_resume_visuals_when_manual_%s_is_clicked_on_pause",
+            async (action) => {
+                //given
+                const { page } = await confirmedVisualSession();
+
+                await addItems(page, 1);
+
+                if (action === "previous") {
+                    await page
+                        .getByRole("button", {
+                            name: "Следующий трек",
+                            exact: true,
+                        })
+                        .click();
+                    await vi.waitFor(() =>
+                        expect(auth!.playback.controls.starts).toBe(2),
+                    );
+                    await page
+                        .getByText("Команда очереди принята.", { exact: true })
+                        .waitFor();
+                }
+
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .click();
+                await page.locator('[data-visual-status="paused"]').waitFor();
+                await vi.waitFor(async () =>
+                    expect(
+                        await page
+                            .getByRole("button", {
+                                name: "Продолжить",
+                                exact: true,
+                            })
+                            .isEnabled(),
+                    ).toBe(true),
+                );
+                const before = auth!.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!;
+                const starts = auth!.playback.controls.starts;
+                const source = await page.waitForFunction(() => {
+                    const sources = [...window.visualTest.sources];
+
+                    return sources.length === 1 &&
+                        sources[0]?.readyState === EventSource.OPEN
+                        ? sources[0]
+                        : null;
+                });
+
+                onTestFinished(async () => {
+                    await source.dispose();
+                });
+                let resumes = 0,
+                    reads = 0;
+
+                page.on("request", (request) => {
+                    if (request.url().endsWith("/resume")) {
+                        resumes++;
+                    }
+
+                    if (
+                        request
+                            .url()
+                            .endsWith(
+                                `/guilds/${sessionRequest.guildId}/playback`,
+                            )
+                    ) {
+                        reads++;
+                    }
+                });
+                const draws = await visualDrawCount(page);
+
+                //when
+                await page
+                    .getByRole("button", {
+                        name:
+                            action === "next"
+                                ? "Следующий трек"
+                                : "Предыдущий трек",
+                        exact: true,
+                    })
+                    .click();
+                await page
+                    .getByText("Команда очереди принята.", { exact: true })
+                    .waitFor();
+                await page
+                    .getByText("Трек воспроизводится", { exact: true })
+                    .waitFor();
+                await page.locator('[data-visual-status="ready"]').waitFor();
+                await waitForDraws(page, draws + 6);
+                //then
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId),
+                ).toMatchObject({
+                    state: "playing",
+                    pauseRequested: false,
+                });
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId)
+                        ?.currentItemId,
+                ).not.toBe(before.currentItemId);
+                expect(auth!.playback.controls.starts).toBe(starts + 1);
+                expect(
+                    await page
+                        .getByRole("button", { name: "Пауза", exact: true })
+                        .isEnabled(),
+                ).toBe(true);
+                expect(
+                    await source.evaluate(
+                        (source) =>
+                            source?.readyState === EventSource.OPEN &&
+                            window.visualTest.sources.has(source),
+                    ),
+                ).toBe(true);
+                expect(resumes).toBe(0);
+                expect(reads).toBe(0);
+            },
+            25000,
+        );
+        it("should_keep_current_visuals_when_late_events_arrive_after_next_and_real_reconnect", async () => {
+            //given
+            const { page, source: previous } = await confirmedVisualSession();
+
+            await addItems(page, 1);
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            let releaseRead!: () => void;
+            const blockedRead = new Promise<void>((resolve) => {
+                releaseRead = resolve;
+            });
+
+            onTestFinished(releaseRead);
+            await page.route(
+                `**/api/guilds/${sessionRequest.guildId}/playback`,
+                async (route) => {
+                    await blockedRead;
+                    await route.continue();
+                },
+            );
+            //when
+            await page
+                .getByRole("button", { name: "Следующий трек", exact: true })
+                .click();
+            await page
+                .getByText("Команда очереди принята.", { exact: true })
+                .waitFor();
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)
+                    ?.currentItemId,
+            ).not.toBe(before.currentItemId);
+            await previous.evaluate((source) =>
+                source!.dispatchEvent(new Event("error")),
+            );
+            await page.waitForFunction(
+                () => window.visualTest.sources.size === 0,
+            );
+            releaseRead();
+            await page.waitForFunction((previous) => {
+                const sources = [...window.visualTest.sources];
+
+                return (
+                    previous?.readyState === EventSource.CLOSED &&
+                    sources.length === 1 &&
+                    sources[0] !== previous &&
+                    sources[0]?.readyState === EventSource.OPEN
+                );
+            }, previous);
+            await page.locator('[data-visual-status="ready"]').waitFor();
+            await previous.evaluate(async (source) => {
+                if (!source) {
+                    throw new Error("Expected the previous open EventSource.");
+                }
+
+                window.visualTest.dropVisual = true;
+                source.dispatchEvent(
+                    new MessageEvent("visualization", {
+                        data: "late malformed old event",
+                    }),
+                );
+                await new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => resolve()),
+                );
+            });
+            //then
+            expect(
+                await page
+                    .locator(".visualization-stage")
+                    .getAttribute("data-visual-status"),
+            ).toBe("ready");
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+            expect(auth!.playback.controls.starts).toBe(2);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+        }, 25000);
+        it("should_render_native_tunnel_with_bounded_pixels_and_frame_rate_when_current_features_arrive", async () => {
+            //given
+            const page = await openVisual();
+
+            //when
+            await waitForDraws(page, 20);
+            //then
+            expect(
+                await page
+                    .locator(".visualization-stage")
+                    .getAttribute("data-visual-view"),
+            ).toBe("tunnel");
+            const draws = await page.evaluate(() =>
+                window.visualTest.draws.filter(
+                    (draw) => draw.mode === "tunnel",
+                ),
+            );
+
+            expect(draws.length).toBeGreaterThan(8);
+
+            for (const draw of draws) {
+                expect(draw.width).toBeLessThanOrEqual(1280);
+                expect(draw.height).toBeLessThanOrEqual(720);
+            }
+
+            const steady = draws.slice(-8);
+            const intervals = steady
+                .slice(1)
+                .map((draw, i) => draw.at - steady[i]!.at);
+
+            expect(Math.min(...intervals)).toBeGreaterThanOrEqual(30);
+            expect(await visualPending(page)).toBeLessThanOrEqual(1);
+            expect(
+                (await page
+                    .getByRole("button", { name: "Туннель", exact: true })
+                    .locator("svg")
+                    .boundingBox())!.width,
+            ).toBeGreaterThanOrEqual(20);
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.locator(".playback-card").screenshot({
+                path: join(screenshotDirectory, "visualization-tunnel.png"),
+            });
+        }, 25000);
+        it("should_keep_audio_and_recover_visuals_when_server_analysis_is_unavailable", async () => {
+            //given
+            const page = await openVisual();
+
+            //when
+            auth!.controls.visualizationStatus = "unavailable";
+            await page.locator('[data-visual-status="unavailable"]').waitFor();
+            //then
+            expect(await visualPending(page)).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+            auth!.controls.visualizationStatus = "ready";
+            await page.locator('[data-visual-status="ready"]').waitFor();
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+        }, 25000);
+        it.each([
+            { width: 1440, view: "tunnel" },
+            { width: 400, view: "tunnel" },
+            { width: 320, view: "tunnel" },
+            { width: 1440, view: "ordinary" },
+            { width: 400, view: "ordinary" },
+            { width: 320, view: "ordinary" },
+        ] as const)(
+            "should_record_render_budget_when_viewport_and_view_are_%j",
+            async ({ width, view }) => {
+                //given
+                const page = await openVisual();
+
+                await page
+                    .getByRole("button", {
+                        name: view === "tunnel" ? "Туннель" : "Обычный плеер",
+                        exact: true,
+                    })
+                    .click();
+                const client = await context.newCDPSession(page);
+
+                onTestFinished(async () => {
+                    await client.detach().catch(() => {});
+                });
+                await client.send("Emulation.setDeviceMetricsOverride", {
+                    width,
+                    height: 1000,
+                    deviceScaleFactor: 3,
+                    mobile: false,
+                });
+                await page.evaluate(() =>
+                    window.dispatchEvent(new Event("resize")),
+                );
+                await client.send("Performance.enable");
+                const before = (await client.send("Performance.getMetrics"))
+                    .metrics;
+                const started = await page.evaluate(() => performance.now());
+
+                //when
+                await page.waitForTimeout(900);
+                const after = (await client.send("Performance.getMetrics"))
+                    .metrics;
+                const draws = await page.evaluate(
+                    (started) =>
+                        window.visualTest.draws.filter(
+                            (draw) => draw.at >= started,
+                        ),
+                    started,
+                );
+                const intervals = draws
+                    .slice(1)
+                    .map((draw, i) => draw.at - draws[i]!.at);
+                const delta = (name: string) =>
+                    after.find((metric) => metric.name === name)!.value -
+                    before.find((metric) => metric.name === name)!.value;
+                const heap = after.find(
+                    (metric) => metric.name === "JSHeapUsedSize",
+                )!.value;
+
+                //then
+                expect(draws.length).toBeGreaterThan(1);
+                expect(
+                    draws.every(
+                        (draw) => draw.width <= 1280 && draw.height <= 720,
+                    ),
+                ).toBe(true);
+                expect(draws.at(-1)!.mode).toBe(view);
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <= innerWidth,
+                    ),
+                ).toBe(true);
+                expect(heap).toBeGreaterThan(0);
+                await mkdir(screenshotDirectory, { recursive: true });
+                await writeFile(
+                    join(
+                        screenshotDirectory,
+                        `visualization-performance-${view}-${width}.json`,
+                    ),
+                    JSON.stringify(
+                        {
+                            browser: browser.version(),
+                            viewportWidth: width,
+                            requestedDpr: 3,
+                            renderer: view,
+                            buffer: {
+                                width: draws.at(-1)!.width,
+                                height: draws.at(-1)!.height,
+                            },
+                            sampleSeconds: delta("Timestamp"),
+                            frameCount: draws.length,
+                            frameIntervalMs: {
+                                minimum: Math.min(...intervals),
+                                maximum: Math.max(...intervals),
+                                mean:
+                                    intervals.reduce((a, b) => a + b, 0) /
+                                    intervals.length,
+                            },
+                            rendererTaskPercent:
+                                (delta("TaskDuration") / delta("Timestamp")) *
+                                100,
+                            jsHeapUsedBytes: heap,
+                            gpuLoadMeasured: false,
+                        },
+                        null,
+                        2,
+                    ),
+                );
+            },
+            25000,
+        );
+        it("should_switch_views_and_persist_color_without_music_commands_or_extra_streams_when_preferences_change", async () => {
+            //given
+            const page = await openVisual();
+            let requests = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request.method() === "POST" ||
+                    request.url().endsWith("/playback/events")
+                ) {
+                    requests++;
+                }
+            });
+            //when
+            await page
+                .getByRole("button", { name: "Обычный плеер", exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .focus();
+            await page.keyboard.press("Enter");
+            const color = page.getByLabel("Базовый цвет", { exact: true });
+
+            await color.evaluate((input) => {
+                Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    "value",
+                )!.set!.call(input, "#77aaff");
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+            await page
+                .getByLabel("Плавная смена цвета", { exact: true })
+                .check();
+            //then
+            expect(await color.inputValue()).toBe("#77aaff");
+            expect(requests).toBe(0);
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+            await page.reload();
+            await page
+                .getByLabel("Сервер", { exact: true })
+                .selectOption(sessionRequest.guildId);
+            await page
+                .getByLabel("Голосовой канал", { exact: true })
+                .selectOption(sessionRequest.voiceChannelId);
+            await page
+                .getByRole("button", { name: "Обычный плеер", exact: true })
+                .waitFor();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Обычный плеер",
+                            exact: true,
+                        })
+                        .getAttribute("aria-pressed"),
+                ).toBe("true"),
+            );
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .click();
+            expect(
+                await page
+                    .getByLabel("Базовый цвет", { exact: true })
+                    .inputValue(),
+            ).toBe("#77aaff");
+            expect(
+                await page
+                    .getByLabel("Плавная смена цвета", { exact: true })
+                    .isChecked(),
+            ).toBe(true);
+            await page.locator(".playback-card").screenshot({
+                path: join(screenshotDirectory, "visualization-spectrum.png"),
+            });
+        }, 25000);
+        it("should_freeze_graphics_and_resume_one_loop_when_playback_is_paused_and_resumed", async () => {
+            //given
+            const page = await openVisual();
+
+            await waitForDraws(page);
+            //when
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page.locator('[data-visual-status="paused"]').waitFor();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Продолжить",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true),
+            );
+            await vi.waitFor(async () =>
+                expect(await visualPending(page)).toBe(0),
+            );
+            // The confirmed pause may publish one final feature after the command reopens SSE.
+            await page.waitForTimeout(150);
+            const before = await visualDrawCount(page);
+
+            await page.waitForTimeout(350);
+            //then
+            expect(await visualDrawCount(page)).toBe(before);
+            await page
+                .getByRole("button", { name: "Продолжить", exact: true })
+                .click();
+            await page.locator('[data-visual-status="ready"]').waitFor();
+            await vi.waitFor(async () =>
+                expect(await visualDrawCount(page)).toBeGreaterThan(before),
+            );
+            expect(await visualPending(page)).toBeLessThanOrEqual(1);
+        }, 25000);
+        it("should_stop_continuous_drawing_when_reduced_motion_is_requested", async () => {
+            //given
+            const page = await openVisual({ reduced: true });
+
+            await page.locator('[data-visual-status="reduced"]').waitFor();
+            //when
+            const before = await visualDrawCount(page);
+
+            await page.waitForTimeout(350);
+            //then
+            expect(await visualDrawCount(page)).toBe(before);
+            expect(await visualPending(page)).toBe(0);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+        it("should_resume_from_latest_features_without_backlog_when_visibility_returns", async () => {
+            //given
+            const page = await openVisual();
+
+            await waitForDraws(page);
+            //when
+            await page.evaluate(() => {
+                Object.defineProperty(document, "hidden", {
+                    value: true,
+                    configurable: true,
+                });
+                document.dispatchEvent(new Event("visibilitychange"));
+            });
+            const before = await visualDrawCount(page);
+
+            await page.waitForTimeout(350);
+            //then
+            expect(await visualDrawCount(page)).toBe(before);
+            expect(await visualPending(page)).toBe(0);
+            await page.evaluate(() => {
+                Reflect.deleteProperty(document, "hidden");
+                document.dispatchEvent(new Event("visibilitychange"));
+            });
+            await vi.waitFor(async () =>
+                expect(await visualDrawCount(page)).toBeGreaterThan(before),
+            );
+            expect(await visualPending(page)).toBeLessThanOrEqual(1);
+        }, 25000);
+        it("should_freeze_on_missing_features_and_recover_without_reconnecting_when_new_frames_return", async () => {
+            //given
+            const page = await openVisual();
+
+            await waitForDraws(page);
+            //when
+            await page.evaluate(() => {
+                window.visualTest.dropVisual = true;
+            });
+            await page.locator('[data-visual-status="stale"]').waitFor();
+            //then
+            expect(await visualPending(page)).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+            await page.evaluate(() => {
+                window.visualTest.dropVisual = false;
+            });
+            await page.locator('[data-visual-status="ready"]').waitFor();
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+        }, 25000);
+        it("should_preserve_music_and_stream_when_a_visual_event_is_malformed", async () => {
+            //given
+            const page = await openVisual();
+
+            //when
+            await page.evaluate(() => {
+                window.visualTest.dropVisual = true;
+                [...window.visualTest.sources][0]!.dispatchEvent(
+                    new MessageEvent("visualization", { data: "malformed" }),
+                );
+            });
+            await page.locator('[data-visual-status="invalid"]').waitFor();
+            //then
+            expect(await visualPending(page)).toBe(0);
+            expect(
+                await page
+                    .getByText("Трек воспроизводится", { exact: true })
+                    .isVisible(),
+            ).toBe(true);
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(1);
+            await page.evaluate(() => {
+                window.visualTest.dropVisual = false;
+            });
+            await page.locator('[data-visual-status="ready"]').waitFor();
+        }, 25000);
+        it("should_fall_back_to_new_2d_canvas_when_webgl_is_unavailable", async () => {
+            //given & when
+            const page = await openVisual({ noGl: true });
+
+            //then
+            expect(
+                await page
+                    .locator(".visualization-stage")
+                    .getAttribute("data-visual-view"),
+            ).toBe("ordinary");
+            expect(
+                await page
+                    .getByText("Туннель недоступен. Включён обычный вид.", {
+                        exact: true,
+                    })
+                    .isVisible(),
+            ).toBe(true);
+            expect(
+                await page.evaluate(() =>
+                    window.visualTest.draws.some(
+                        (draw) => draw.mode === "ordinary",
+                    ),
+                ),
+            ).toBe(true);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+        it("should_release_lost_context_and_keep_controls_when_native_webgl_context_is_lost", async () => {
+            //given
+            const page = await openVisual();
+            const oldCanvas = await page
+                .locator(".visualization-canvas")
+                .elementHandle();
+            //when
+            const lost = await page
+                .locator(".visualization-canvas")
+                .evaluate((canvas) => {
+                    const extension = (canvas as HTMLCanvasElement)
+                        .getContext("webgl2")
+                        ?.getExtension("WEBGL_lose_context");
+
+                    extension?.loseContext();
+
+                    return !!extension;
+                });
+
+            //then
+            expect(lost).toBe(true);
+            await page.locator('[data-visual-view="ordinary"]').waitFor();
+            expect(
+                await oldCanvas!.evaluate((canvas) => canvas.isConnected),
+            ).toBe(false);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+        it("should_keep_static_artwork_and_music_controls_when_all_canvas_contexts_fail", async () => {
+            //given
+            const page = await openVisual({ noCanvas: true });
+
+            //when & then
+            await page.locator('[data-visual-view="static"]').waitFor();
+            expect(
+                await page
+                    .getByText("Графика недоступна.", { exact: true })
+                    .isVisible(),
+            ).toBe(true);
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page
+                .getByText("Воспроизведение на паузе", { exact: true })
+                .waitFor();
+            expect(auth!.playback.controls.pauses).toBe(1);
+            expect(await visualPending(page)).toBe(0);
+        }, 25000);
+        it("should_keep_preferences_in_memory_when_local_storage_is_blocked", async () => {
+            //given
+            const page = await openVisual({ blockedStorage: true });
+
+            //when
+            await page
+                .getByRole("button", { name: "Обычный плеер", exact: true })
+                .click();
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .click();
+            await page
+                .getByLabel("Плавная смена цвета", { exact: true })
+                .check();
+            //then
+            expect(
+                await page
+                    .getByRole("button", { name: "Обычный плеер", exact: true })
+                    .getAttribute("aria-pressed"),
+            ).toBe("true");
+            expect(
+                await page
+                    .getByLabel("Плавная смена цвета", { exact: true })
+                    .isChecked(),
+            ).toBe(true);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+        it("should_bound_layout_and_canvas_with_long_metadata_when_screen_size_changes", async () => {
+            //given
+            const page = await openVisual(
+                {},
+                {
+                    ...sessionTrack,
+                    title: "T".repeat(256),
+                    artist: "И".repeat(256),
+                },
+            );
+
+            //when & then
+            for (const width of [1440, 400, 320]) {
+                await page.setViewportSize({ width, height: 1000 });
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <= innerWidth,
+                    ),
+                ).toBe(true);
+                expect(await page.locator(".track-artist").textContent()).toBe(
+                    "И".repeat(256),
+                );
+                await page
+                    .getByRole("button", {
+                        name: "Цвет визуализации",
+                        exact: true,
+                    })
+                    .click();
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <= innerWidth,
+                    ),
+                ).toBe(true);
+                await page
+                    .getByRole("button", {
+                        name: "Цвет визуализации",
+                        exact: true,
+                    })
+                    .click();
+            }
+
+            await page.locator(".playback-card").screenshot({
+                path: join(screenshotDirectory, "visualization-narrow.png"),
+            });
+        }, 25000);
+        it("should_keep_one_loop_and_release_all_graphics_when_views_repeat_and_user_signs_out", async () => {
+            //given
+            const page = await openVisual();
+
+            //when
+            for (let i = 0; i < 3; i++) {
+                await page
+                    .getByRole("button", { name: "Обычный плеер", exact: true })
+                    .click();
+                await page
+                    .getByRole("button", { name: "Туннель", exact: true })
+                    .click();
+            }
+
+            await waitForDraws(page);
+            //then
+            expect(await visualPending(page)).toBeLessThanOrEqual(1);
+            await page
+                .getByRole("button", { name: "Выйти", exact: true })
+                .click();
+            await page
+                .getByRole("link", { name: "Войти через Discord", exact: true })
+                .waitFor();
+            expect(await visualPending(page)).toBe(0);
+            expect(
+                await page.evaluate(() => window.visualTest.sources.size),
+            ).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+            ).toBe("playing");
+        }, 25000);
+        it("should_change_hue_smoothly_and_hold_it_when_auto_color_playback_is_paused", async () => {
+            //given
+            const page = await openVisual();
+
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .click();
+            await page
+                .getByLabel("Плавная смена цвета", { exact: true })
+                .check();
+            //when
+            const before = await page.evaluate(
+                () => window.visualTest.colors.at(-1)!.rgb,
+            );
+
+            await page.waitForTimeout(450);
+            //then
+            expect(
+                await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb),
+            ).not.toEqual(before);
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page.locator('[data-visual-status="paused"]').waitFor();
+            const paused = await page.evaluate(
+                () => window.visualTest.colors.at(-1)!.rgb,
+            );
+
+            await page.waitForTimeout(250);
+            expect(
+                await page.evaluate(() => window.visualTest.colors.at(-1)!.rgb),
+            ).toEqual(paused);
+        }, 25000);
+    });
+
+    async function addItems(page: import("playwright").Page, count: number) {
+        for (let i = 0; i < count; i++) {
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await vi.waitFor(
+                async () =>
+                    expect(
+                        await page
+                            .locator('[aria-label="Следующие треки"] > li')
+                            .count(),
+                    ).toBe(i + 1),
+                { timeout: 5_000 },
+            );
+        }
+    }
+    it("should_wait_for_current_guild_access_before_loading_channels_when_refresh_fails", async () => {
+        //given
+        const page = await openQueue();
+        let channels = 0;
+        let fail = true;
+
+        page.on("request", (request) => {
+            if (request.url().endsWith("/voice-channels")) {
+                channels++;
+            }
+        });
+        await page.route("**/api/guilds", async (route) => {
+            if (fail) {
+                await route.fulfill({
+                    status: 503,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: { code: "AUTH_UNAVAILABLE" },
+                    }),
+                });
+            } else {
+                await route.continue();
+            }
+        });
+        //when
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        await page
+            .getByText("Не удалось обновить доступ. Попробуйте ещё раз.", {
+                exact: true,
+            })
+            .waitFor();
+        //then
+        expect(channels).toBe(0);
+        fail = false;
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        await page.getByLabel("Сервер", { exact: true }).waitFor();
+        await page.getByLabel("Голосовой канал", { exact: true }).waitFor();
+        expect(
+            await page
+                .getByText("Не удалось обновить доступ. Попробуйте ещё раз.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(0);
+        expect(auth!.playback.controls.starts).toBe(1);
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_accept_current_success_when_session_and_guild_reads_each_finish_within_own_deadline", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page.getByLabel("Сервер", { exact: true }).waitFor();
+        let sessionReads = 0,
+            guildReads = 0;
+
+        await page.route("**/api/session", async (route) => {
+            sessionReads++;
+            const response = await route.fetch();
+
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            await route.fulfill({ response });
+        });
+        await page.route("**/api/guilds", async (route) => {
+            guildReads++;
+            const response = await route.fetch();
+
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            await route.fulfill({ response });
+        });
+        //when
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        await page
+            .getByText("Получаем доступные серверы…", { exact: true })
+            .waitFor();
+        //then
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .waitFor({ timeout: 8000 });
+        expect(sessionReads).toBe(1);
+        expect(guildReads).toBe(1);
+        expect(
+            await page
+                .getByText("Не удалось обновить доступ. Попробуйте ещё раз.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(0);
+        await page.close();
+    }, 20_000);
+    it("should_restore_channel_picker_after_transient_503_without_restarting_music", async () => {
+        //given
+        const page = await openQueue();
+        let fail = true,
+            reads = 0;
+
+        await page.route("**/voice-channels", async (route) => {
+            reads++;
+
+            if (fail) {
+                await route.fulfill({
+                    status: 503,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: {
+                            code: "DISCORD_UNAVAILABLE",
+                            message: "private-error",
+                        },
+                    }),
+                });
+            } else {
+                await route.continue();
+            }
+        });
+        //when
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        await page
+            .getByText("Не удалось получить каналы. Обновите доступ.", {
+                exact: true,
+            })
+            .waitFor();
+        await page
+            .getByText(
+                "Discord временно не подтвердил доступ. Повторите проверку.",
+                { exact: true },
+            )
+            .waitFor();
+        fail = false;
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        //then
+        await page.getByLabel("Голосовой канал", { exact: true }).waitFor();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        expect(reads).toBe(2);
+        expect(auth!.playback.controls.starts).toBe(1);
+        expect(await page.content()).not.toContain("private-error");
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_preserve_player_and_picker_when_focus_rechecks_only_local_session", async () => {
+        //given
+        const page = await openQueue();
+        const initial = auth!.controls.guildReads;
+        let catalog = 0,
+            subscriptions = 0;
+
+        auth!.controls.failGuildReadAt = initial + 2;
+        page.on("request", (request) => {
+            if (
+                request.url().endsWith("/api/guilds") ||
+                request.url().endsWith("/voice-channels")
+            ) {
+                catalog++;
+            }
+
+            if (request.url().endsWith("/playback/events")) {
+                subscriptions++;
+            }
+        });
+        const checked = page.waitForResponse(
+            (response) =>
+                response.url().endsWith("/api/session") &&
+                response.status() === 200,
+        );
+
+        //when
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await (await checked).finished();
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        //then
+        expect(catalog).toBe(0);
+        expect(auth!.controls.guildReads).toBe(initial);
+        expect(subscriptions).toBe(0);
+        expect(
+            await page
+                .getByLabel("Голосовой канал", { exact: true })
+                .isVisible(),
+        ).toBe(true);
+        expect(auth!.playback.controls.starts).toBe(1);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_expire_known_session_during_pending_refresh_and_ignore_late_success", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        const page = await context.newPage();
+        let first = true;
+
+        await page.route("**/api/session", async (route) => {
+            const response = await route.fetch();
+
+            if (response.status() !== 200) {
+                await route.fulfill({ response });
+
+                return;
+            }
+
+            if (first) {
+                first = false;
+                const body = await response.json();
+
+                body.expiresAt = Date.now() + 3000;
+                await route.fulfill({ response, json: body });
+            } else {
+                await new Promise((resolve) => setTimeout(resolve, 5000));
+                await route.fulfill({ response });
+            }
+        });
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page.getByText("Test listener", { exact: true }).waitFor();
+        //when
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        //then
+        await page
+            .getByRole("link", { name: "Войти через Discord" })
+            .waitFor({ timeout: 4500 });
+        await page
+            .getByText("Срок входа истёк. Войдите снова.", { exact: true })
+            .waitFor();
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        expect(
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .isVisible(),
+        ).toBe(true);
+        await page.close();
+    }, 20_000);
+    it("should_coalesce_repeated_activation_events_while_session_check_is_pending", async () => {
+        //given
+        const page = await openQueue();
+        let reads = 0;
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        await page.route("**/api/session", async (route) => {
+            reads++;
+            const response = await route.fetch();
+
+            await released;
+            await route.fulfill({ response });
+        });
+        //when
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await vi.waitFor(() => expect(reads).toBe(1));
+        await page.evaluate(() => {
+            for (let i = 0; i < 5; i++) {
+                window.dispatchEvent(new Event("focus"));
+                const restored = new Event("pageshow");
+
+                Object.defineProperty(restored, "persisted", { value: true });
+                window.dispatchEvent(restored);
+                document.dispatchEvent(new Event("visibilitychange"));
+            }
+        });
+        //then
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(reads).toBe(1);
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_retry_only_channels_after_temporary_failure_without_reselecting_server", async () => {
+        //given
+        const page = await openQueue();
+        let fail = true;
+
+        await page.route("**/voice-channels", async (route) => {
+            if (fail) {
+                await route.fulfill({
+                    status: 503,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        error: { code: "AUTH_UNAVAILABLE" },
+                    }),
+                });
+            } else {
+                await route.continue();
+            }
+        });
+        await page
+            .getByRole("button", { name: "Обновить доступ", exact: true })
+            .click();
+        await page
+            .getByText("Не удалось получить каналы. Обновите доступ.", {
+                exact: true,
+            })
+            .waitFor();
+        const initial = auth!.controls.guildReads;
+
+        //when
+        fail = false;
+        await page
+            .getByRole("button", {
+                name: "Повторить загрузку каналов",
+                exact: true,
+            })
+            .click();
+        //then
+        await page.getByLabel("Голосовой канал", { exact: true }).waitFor();
+        expect(
+            await page.getByLabel("Сервер", { exact: true }).inputValue(),
+        ).toBe(sessionRequest.guildId);
+        expect(auth!.controls.guildReads).toBe(initial + 1);
+        expect(auth!.playback.controls.starts).toBe(1);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_ignore_delayed_session_success_when_logout_happens_during_focus_check", async () => {
+        //given
+        const page = await openQueue();
+        let arrived = false;
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        await page.route("**/api/session", async (route) => {
+            const response = await route.fetch();
+
+            arrived = true;
+            await released;
+            await route.fulfill({ response });
+        });
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await vi.waitFor(() => expect(arrived).toBe(true));
+        //when
+        await page.getByRole("button", { name: "Выйти", exact: true }).click();
+        release();
+        await page.unrouteAll({ behavior: "wait" });
+        //then
+        await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+        ).toBe("playing");
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .isVisible(),
+        ).toBe(true);
+        await auth!.playback.sessions.close();
+        await page.close();
+    }, 25_000);
+    it.each(["focus", "manual"] as const)(
+        "should_keep_catalog_on_session_check_failure_and_clear_warning_when_recovery_is_%s",
+        async (recovery) => {
+            //given
+            const page = await openQueue();
+            let fail = true;
+
+            await page.route("**/api/session", async (route) => {
+                if (fail) {
+                    await route.fulfill({
+                        status: 503,
+                        contentType: "application/json",
+                        body: JSON.stringify({
+                            error: { code: "AUTH_UNAVAILABLE" },
+                        }),
+                    });
+                } else {
+                    await route.continue();
+                }
+            });
+            //when
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            //then
+            await page
+                .getByText(
+                    "Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.",
+                    {
+                        exact: true,
+                    },
+                )
+                .waitFor();
+            expect(
+                await page
+                    .getByLabel("Голосовой канал", { exact: true })
+                    .isVisible(),
+            ).toBe(true);
+            fail = false;
+            const checked = page.waitForResponse(
+                (response) =>
+                    response.url().endsWith("/api/session") &&
+                    response.status() === 200,
+            );
+
+            if (recovery === "focus") {
+                await page.evaluate(() =>
+                    window.dispatchEvent(new Event("focus")),
+                );
+            } else {
+                await page
+                    .getByRole("button", {
+                        name: "Обновить доступ",
+                        exact: true,
+                    })
+                    .click();
+            }
+
+            await (await checked).finished();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByText(
+                            "Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.",
+                            { exact: true },
+                        )
+                        .count(),
+                ).toBe(0),
+            );
+            await page.getByLabel("Голосовой канал", { exact: true }).waitFor();
+            await page.unrouteAll({ behavior: "wait" });
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .click();
+            await page
+                .getByText("Воспроизведение остановлено", { exact: true })
+                .waitFor();
+            await page.close();
+        },
+        25_000,
+    );
+    it("should_recheck_only_session_on_visibility_restore_and_ignore_hidden_focus", async () => {
+        //given
+        const page = await openQueue();
+        let sessions = 0,
+            catalog = 0;
+
+        page.on("request", (request) => {
+            if (request.url().endsWith("/api/session")) {
+                sessions++;
+            }
+
+            if (
+                request.url().endsWith("/api/guilds") ||
+                request.url().endsWith("/voice-channels")
+            ) {
+                catalog++;
+            }
+        });
+        await page.evaluate(() => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: "hidden",
+            });
+            window.dispatchEvent(new Event("focus"));
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        expect(sessions).toBe(0);
+        const checked = page.waitForResponse(
+            (response) =>
+                response.url().endsWith("/api/session") &&
+                response.status() === 200,
+        );
+
+        //when
+        await page.evaluate(() => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                value: "visible",
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await (await checked).finished();
+        await page.evaluate(
+            () =>
+                new Promise((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                ),
+        );
+        //then
+        expect(sessions).toBe(1);
+        expect(catalog).toBe(0);
+        expect(
+            await page
+                .getByLabel("Голосовой канал", { exact: true })
+                .isVisible(),
+        ).toBe(true);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_reload_catalog_after_other_tab_rotates_session_on_activation", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        const first = await context.newPage();
+
+        await first.goto(origin);
+        await first.getByRole("link", { name: "Войти через Discord" }).click();
+        await first.getByLabel("Сервер", { exact: true }).waitFor();
+        const second = await context.newPage();
+
+        await second.goto(origin + "/auth/discord");
+        await second.getByLabel("Сервер", { exact: true }).waitFor();
+        let catalogs = 0;
+
+        first.on("request", (request) => {
+            if (request.url().endsWith("/api/guilds")) {
+                catalogs++;
+            }
+        });
+        const checked = first.waitForResponse(
+            (response) =>
+                response.url().endsWith("/api/session") &&
+                response.status() === 200,
+        );
+
+        //when
+        await first.bringToFront();
+        await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await (await checked).finished();
+        //then
+        await vi.waitFor(() => expect(catalogs).toBe(1));
+        await first.getByLabel("Сервер", { exact: true }).waitFor();
+        expect(
+            await first.getByLabel("Сервер", { exact: true }).inputValue(),
+        ).toBe("");
+        await first.close();
+        await second.close();
+    }, 25_000);
+    it("should_synchronize_queue_navigation_when_two_tabs_control_one_session", async () => {
+        //given
+        const first = await openQueue();
+
+        await addItems(first, 2);
+        const initial = auth!.playback.sessions.read(sessionRequest.guildId)!;
+        const second = await context.newPage();
+
+        await second.goto(origin);
+        await second
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await second
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await vi.waitFor(async () =>
+            expect(
+                await second
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(2),
+        );
+        //when
+        await first
+            .getByRole("button", { name: "Следующий трек", exact: true })
+            .click();
+
+        //then
+        for (const page of [first, second]) {
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .locator('[aria-label="Следующие треки"] > li')
+                        .count(),
+                ).toBe(1),
+            );
+            await page
+                .getByText("Трек воспроизводится", { exact: true })
+                .waitFor();
+        }
+
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.currentItemId,
+        ).not.toBe(initial.currentItemId);
+        await second
+            .getByRole("button", { name: "Предыдущий трек", exact: true })
+            .click();
+
+        for (const page of [first, second]) {
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .locator('[aria-label="Следующие треки"] > li')
+                        .count(),
+                ).toBe(2),
+            );
+            await page
+                .getByText("Трек воспроизводится", { exact: true })
+                .waitFor();
+        }
+
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.history,
+        ).toEqual([]);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await first.screenshot({
+            path: join(screenshotDirectory, "web-queue-desktop.png"),
+            fullPage: true,
+        });
+        await second
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await first
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await first.close();
+        await second.close();
+    }, 25_000);
+    it("should_commit_one_move_per_gesture_when_pointer_and_keyboard_reorder", async () => {
+        //given
+        const page = await openQueue();
+
+        await addItems(page, 3);
+        const ids = auth!.playback.sessions
+            .read(sessionRequest.guildId)!
+            .upcoming.map((x) => x.itemId);
+        let moves = 0;
+
+        page.on("request", (request) => {
+            if (
+                request.method() === "POST" &&
+                request.url().endsWith("/move")
+            ) {
+                moves++;
+            }
+        });
+        const row = (id: string) => page.locator(`[data-item-id="${id}"]`);
+
+        //when
+        await row(ids[2]!)
+            .getByRole("button", { name: /Переместить трек/ })
+            .dragTo(row(ids[0]!));
+        //then
+        await vi.waitFor(
+            () =>
+                expect(
+                    auth!.playback.sessions
+                        .read(sessionRequest.guildId)!
+                        .upcoming.map((x) => x.itemId),
+                ).toEqual([ids[2], ids[0], ids[1]]),
+            { timeout: 5_000 },
+        );
+        const handle = row(ids[2]!).getByRole("button", {
+            name: /Переместить трек/,
+        });
+
+        await handle.click();
+        await handle.press("End");
+        await handle.press("Escape");
+        expect(moves).toBe(1);
+        await handle.click();
+        await handle.press("End");
+        await handle.press("Enter");
+        await vi.waitFor(() =>
+            expect(
+                auth!.playback.sessions
+                    .read(sessionRequest.guildId)!
+                    .upcoming.map((x) => x.itemId),
+            ).toEqual(ids),
+        );
+        expect(moves).toBe(2);
+        await vi.waitFor(async () =>
+            expect(
+                await handle.evaluate(
+                    (element) => element === document.activeElement,
+                ),
+            ).toBe(true),
+        );
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_recover_queue_without_repeating_add_when_its_response_is_lost", async () => {
+        //given
+        const page = await openQueue();
+        let commands = 0;
+
+        await page.route("**/playback/*/queue/items", async (route) => {
+            commands++;
+            await route.fetch();
+            await route.abort();
+        });
+        //when
+        await page
+            .getByRole("button", { name: "Добавить в очередь", exact: true })
+            .click();
+        //then
+        await vi.waitFor(async () =>
+            expect(
+                await page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(1),
+        );
+        expect(commands).toBe(1);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(1);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 20_000);
+    it("should_cancel_keyboard_preview_when_another_tab_changes_queue_version", async () => {
+        //given
+        const first = await openQueue();
+
+        await addItems(first, 2);
+        const second = await context.newPage();
+
+        await second.goto(origin);
+        await second
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await second
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await second
+            .getByText("Трек воспроизводится", { exact: true })
+            .waitFor();
+        await first
+            .getByRole("button", { name: /Переместить трек/ })
+            .first()
+            .click();
+        await first.getByRole("button", { name: "Ниже", exact: true }).click();
+        //when
+        await second
+            .getByRole("button", { name: "Добавить в очередь", exact: true })
+            .click();
+        //then
+        await first
+            .getByText(
+                "Очередь изменилась или связь потеряна. Перемещение отменено.",
+                { exact: true },
+            )
+            .waitFor();
+        expect(
+            await first
+                .getByRole("button", {
+                    name: "Подтвердить перемещение",
+                    exact: true,
+                })
+                .count(),
+        ).toBe(0);
+        await second
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await first
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await first.close();
+        await second.close();
+    }, 25_000);
+    it("should_keep_long_queue_metadata_within_narrow_layout_and_allow_full_disclosure", async () => {
+        //given
+        const title = "ОченьДлинноеНазвание".repeat(20).slice(0, 256),
+            artist = "ОченьДлинныйИсполнитель".repeat(20).slice(0, 256);
+        const page = await openQueue({ ...sessionTrack, title, artist });
+
+        await addItems(page, 2);
+        await page.setViewportSize({ width: 320, height: 900 });
+        //when
+        const first = page
+            .locator('[aria-label="Следующие треки"] > li')
+            .first();
+
+        await first.locator("summary").focus();
+        await page.keyboard.press("Enter");
+        //then
+        expect(
+            await first
+                .locator("details")
+                .evaluate((element) => (element as HTMLDetailsElement).open),
+        ).toBe(true);
+        expect(await first.locator("details p").first().textContent()).toBe(
+            title,
+        );
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.locator(".queue-panel").screenshot({
+            path: join(screenshotDirectory, "web-queue-narrow.png"),
+        });
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 25_000);
+    it("should_start_and_stop_shared_playback_when_two_tabs_control_the_same_server", async () => {
+        //given
+        auth!.reset();
+        const first = await context.newPage();
+
+        await first.goto(origin);
+        await first.getByRole("link", { name: "Войти через Discord" }).click();
+        await first
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await first
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        //when
+        await first
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await first
+            .getByText("Готовим трек к воспроизведению…", { exact: true })
+            .waitFor();
+        const second = await context.newPage();
+
+        await second.goto(origin);
+        await second
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await second
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await second
+            .getByText("Готовим трек к воспроизведению…", { exact: true })
+            .waitFor();
+        auth!.playback.runs[0]!.state("playing");
+        //then
+        await first
+            .getByText("Трек воспроизводится", { exact: true })
+            .waitFor();
+        await second
+            .getByText("Трек воспроизводится", { exact: true })
+            .waitFor();
+        expect(auth!.playback.controls.starts).toBe(1);
+        auth!.playback.controls.positionMs = 26_000;
+        await first
+            .locator("[data-testid=playback-position]", { hasText: /^0:26$/ })
+            .waitFor();
+        const pauseButton = first.getByRole("button", {
+            name: "Пауза",
+            exact: true,
+        });
+
+        await pauseButton.focus();
+        await first.keyboard.press("Space");
+        await first
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        await second
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        auth!.playback.controls.positionMs = 50_000;
+        await second.reload();
+        await second
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await second
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await second
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        expect(
+            await second.getByTestId("playback-position").textContent(),
+        ).toBe("0:26");
+        expect(
+            await second
+                .getByRole("progressbar", { name: "Позиция воспроизведения" })
+                .getAttribute("value"),
+        ).toBe("26000");
+        await second
+            .getByRole("button", { name: "Продолжить", exact: true })
+            .click();
+        await first
+            .getByText("Трек воспроизводится", { exact: true })
+            .waitFor();
+        await second
+            .getByText("Трек воспроизводится", { exact: true })
+            .waitFor();
+        await first
+            .locator("[data-testid=playback-position]", { hasText: /^0:50$/ })
+            .waitFor();
+        expect(auth!.playback.controls).toMatchObject({
+            starts: 1,
+            stops: 0,
+            pauses: 1,
+            resumes: 1,
+        });
+        await mkdir(screenshotDirectory, { recursive: true });
+        await first.screenshot({
+            path: join(screenshotDirectory, "playback-desktop.png"),
+            fullPage: true,
+        });
+        await first.setViewportSize({ width: 320, height: 740 });
+        await first.getByText("Источник и атрибуция", { exact: true }).click();
+        await first.screenshot({
+            path: join(screenshotDirectory, "playback-narrow.png"),
+            fullPage: true,
+        });
+        expect(
+            await first.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await second
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await first
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await second
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        expect(auth!.playback.controls.stops).toBe(1);
+        expect(externalRequests).toEqual([]);
+        await first.close();
+        await second.close();
+    }, 20_000);
+
+    it("should_keep_full_long_metadata_and_accessible_controls_when_viewport_is_narrow", async () => {
+        //given
+        const title = "Длинное название ".repeat(16).slice(0, 256);
+        const artist = "ОченьДлинныйИсполнительБезПробелов"
+            .repeat(10)
+            .slice(0, 256);
+
+        auth!.reset({ ...sessionTrack, title, artist });
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        const play = page.getByRole("button", {
+            name: "Включить трек",
+            exact: true,
+        });
+
+        await play.waitFor();
+
+        //when & then
+        for (const width of [1440, 400, 320]) {
+            await page.setViewportSize({ width, height: 900 });
+            expect(await page.locator(".track-title").textContent()).toBe(
+                title,
+            );
+            expect(await page.locator(".track-artist").textContent()).toBe(
+                artist,
+            );
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+            ).toBe(true);
+        }
+
+        await play.focus();
+        expect(
+            await play.evaluate(
+                (element) => getComputedStyle(element).outlineStyle,
+            ),
+        ).toBe("solid");
+        expect(await play.locator("svg").getAttribute("aria-hidden")).toBe(
+            "true",
+        );
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await play.hover();
+        expect(
+            await play.evaluate(
+                (element) => getComputedStyle(element).transform,
+            ),
+        ).toBe("none");
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.screenshot({
+            path: join(screenshotDirectory, "player-long-metadata.png"),
+            fullPage: true,
+        });
+        await page.close();
+    }, 20_000);
+
+    it("should_recover_confirmed_pause_without_repeating_command_when_response_is_lost", async () => {
+        //given
+        auth!.reset();
+        auth!.playback.controls.autoPlaying = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        let commands = 0;
+
+        await page.route("**/playback/*/pause", async (route) => {
+            commands++;
+            await route.fetch();
+            await route.abort();
+        });
+        //when
+        await page.getByRole("button", { name: "Пауза", exact: true }).click();
+        //then
+        await page
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        await page
+            .getByRole("button", { name: "Продолжить", exact: true })
+            .waitFor();
+        expect(commands).toBe(1);
+        expect(auth!.playback.controls.pauses).toBe(1);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page.close();
+    }, 20_000);
+
+    it("should_read_state_without_replaying_command_when_start_response_is_lost", async () => {
+        //given
+        auth!.reset();
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        let commands = 0;
+
+        await page.route(
+            `**/api/guilds/${sessionRequest.guildId}/playback`,
+            async (route) => {
+                if (route.request().method() !== "POST") {
+                    await route.continue();
+
+                    return;
+                }
+
+                commands++;
+                await route.fetch();
+                await route.abort();
+            },
+        );
+        //when
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        //then
+        await page
+            .getByText(
+                "Состояние обновлено после потери ответа. Повторная команда не отправлялась.",
+                {
+                    exact: true,
+                },
+            )
+            .waitFor();
+        await page
+            .getByText("Готовим трек к воспроизведению…", { exact: true })
+            .waitFor();
+        expect(commands).toBe(1);
+        expect(auth!.playback.controls.starts).toBe(1);
+        expect(
+            await page
+                .getByRole("button", { name: "Включить трек", exact: true })
+                .isDisabled(),
+        ).toBe(true);
+        await page.close();
+    }, 15_000);
+
+    it("should_show_source_error_and_block_restart_when_cleanup_is_unconfirmed", async () => {
+        //given
+        auth!.reset();
+        auth!.playback.controls.sourceFailure = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        //when
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        //then
+        await page
+            .getByText("Источник трека временно недоступен.", { exact: true })
+            .waitFor();
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)
+                ?.cleanupComplete,
+        ).toBe(true);
+        auth!.playback.controls.sourceFailure = false;
+        auth!.playback.controls.cleanupComplete = false;
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page
+            .getByText("Готовим трек к воспроизведению…", { exact: true })
+            .waitFor();
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText(
+                "Новый запуск заблокирован до проверки очистки и перезапуска backend.",
+                {
+                    exact: true,
+                },
+            )
+            .waitFor();
+        expect(
+            await page
+                .getByRole("button", { name: "Включить трек", exact: true })
+                .isDisabled(),
+        ).toBe(true);
+        await page.close();
+    }, 15_000);
+
+    it("should_explain_revoked_read_access_without_stopping_music", async () => {
+        //given
+        auth!.reset();
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page
+            .getByText("Готовим трек к воспроизведению…", { exact: true })
+            .waitFor();
+        //when
+        auth!.playback.controls.read = false;
+        auth!.playback.runs[0]!.state("playing");
+        //then
+        await page
+            .getByText(
+                "Доступ к этому каналу больше не подтверждён. Обновите доступ.",
+                { exact: true },
+            )
+            .waitFor();
+        expect(
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .isDisabled(),
+        ).toBe(true);
+        expect(auth!.playback.controls.starts).toBe(1);
+        expect(auth!.playback.controls.stops).toBe(0);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)?.state,
+        ).toBe("playing");
+        await page.close();
+    }, 15_000);
+
+    it("should_follow_actual_backend_readiness_when_user_rechecks_connection", async () => {
+        //given
+        ready = true;
+        const page = await context.newPage();
+
+        //when
+        await page.goto(origin);
+        await page
+            .getByRole("status")
+            .getByText("Сервис готов", { exact: true })
+            .waitFor();
+        const before = calls;
+
+        ready = false;
+        await page.getByRole("button", { name: "Проверить снова" }).click();
+        //then
+        await page
+            .getByRole("status")
+            .getByText("Сервис пока не готов", { exact: true })
+            .waitFor();
+        expect(calls).toBeGreaterThan(before);
+        expect(
+            await page
+                .getByRole("button", { name: "Проверить снова" })
+                .isEnabled(),
+        ).toBe(true);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.screenshot({
+            path: join(screenshotDirectory, "desktop.png"),
+            fullPage: true,
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.screenshot({
+            path: join(screenshotDirectory, "mobile.png"),
+            fullPage: true,
+        });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await page.setViewportSize({ width: 320, height: 740 });
+        await page.screenshot({
+            path: join(screenshotDirectory, "narrow.png"),
+            fullPage: true,
+        });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        expect(externalRequests).toEqual([]);
+        await page.close();
+    });
+
+    it("should_show_recoverable_failure_when_backend_connection_is_lost", async () => {
+        //given
+        ready = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page
+            .getByRole("status")
+            .getByText("Сервис готов", { exact: true })
+            .waitFor();
+        backend.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+            backend.close((error) => (error ? reject(error) : resolve())),
+        );
+
+        try {
+            //when
+            await page.getByRole("button", { name: "Проверить снова" }).click();
+            //then
+            await page
+                .getByRole("status")
+                .getByText("Не удалось подключиться", { exact: true })
+                .waitFor();
+            expect(
+                await page
+                    .getByRole("button", { name: "Проверить снова" })
+                    .isEnabled(),
+            ).toBe(true);
+            const callback = await fetch(
+                `${origin}/auth/discord/callback?code=private-callback-on-failed-proxy&state=invalid&iss=https%3A%2F%2Fdiscord.com`,
+                { redirect: "manual" },
+            );
+
+            expect(callback.status).toBe(303);
+            expect(callback.headers.get("location")).toBe("/?auth=unavailable");
+            expect(frontendOutput()).not.toContain(
+                "private-callback-on-failed-proxy",
+            );
+        } finally {
+            await new Promise<void>((resolve) =>
+                backend.listen(backendPort, "127.0.0.1", resolve),
+            );
+        }
+
+        await page.getByRole("button", { name: "Проверить снова" }).click();
+        await page
+            .getByRole("status")
+            .getByText("Сервис готов", { exact: true })
+            .waitFor();
+        await page.close();
+    });
+
+    it("should_keep_private_values_out_when_browser_assets_are_built", async () => {
+        //given
+        expect(fixture).toBeDefined();
+        //when
+        const script = await browserJavaScript(fixture!);
+        const html = await (await fetch(origin)).text();
+
+        //then
+        expect(script.length).toBeGreaterThan(0);
+
+        for (const marker of privateMarkers) {
+            expect(script).not.toContain(marker);
+            expect(html).not.toContain(marker);
+        }
+
+        expect(externalRequests).toEqual([]);
+    });
+    it("should_sign_in_browse_fresh_access_and_log_out_across_tabs_when_browser_uses_real_routes", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        //when
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page.getByText("Test listener", { exact: true }).waitFor();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        //then
+        expect(page.url()).toBe(`${origin}/`);
+        expect(await page.evaluate(() => document.cookie)).not.toContain(
+            "dm_session",
+        );
+        expect(
+            (await context.cookies(origin)).find(
+                (cookie) => cookie.name === "dm_session",
+            ),
+        ).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
+        expect(
+            await page
+                .getByLabel("Голосовой канал", { exact: true })
+                .inputValue(),
+        ).toBe(sessionRequest.voiceChannelId);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.screenshot({
+            path: join(screenshotDirectory, "auth-desktop.png"),
+            fullPage: true,
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.screenshot({
+            path: join(screenshotDirectory, "auth-mobile.png"),
+            fullPage: true,
+        });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        auth!.controls.voiceAccess = false;
+        await page.getByRole("button", { name: "Обновить доступ" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByText("Доступных голосовых каналов нет.", { exact: true })
+            .waitFor();
+        const second = await context.newPage();
+
+        await second.goto(origin);
+        await second.getByText("Test listener", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Выйти", exact: true }).click();
+        await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
+        await second.getByRole("button", { name: "Обновить доступ" }).click();
+        await second
+            .getByRole("link", { name: "Войти через Discord" })
+            .waitFor();
+        expect(
+            await page.getByText("Test listener", { exact: true }).count(),
+        ).toBe(0);
+        expect(externalRequests).toEqual([]);
+        await page.close();
+        await second.close();
+    });
+    it("should_show_empty_access_and_expired_session_when_server_authorization_changes", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page.getByText("Test listener", { exact: true }).waitFor();
+        //when
+        auth!.controls.member = false;
+        await page.getByRole("button", { name: "Обновить доступ" }).click();
+        //then
+        await page
+            .getByText("Доступных серверов пока нет.", { exact: true })
+            .waitFor();
+        auth!.controls.clockOffset = 3_600_001;
+        await page.getByRole("button", { name: "Обновить доступ" }).click();
+        await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
+        await page.close();
+    });
+    it("should_recover_from_consent_denial_and_failed_exchange_without_private_values", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        auth!.controls.decline = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        //when
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        //then
+        await page
+            .getByText("Вход отменён. Его можно начать снова.", { exact: true })
+            .waitFor();
+        expect(auth!.controls.exchanges).toBe(0);
+        auth!.controls.decline = false;
+        auth!.controls.failExchange = true;
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByText("Не удалось завершить вход. Попробуйте ещё раз.", {
+                exact: true,
+            })
+            .waitFor();
+        expect(frontendOutput()).not.toContain("oauth-private");
+        expect(await page.content()).not.toContain("oauth-private");
+        await page.close();
+    });
+    it("should_keep_logout_available_when_discord_directory_cannot_be_read", async () => {
+        //given
+        auth!.reset();
+        await context.clearCookies();
+        auth!.controls.failDirectory = true;
+        const page = await context.newPage();
+
+        await page.goto(origin);
+        //when
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByText("Не удалось обновить доступ. Попробуйте ещё раз.", {
+                exact: true,
+            })
+            .waitFor();
+        //then
+        expect(
+            await page.getByText("Test listener", { exact: true }).isVisible(),
+        ).toBe(true);
+        await page.getByRole("button", { name: "Выйти", exact: true }).click();
+        await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
+        await page.close();
+    });
+    it("should_hide_callback_code_from_development_logs_when_backend_is_unreachable", async () => {
+        //given
+        const devFixture = await createWebFixture();
+        let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
+
+        backend.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+            backend.close((error) => (error ? reject(error) : resolve())),
+        );
+
+        try {
+            dev = await startWebFixture(
+                devFixture,
+                {
+                    ...isolatedEnvironment(`http://127.0.0.1:${backendPort}`),
+                    NODE_ENV: "development",
+                },
+                "dev",
+            );
+            //when
+            const response = await fetch(
+                `${dev.origin}/auth/discord/callback?code=private-development-callback&state=invalid&iss=https%3A%2F%2Fdiscord.com`,
+                { redirect: "manual" },
+            );
+
+            //then
+            expect(response.status).toBe(303);
+            expect(response.headers.get("location")).toBe("/?auth=unavailable");
+            expect(dev.output()).not.toContain("private-development-callback");
+        } finally {
+            try {
+                await stopNode(dev?.child, true);
+
+                if (dev) {
+                    const address = new URL(dev.origin);
+                    const listening = await new Promise<boolean>((resolve) => {
+                        const socket = createConnection({
+                            host: address.hostname,
+                            port: Number(address.port),
+                        });
+
+                        socket.once("connect", () => {
+                            socket.destroy();
+                            resolve(true);
+                        });
+                        socket.once("error", () => {
+                            socket.destroy();
+                            resolve(false);
+                        });
+                    });
+
+                    expect(listening).toBe(false);
+                }
+            } finally {
+                await removeWebFixture(devFixture);
+                await new Promise<void>((resolve) =>
+                    backend.listen(backendPort, "127.0.0.1", resolve),
+                );
+            }
+        }
+    }, 60_000);
 });

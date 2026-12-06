@@ -1,5 +1,5 @@
-import type { PlaybackRequest } from '../model/playback-request.js';
+import type { PlaybackRequest } from "@discordmusic/core/model/playback-request.js";
 
 export interface PlaybackPort {
-  requestPlayback(request: PlaybackRequest): Promise<void>;
+    requestPlayback(request: PlaybackRequest): Promise<void>;
 }

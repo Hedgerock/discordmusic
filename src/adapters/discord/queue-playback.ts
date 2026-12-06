@@ -1,350 +1,538 @@
-import type { DiagnosticLog, FinishDiagnostic } from '../diagnostics/diagnostic-log.js';
-import { diagnosticOutcome } from '../diagnostics/diagnostic-log.js';
-import { randomUUID } from 'node:crypto';
-import type { Client } from 'discord.js';
-import { PlaybackQueue } from '../../core/model/playback-queue.js';
+import { randomUUID } from "node:crypto";
+
+import type { Client } from "discord.js";
+
 import type {
-  QueueError,
-  QueueSnapshot,
-  QueueMutation,
-  QueueTransition,
-} from '../../core/model/playback-queue.js';
+    DiagnosticLog,
+    FinishDiagnostic,
+} from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import { diagnosticOutcome } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import { PlaybackQueue } from "@discordmusic/core/model/playback-queue.js";
 import type {
-  QueuePlaybackPort,
-  QueuePlaybackRequest,
-} from '../../core/port/queue-playback-port.js';
-import { AudiusSource } from '../audius/audius-source.js';
-import { approvedTrack } from '../audius/approved-track.js';
-import { verifyFfmpeg } from '../audio/ffmpeg-opus.js';
-import type { AnalysisPool } from '../audio/audio-analysis.js';
-import { bounded, combineAbort, MusicPilotFailure } from '../music/pilot-control.js';
-import { SessionStop } from '../session/playback-sessions.js';
-import { MusicPlayback } from './music-playback.js';
-import { MusicVoiceSession } from './music-voice-session.js';
-import { publishAttribution } from './music-attribution.js';
-import { watchMusicVoiceAccess } from './music-voice-access.js';
-import { prepareSessionChannels } from './session-channels.js';
-import type { GuildPlaybackConfig } from './session-channels.js';
-import { publicFailure, sessionTrack } from './session-runner.js';
+    QueueError,
+    QueueMutation,
+    QueueSnapshot,
+    QueueTransition,
+} from "@discordmusic/core/model/playback-queue.js";
+import type {
+    QueuePlaybackPort,
+    QueuePlaybackRequest,
+} from "@discordmusic/core/port/queue-playback-port.js";
+import { AudiusSource } from "@discordmusic/adapters/audius/audius-source.js";
+import { approvedTrack } from "@discordmusic/adapters/audius/approved-track.js";
+import { verifyFfmpeg } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
+import type { AnalysisPool } from "@discordmusic/adapters/audio/audio-analysis.js";
+import {
+    bounded,
+    combineAbort,
+    MusicPilotFailure,
+} from "@discordmusic/adapters/music/pilot-control.js";
+import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
+import { MusicPlayback } from "@discordmusic/adapters/discord/music-playback.js";
+import { MusicVoiceSession } from "@discordmusic/adapters/discord/music-voice-session.js";
+import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
+import { watchMusicVoiceAccess } from "@discordmusic/adapters/discord/music-voice-access.js";
+import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-channels.js";
+import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
+import {
+    publicFailure,
+    sessionTrack,
+} from "@discordmusic/adapters/discord/session-runner.js";
 
 class QueueItemSkip extends Error {}
 /** Shared audio runtime used by persistent sessions and the standalone diagnostic. */
 export class DiscordQueuePlayback implements QueuePlaybackPort {
-  private used = false;
-  private queue: PlaybackQueue | undefined;
-  private active: MusicPlayback | undefined;
-  private activeItemId: string | undefined;
-  private itemCancellation: AbortController | undefined;
-  private rootCancellation: AbortController | undefined;
-  private pauseTimer: ReturnType<typeof setTimeout> | undefined;
-  private held: { itemId: string; release: () => void } | undefined;
-  position() {
-    return { itemId: this.activeItemId, positionMs: this.active?.positionMs() ?? 0 };
-  }
-  visualization(itemId: string, positionMs: number) {
-    if (this.activeItemId !== itemId) return;
-    return this.active?.visualization(positionMs);
-  }
-  setPaused(input: {
-    currentItemId?: string;
-    expectedControlVersion: number;
-    paused: boolean;
-  }): QueueMutation {
-    const queue = this.queue;
-    if (!queue || !input.currentItemId) return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
-    const denied = queue.pauseCheck(
-      input.currentItemId,
-      input.expectedControlVersion,
-      input.paused,
-    );
-    if (denied) return denied;
-    if (this.rootCancellation?.signal.aborted)
-      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
-    if (this.activeItemId !== input.currentItemId)
-      return { status: 'rejected', code: 'STALE_ITEM' };
-    queue.position(input.currentItemId, this.active?.positionMs() ?? 0);
-    const held = this.held?.itemId === input.currentItemId;
-    if (!held) {
-      let accepted = false;
-      try {
-        accepted = (input.paused ? this.active?.pause() : this.active?.resume()) ?? false;
-      } catch {
-        this.rootCancellation?.abort(new MusicPilotFailure('audio control'));
-      }
-      if (!accepted) return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
+    private used = false;
+    private queue: PlaybackQueue | undefined;
+    private active: MusicPlayback | undefined;
+    private activeItemId: string | undefined;
+    private itemCancellation: AbortController | undefined;
+    private rootCancellation: AbortController | undefined;
+    private pauseTimer: ReturnType<typeof setTimeout> | undefined;
+    private held: { itemId: string; release: () => void } | undefined;
+    position() {
+        return {
+            itemId: this.activeItemId,
+            positionMs: this.active?.positionMs() ?? 0,
+        };
     }
-    const result = queue.setPaused(input.currentItemId, input.expectedControlVersion, input.paused);
-    if (input.paused) this.startPauseTimer();
-    else {
-      clearTimeout(this.pauseTimer);
-      this.pauseTimer = undefined;
-      if (held) {
-        queue.buffering(input.currentItemId);
-        this.held?.release();
-      }
-    }
-    return result.status === 'rejected' ? result : { ...result, snapshot: queue.snapshot() };
-  }
-  transition(
-    action: 'next' | 'previous',
-    input: QueueTransition,
-    firstId: string,
-    returnedId: string,
-  ): QueueMutation {
-    const queue = this.queue;
-    if (!queue || this.rootCancellation?.signal.aborted)
-      return { status: 'rejected', code: 'PLAYBACK_NOT_READY' };
-    if (this.activeItemId) queue.position(this.activeItemId, this.active?.positionMs() ?? 0);
-    const result =
-      action === 'next' ? queue.next(input) : queue.previous(input, firstId, returnedId);
-    if (result.status === 'applied') {
-      clearTimeout(this.pauseTimer);
-      this.pauseTimer = undefined;
-      this.active?.detachResource();
-      this.itemCancellation?.abort(new QueueItemSkip());
-    }
-    return result;
-  }
-  private startPauseTimer() {
-    if (this.pauseTimer) return;
-    this.pauseTimer = setTimeout(
-      () => this.rootCancellation?.abort(new MusicPilotFailure('pause (timeout)')),
-      10 * 60_000,
-    );
-  }
-  private async waitForPlay(itemId: string, signal: AbortSignal): Promise<void> {
-    const queue = this.queue!;
-    queue.prepared(itemId);
-    if (!queue.snapshot().pauseRequested) return;
-    this.startPauseTimer();
-    await new Promise<void>((resolve, reject) => {
-      const aborted = () => {
-        signal.removeEventListener('abort', aborted);
-        reject(signal.reason);
-      };
-      this.held = {
-        itemId,
-        release: () => {
-          signal.removeEventListener('abort', aborted);
-          resolve();
-        },
-      };
-      if (signal.aborted) aborted();
-      else {
-        signal.addEventListener('abort', aborted, { once: true });
-        try {
-          this.options.onSnapshot?.(queue.snapshot());
-        } catch {
-          /* Observer isolation. */
+    visualization(itemId: string, positionMs: number) {
+        if (this.activeItemId !== itemId) {
+            return;
         }
-      }
-    }).finally(() => {
-      if (this.held?.itemId === itemId) this.held = undefined;
-    });
-  }
 
-  private voice: MusicVoiceSession | undefined;
-  constructor(
-    private readonly client: Client,
-    private readonly options: {
-      queue?: PlaybackQueue;
-      diagnosticLog?: DiagnosticLog;
-      guilds: readonly GuildPlaybackConfig[];
-      ffmpegPath: string;
-      apiKey?: string;
-      signal: AbortSignal;
-      onSnapshot?: (snapshot: QueueSnapshot) => void;
-      verify?: typeof verifyFfmpeg;
-      analysis?: Pick<AnalysisPool, 'open'>;
-    },
-  ) {}
-  diagnostics() {
-    return this.voice?.diagnostics() ?? { connections: 0, players: 0, subscriptions: 0 };
-  }
-  async requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot> {
-    if (this.used) throw new MusicPilotFailure('queue: one request per adapter');
-    this.used = true;
-    const guild = this.options.guilds.find((x) => x.guildId === request.guildId);
-    if (
-      !guild ||
-      request.trackReferences.length < 1 ||
-      request.trackReferences.length > 51 ||
-      request.trackReferences.some((x) => x !== sessionTrack.trackReference)
-    )
-      throw new MusicPilotFailure('queue admission');
-    this.options.signal.throwIfAborted();
-    const queue =
-      this.options.queue ??
-      new PlaybackQueue({
-        runtimeId: randomUUID(),
-        sessionId: randomUUID(),
-        guildId: request.guildId,
-        voiceChannelId: request.voiceChannelId,
-        first: { itemId: randomUUID(), trackReference: sessionTrack.trackReference },
-        tracks: [sessionTrack],
-      });
-    this.queue = queue;
-    for (const reference of this.options.queue ? [] : request.trackReferences.slice(1)) {
-      if (queue.add(reference, randomUUID(), queue.snapshot().queueVersion).status === 'rejected')
-        throw new MusicPilotFailure('queue admission');
+        return this.active?.visualization(positionMs);
     }
-    const { controller, unlink } = combineAbort(this.options.signal);
-    this.rootCancellation = controller;
-    let unwatch = () => {};
-    let playback: MusicPlayback | undefined;
-    let playingItemId = queue.snapshot().currentItemId;
-    let failure: { cause: unknown } | undefined;
-    let complete = true;
-    const emit = () => {
-      try {
-        this.options.onSnapshot?.(queue.snapshot());
-      } catch {
-        /* An observer cannot fail audio. */
-      }
-    };
-    const aborted = () => {
-      if (playback) queue.position(playingItemId, playback.positionMs());
-      queue.stopping(controller.signal.reason instanceof SessionStop);
-      emit();
-    };
-    controller.signal.addEventListener('abort', aborted, { once: true });
-    const source = new AudiusSource(this.options.apiKey);
-    let startup: FinishDiagnostic | undefined;
-    emit();
-    try {
-      while (['starting', 'transitioning'].includes(queue.snapshot().state)) {
-        controller.signal.throwIfAborted();
-        playback = undefined;
-        this.active = undefined;
-        playingItemId = queue.snapshot().currentItemId;
-        const snapshot = queue.snapshot();
-        const trace = this.options.diagnosticLog?.scope({
-          runtimeId: snapshot.runtimeId,
-          sessionId: snapshot.sessionId,
-          guildId: snapshot.guildId,
-          itemId: playingItemId,
-        });
-        startup = trace?.span('startup');
-        const verify = () =>
-          bounded(
-            (this.options.verify ?? verifyFfmpeg)(this.options.ffmpegPath),
-            20_000,
-            'FFmpeg verification',
-            controller.signal,
-          );
-        await (trace ? trace.run('ffmpeg_verify', verify, controller.signal) : verify());
-        const prepare = () =>
-          bounded(
-            prepareSessionChannels(this.client, guild, request.voiceChannelId, controller.signal),
-            20_000,
-            'queue preparation',
-            controller.signal,
-          );
-        const channels = await (trace
-          ? trace.run('channel_access', prepare, controller.signal)
-          : prepare());
-        if (!this.voice) {
-          unwatch = watchMusicVoiceAccess(this.client, channels.voice, channels.member, (cause) =>
-            controller.abort(cause),
-          );
-          this.voice = new MusicVoiceSession({
-            guildId: request.guildId,
-            voiceChannelId: request.voiceChannelId,
-            adapterCreator: channels.voice.guild.voiceAdapterCreator,
-            signal: controller.signal,
-          });
+    setPaused(input: {
+        currentItemId?: string;
+        expectedControlVersion: number;
+        paused: boolean;
+    }): QueueMutation {
+        const queue = this.queue;
+
+        if (!queue || !input.currentItemId) {
+            return { status: "rejected", code: "PLAYBACK_NOT_READY" };
         }
-        controller.signal.throwIfAborted();
-        const itemId = playingItemId;
-        this.activeItemId = itemId;
-        this.itemCancellation = new AbortController();
-        playback = new MusicPlayback({
-          guildId: request.guildId,
-          voiceChannelId: request.voiceChannelId,
-          trackId: approvedTrack.id,
-          ffmpegPath: this.options.ffmpegPath,
-          adapterCreator: channels.voice.guild.voiceAdapterCreator,
-          source,
-          signal: AbortSignal.any([controller.signal, this.itemCancellation.signal]),
-          externalPauseLimit: true,
-          ...(trace ? { trace } : {}),
-          ...(this.options.analysis ? { analysis: { itemId, pool: this.options.analysis } } : {}),
-          waitForPlay: (signal) => this.waitForPlay(itemId, signal),
-          voiceSession: this.voice,
-          announce: (signal) => publishAttribution(this.client, guild.textChannelId, signal),
-          onState: (state) => {
-            if (state === 'playing' && queue.playing(itemId)) {
-              startup?.('ok');
-              emit();
+
+        const denied = queue.pauseCheck(
+            input.currentItemId,
+            input.expectedControlVersion,
+            input.paused,
+        );
+
+        if (denied) {
+            return denied;
+        }
+
+        if (this.rootCancellation?.signal.aborted) {
+            return { status: "rejected", code: "PLAYBACK_NOT_READY" };
+        }
+
+        if (this.activeItemId !== input.currentItemId) {
+            return { status: "rejected", code: "STALE_ITEM" };
+        }
+
+        queue.position(input.currentItemId, this.active?.positionMs() ?? 0);
+        const held = this.held?.itemId === input.currentItemId;
+
+        if (!held) {
+            let accepted = false;
+
+            try {
+                accepted =
+                    (input.paused
+                        ? this.active?.pause()
+                        : this.active?.resume()) ?? false;
+            } catch {
+                this.rootCancellation?.abort(
+                    new MusicPilotFailure("audio control"),
+                );
             }
-          },
-          onComplete: () => {
-            if (!queue.complete(itemId) && queue.snapshot().currentItemId === itemId)
-              throw new MusicPilotFailure('queue completion ownership');
-            emit();
-          },
-        });
-        this.active = playback;
-        try {
-          await playback.requestPlayback({
-            guildId: request.guildId,
-            voiceChannelId: request.voiceChannelId,
-            trackReference: sessionTrack.trackReference,
-          });
-        } catch (cause: unknown) {
-          if (
-            cause instanceof QueueItemSkip &&
-            !playback.cleanupIncomplete &&
-            queue.snapshot().currentItemId !== itemId &&
-            !controller.signal.aborted
-          )
-            continue;
-          throw cause;
-        } finally {
-          startup?.(
-            controller.signal.aborted || this.itemCancellation?.signal.aborted
-              ? 'aborted'
-              : 'failed',
-          );
-          complete = complete && !playback.cleanupIncomplete;
+
+            if (!accepted) {
+                return { status: "rejected", code: "PLAYBACK_NOT_READY" };
+            }
         }
-        controller.signal.throwIfAborted();
-      }
-    } catch (cause: unknown) {
-      startup?.(diagnosticOutcome(cause, controller.signal));
-      failure = { cause: controller.signal.aborted ? controller.signal.reason : cause };
-      if (playback) queue.position(playingItemId, playback.positionMs());
-      queue.stopping(failure.cause instanceof SessionStop);
-      emit();
-    } finally {
-      clearTimeout(this.pauseTimer);
-      this.pauseTimer = undefined;
-      this.held = undefined;
-      this.active = undefined;
-      this.activeItemId = undefined;
-      // Do not let our own final abort replace the actual result.
-      controller.signal.removeEventListener('abort', aborted);
-      complete = (this.voice?.close() ?? true) && complete;
-      unwatch();
-      controller.abort();
-      unlink();
+
+        const result = queue.setPaused(
+            input.currentItemId,
+            input.expectedControlVersion,
+            input.paused,
+        );
+
+        if (input.paused) {
+            this.startPauseTimer();
+        } else {
+            clearTimeout(this.pauseTimer);
+            this.pauseTimer = undefined;
+
+            if (held) {
+                queue.buffering(input.currentItemId);
+                this.held?.release();
+            }
+        }
+
+        return result.status === "rejected"
+            ? result
+            : { ...result, snapshot: queue.snapshot() };
     }
-    if (failure?.cause instanceof SessionStop && complete) queue.finish('stopped', true);
-    else if (failure || !complete) {
-      const cause = failure?.cause;
-      const onlyCleanup =
-        !complete &&
-        (!failure || cause instanceof SessionStop || playback?.failureBeforeCleanup === false);
-      const error: QueueError = onlyCleanup
-        ? { code: 'CLEANUP_INCOMPLETE', message: 'Queue cleanup could not be confirmed.' }
-        : cause instanceof MusicPilotFailure && cause.phase.startsWith('text channel permissions')
-          ? { code: 'TEXT_ACCESS_REVOKED', message: 'Text access was lost before the next item.' }
-          : cause === undefined
-            ? { code: 'CLEANUP_INCOMPLETE', message: 'Queue cleanup could not be confirmed.' }
-            : publicFailure(cause);
-      queue.finish('failed', complete, error);
-    } else queue.finish('completed', true);
-    emit();
-    return queue.snapshot();
-  }
+    transition(
+        action: "next" | "previous",
+        input: QueueTransition,
+        firstId: string,
+        returnedId: string,
+    ): QueueMutation {
+        const queue = this.queue;
+
+        if (!queue || this.rootCancellation?.signal.aborted) {
+            return { status: "rejected", code: "PLAYBACK_NOT_READY" };
+        }
+
+        if (this.activeItemId) {
+            queue.position(this.activeItemId, this.active?.positionMs() ?? 0);
+        }
+
+        const result =
+            action === "next"
+                ? queue.next(input)
+                : queue.previous(input, firstId, returnedId);
+
+        if (result.status === "applied") {
+            clearTimeout(this.pauseTimer);
+            this.pauseTimer = undefined;
+            this.active?.detachResource();
+            this.itemCancellation?.abort(new QueueItemSkip());
+        }
+
+        return result;
+    }
+    private startPauseTimer() {
+        if (this.pauseTimer) {
+            return;
+        }
+
+        this.pauseTimer = setTimeout(
+            () =>
+                this.rootCancellation?.abort(
+                    new MusicPilotFailure("pause (timeout)"),
+                ),
+            10 * 60_000,
+        );
+    }
+    private async waitForPlay(
+        itemId: string,
+        signal: AbortSignal,
+    ): Promise<void> {
+        const queue = this.queue!;
+
+        queue.prepared(itemId);
+
+        if (!queue.snapshot().pauseRequested) {
+            return;
+        }
+
+        this.startPauseTimer();
+        await new Promise<void>((resolve, reject) => {
+            const aborted = () => {
+                signal.removeEventListener("abort", aborted);
+                reject(signal.reason);
+            };
+
+            this.held = {
+                itemId,
+                release: () => {
+                    signal.removeEventListener("abort", aborted);
+                    resolve();
+                },
+            };
+
+            if (signal.aborted) {
+                aborted();
+            } else {
+                signal.addEventListener("abort", aborted, { once: true });
+
+                try {
+                    this.options.onSnapshot?.(queue.snapshot());
+                } catch {
+                    /* Observer isolation. */
+                }
+            }
+        }).finally(() => {
+            if (this.held?.itemId === itemId) {
+                this.held = undefined;
+            }
+        });
+    }
+
+    private voice: MusicVoiceSession | undefined;
+    constructor(
+        private readonly client: Client,
+        private readonly options: {
+            queue?: PlaybackQueue;
+            diagnosticLog?: DiagnosticLog;
+            guilds: readonly GuildPlaybackConfig[];
+            ffmpegPath: string;
+            apiKey?: string;
+            signal: AbortSignal;
+            onSnapshot?: (snapshot: QueueSnapshot) => void;
+            verify?: typeof verifyFfmpeg;
+            analysis?: Pick<AnalysisPool, "open">;
+        },
+    ) {}
+    diagnostics() {
+        return (
+            this.voice?.diagnostics() ?? {
+                connections: 0,
+                players: 0,
+                subscriptions: 0,
+            }
+        );
+    }
+    async requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot> {
+        if (this.used) {
+            throw new MusicPilotFailure("queue: one request per adapter");
+        }
+
+        this.used = true;
+        const guild = this.options.guilds.find(
+            (x) => x.guildId === request.guildId,
+        );
+
+        if (
+            !guild ||
+            request.trackReferences.length < 1 ||
+            request.trackReferences.length > 51 ||
+            request.trackReferences.some(
+                (x) => x !== sessionTrack.trackReference,
+            )
+        ) {
+            throw new MusicPilotFailure("queue admission");
+        }
+
+        this.options.signal.throwIfAborted();
+        const queue =
+            this.options.queue ??
+            new PlaybackQueue({
+                runtimeId: randomUUID(),
+                sessionId: randomUUID(),
+                guildId: request.guildId,
+                voiceChannelId: request.voiceChannelId,
+                first: {
+                    itemId: randomUUID(),
+                    trackReference: sessionTrack.trackReference,
+                },
+                tracks: [sessionTrack],
+            });
+
+        this.queue = queue;
+
+        for (const reference of this.options.queue
+            ? []
+            : request.trackReferences.slice(1)) {
+            if (
+                queue.add(
+                    reference,
+                    randomUUID(),
+                    queue.snapshot().queueVersion,
+                ).status === "rejected"
+            ) {
+                throw new MusicPilotFailure("queue admission");
+            }
+        }
+
+        const { controller, unlink } = combineAbort(this.options.signal);
+
+        this.rootCancellation = controller;
+        let unwatch = () => {};
+        let playback: MusicPlayback | undefined;
+        let playingItemId = queue.snapshot().currentItemId;
+        let failure: { cause: unknown } | undefined;
+        let complete = true;
+        const emit = () => {
+            try {
+                this.options.onSnapshot?.(queue.snapshot());
+            } catch {
+                /* An observer cannot fail audio. */
+            }
+        };
+        const aborted = () => {
+            if (playback) {
+                queue.position(playingItemId, playback.positionMs());
+            }
+
+            queue.stopping(controller.signal.reason instanceof SessionStop);
+            emit();
+        };
+
+        controller.signal.addEventListener("abort", aborted, { once: true });
+        const source = new AudiusSource(this.options.apiKey);
+        let startup: FinishDiagnostic | undefined;
+
+        emit();
+
+        try {
+            while (
+                ["starting", "transitioning"].includes(queue.snapshot().state)
+            ) {
+                controller.signal.throwIfAborted();
+                playback = undefined;
+                this.active = undefined;
+                playingItemId = queue.snapshot().currentItemId;
+                const snapshot = queue.snapshot();
+                const trace = this.options.diagnosticLog?.scope({
+                    runtimeId: snapshot.runtimeId,
+                    sessionId: snapshot.sessionId,
+                    guildId: snapshot.guildId,
+                    itemId: playingItemId,
+                });
+
+                startup = trace?.span("startup");
+                const verify = () =>
+                    bounded(
+                        (this.options.verify ?? verifyFfmpeg)(
+                            this.options.ffmpegPath,
+                        ),
+                        20_000,
+                        "FFmpeg verification",
+                        controller.signal,
+                    );
+
+                await (trace
+                    ? trace.run("ffmpeg_verify", verify, controller.signal)
+                    : verify());
+                const prepare = () =>
+                    bounded(
+                        prepareSessionChannels(
+                            this.client,
+                            guild,
+                            request.voiceChannelId,
+                            controller.signal,
+                        ),
+                        20_000,
+                        "queue preparation",
+                        controller.signal,
+                    );
+                const channels = await (trace
+                    ? trace.run("channel_access", prepare, controller.signal)
+                    : prepare());
+
+                if (!this.voice) {
+                    unwatch = watchMusicVoiceAccess(
+                        this.client,
+                        channels.voice,
+                        channels.member,
+                        (cause) => controller.abort(cause),
+                    );
+                    this.voice = new MusicVoiceSession({
+                        guildId: request.guildId,
+                        voiceChannelId: request.voiceChannelId,
+                        adapterCreator:
+                            channels.voice.guild.voiceAdapterCreator,
+                        signal: controller.signal,
+                    });
+                }
+
+                controller.signal.throwIfAborted();
+                const itemId = playingItemId;
+
+                this.activeItemId = itemId;
+                this.itemCancellation = new AbortController();
+                playback = new MusicPlayback({
+                    guildId: request.guildId,
+                    voiceChannelId: request.voiceChannelId,
+                    trackId: approvedTrack.id,
+                    ffmpegPath: this.options.ffmpegPath,
+                    adapterCreator: channels.voice.guild.voiceAdapterCreator,
+                    source,
+                    signal: AbortSignal.any([
+                        controller.signal,
+                        this.itemCancellation.signal,
+                    ]),
+                    externalPauseLimit: true,
+                    ...(trace ? { trace } : {}),
+                    ...(this.options.analysis
+                        ? { analysis: { itemId, pool: this.options.analysis } }
+                        : {}),
+                    waitForPlay: (signal) => this.waitForPlay(itemId, signal),
+                    voiceSession: this.voice,
+                    announce: (signal) =>
+                        publishAttribution(
+                            this.client,
+                            guild.textChannelId,
+                            signal,
+                        ),
+                    onState: (state) => {
+                        if (state === "playing" && queue.playing(itemId)) {
+                            startup?.("ok");
+                            emit();
+                        }
+                    },
+                    onComplete: () => {
+                        if (
+                            !queue.complete(itemId) &&
+                            queue.snapshot().currentItemId === itemId
+                        ) {
+                            throw new MusicPilotFailure(
+                                "queue completion ownership",
+                            );
+                        }
+
+                        emit();
+                    },
+                });
+                this.active = playback;
+
+                try {
+                    await playback.requestPlayback({
+                        guildId: request.guildId,
+                        voiceChannelId: request.voiceChannelId,
+                        trackReference: sessionTrack.trackReference,
+                    });
+                } catch (cause: unknown) {
+                    if (
+                        cause instanceof QueueItemSkip &&
+                        !playback.cleanupIncomplete &&
+                        queue.snapshot().currentItemId !== itemId &&
+                        !controller.signal.aborted
+                    ) {
+                        continue;
+                    }
+
+                    throw cause;
+                } finally {
+                    startup?.(
+                        controller.signal.aborted ||
+                            this.itemCancellation?.signal.aborted
+                            ? "aborted"
+                            : "failed",
+                    );
+                    complete = complete && !playback.cleanupIncomplete;
+                }
+
+                controller.signal.throwIfAborted();
+            }
+        } catch (cause: unknown) {
+            startup?.(diagnosticOutcome(cause, controller.signal));
+            failure = {
+                cause: controller.signal.aborted
+                    ? controller.signal.reason
+                    : cause,
+            };
+
+            if (playback) {
+                queue.position(playingItemId, playback.positionMs());
+            }
+
+            queue.stopping(failure.cause instanceof SessionStop);
+            emit();
+        } finally {
+            clearTimeout(this.pauseTimer);
+            this.pauseTimer = undefined;
+            this.held = undefined;
+            this.active = undefined;
+            this.activeItemId = undefined;
+            // Do not let our own final abort replace the actual result.
+            controller.signal.removeEventListener("abort", aborted);
+            complete = (this.voice?.close() ?? true) && complete;
+            unwatch();
+            controller.abort();
+            unlink();
+        }
+
+        if (failure?.cause instanceof SessionStop && complete) {
+            queue.finish("stopped", true);
+        } else if (failure || !complete) {
+            const cause = failure?.cause;
+            const onlyCleanup =
+                !complete &&
+                (!failure ||
+                    cause instanceof SessionStop ||
+                    playback?.failureBeforeCleanup === false);
+            const error: QueueError = onlyCleanup
+                ? {
+                      code: "CLEANUP_INCOMPLETE",
+                      message: "Queue cleanup could not be confirmed.",
+                  }
+                : cause instanceof MusicPilotFailure &&
+                    cause.phase.startsWith("text channel permissions")
+                  ? {
+                        code: "TEXT_ACCESS_REVOKED",
+                        message: "Text access was lost before the next item.",
+                    }
+                  : cause === undefined
+                    ? {
+                          code: "CLEANUP_INCOMPLETE",
+                          message: "Queue cleanup could not be confirmed.",
+                      }
+                    : publicFailure(cause);
+
+            queue.finish("failed", complete, error);
+        } else {
+            queue.finish("completed", true);
+        }
+
+        emit();
+
+        return queue.snapshot();
+    }
 }

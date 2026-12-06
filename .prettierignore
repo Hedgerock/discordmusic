@@ -14,3 +14,9 @@ tools/ffmpeg/
 .architecture/
 /tools/browsers/
 profiles/results/
+
+# Local secrets and runtime logs
+.env
+.env.*
+logs/
+*.log

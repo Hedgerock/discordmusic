@@ -1,981 +1,1254 @@
-import { DiagnosticLog } from '../../src/adapters/diagnostics/diagnostic-log.js';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+
 import {
-  AudioPlayerStatus,
-  createAudioPlayer,
-  createAudioResource,
-  joinVoiceChannel,
-  VoiceConnectionStatus,
-} from '@discordjs/voice';
-import type { AudioPlayer, AudioResource, VoiceConnection } from '@discordjs/voice';
-import { ChannelType, Events } from 'discord.js';
-import type { Client, VoiceChannel, GuildMember } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { DiscordQueuePlayback } from '../../src/adapters/discord/queue-playback.js';
-import { transcodeMp3 } from '../../src/adapters/audio/ffmpeg-opus.js';
-import { prepareSessionChannels } from '../../src/adapters/discord/session-channels.js';
-import { publishAttribution } from '../../src/adapters/discord/music-attribution.js';
-import { MusicPilotFailure } from '../../src/adapters/music/pilot-control.js';
-import { SessionStop } from '../../src/adapters/session/playback-sessions.js';
-import { validateTrack } from '../../src/adapters/audius/audius-source.js';
-import type { QueueSnapshot } from '../../src/core/model/playback-queue.js';
-import { approvedMetadata } from '../support/approved-audius-metadata.js';
-import { deferred, sessionRequest as request } from '../support/session-fixture.js';
-import type { AnalysisLease, AnalysisPool } from '../../src/adapters/audio/audio-analysis.js';
+    AudioPlayerStatus,
+    createAudioPlayer,
+    createAudioResource,
+    joinVoiceChannel,
+    VoiceConnectionStatus,
+} from "@discordjs/voice";
+import type {
+    AudioPlayer,
+    AudioResource,
+    VoiceConnection,
+} from "@discordjs/voice";
+import { ChannelType, Events } from "discord.js";
+import type { Client, GuildMember, VoiceChannel } from "discord.js";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    onTestFinished,
+    vi,
+} from "vitest";
+
+import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import { DiscordQueuePlayback } from "@discordmusic/adapters/discord/queue-playback.js";
+import { transcodeMp3 } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
+import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-channels.js";
+import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
+import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
+import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
+import { validateTrack } from "@discordmusic/adapters/audius/audius-source.js";
+import type { QueueSnapshot } from "@discordmusic/core/model/playback-queue.js";
+import { approvedMetadata } from "../support/approved-audius-metadata.js";
+import {
+    deferred,
+    sessionRequest as request,
+} from "../support/session-fixture.js";
+import type {
+    AnalysisLease,
+    AnalysisPool,
+} from "@discordmusic/adapters/audio/audio-analysis.js";
 
 const source = vi.hoisted(() => ({ resolve: vi.fn(), open: vi.fn() }));
-vi.mock('@discordjs/voice', async (original) => ({
-  ...(await original<typeof import('@discordjs/voice')>()),
-  createAudioPlayer: vi.fn(),
-  createAudioResource: vi.fn(),
-  joinVoiceChannel: vi.fn(),
+
+vi.mock("@discordjs/voice", async (original) => ({
+    ...(await original<typeof import("@discordjs/voice")>()),
+    createAudioPlayer: vi.fn(),
+    createAudioResource: vi.fn(),
+    joinVoiceChannel: vi.fn(),
 }));
-vi.mock('../../src/adapters/audius/audius-source.js', async (original) => ({
-  ...(await original<typeof import('../../src/adapters/audius/audius-source.js')>()),
-  AudiusSource: vi.fn(function () {
-    return source;
-  }),
+vi.mock("../../src/adapters/audius/audius-source.js", async (original) => ({
+    ...(await original<
+        typeof import("../../src/adapters/audius/audius-source.js")
+    >()),
+    AudiusSource: vi.fn(function () {
+        return source;
+    }),
 }));
-vi.mock('../../src/adapters/audio/ffmpeg-opus.js', () => ({
-  transcodeMp3: vi.fn(),
-  verifyFfmpeg: vi.fn(),
+vi.mock("../../src/adapters/audio/ffmpeg-opus.js", () => ({
+    transcodeMp3: vi.fn(),
+    verifyFfmpeg: vi.fn(),
 }));
-vi.mock('../../src/adapters/discord/session-channels.js', () => ({
-  prepareSessionChannels: vi.fn(),
+vi.mock("../../src/adapters/discord/session-channels.js", () => ({
+    prepareSessionChannels: vi.fn(),
 }));
-vi.mock('../../src/adapters/discord/music-attribution.js', async (original) => ({
-  ...(await original<typeof import('../../src/adapters/discord/music-attribution.js')>()),
-  publishAttribution: vi.fn(),
-}));
+vi.mock(
+    "../../src/adapters/discord/music-attribution.js",
+    async (original) => ({
+        ...(await original<
+            typeof import("../../src/adapters/discord/music-attribution.js")
+        >()),
+        publishAttribution: vi.fn(),
+    }),
+);
 
 class ControlledState extends EventEmitter {
-  state: { status: string };
-  constructor(status: string) {
-    super();
-    this.state = { status };
-  }
-  move(status: string) {
-    const before = this.state;
-    this.state = { status };
-    this.emit('stateChange', before, this.state);
-    this.emit(status, before, this.state);
-  }
-}
-function setup(count = 2, analysis?: AnalysisPool, diagnosticLog?: DiagnosticLog) {
-  const controller = new AbortController();
-  const trace: string[] = [];
-  const snapshots: QueueSnapshot[] = [];
-  const client = new EventEmitter() as unknown as Client;
-  const permissions = { has: vi.fn(() => true) };
-  const guild = { id: request.guildId, voiceAdapterCreator: vi.fn() };
-  const voice = {
-    id: request.voiceChannelId,
-    guild,
-    type: ChannelType.GuildVoice,
-    permissionsFor: () => permissions,
-  } as unknown as VoiceChannel;
-  const member = { id: 'bot', guild } as unknown as GuildMember;
-  const unsubscribe = vi.fn();
-  const connection = Object.assign(new ControlledState(VoiceConnectionStatus.Connecting), {
-    subscribe: vi.fn(() => ({ unsubscribe })),
-    destroy: vi.fn(() => {
-      trace.push('voice-close');
-      connection.move(VoiceConnectionStatus.Destroyed);
-    }),
-  });
-  const player = Object.assign(new ControlledState(AudioPlayerStatus.Idle), {
-    play: vi.fn(() => player.move(AudioPlayerStatus.Buffering)),
-    pause: vi.fn(() => {
-      player.move(AudioPlayerStatus.Paused);
-      return true;
-    }),
-    unpause: vi.fn(() => {
-      player.move(AudioPlayerStatus.Playing);
-      return true;
-    }),
-    stop: vi.fn(() => {
-      player.move(AudioPlayerStatus.Idle);
-      return true;
-    }),
-  });
-  const inputs = Array.from({ length: count }, () => new PassThrough());
-  const resources = inputs.map(() => ({
-    playStream: new PassThrough({ objectMode: true }),
-    ended: true,
-    playbackDuration: 0,
-  }));
-  const processes = inputs.map((_, i) => ({
-    stream: new PassThrough(),
-    completed: Promise.resolve(),
-    close: vi.fn(async () => {
-      trace.push('process-close-' + i);
-    }),
-  }));
-  const messages = inputs.map((_, i) => ({
-    close: vi.fn(async () => {
-      trace.push('message-close-' + i);
-    }),
-  }));
-  let opens = 0,
-    transcodes = 0,
-    creates = 0,
-    announces = 0;
-  source.resolve.mockResolvedValue(validateTrack(approvedMetadata().data));
-  source.open.mockImplementation(async () => {
-    trace.push('source-open-' + opens);
-    return inputs[opens++]!;
-  });
-  vi.mocked(createAudioPlayer).mockReturnValue(player as unknown as AudioPlayer);
-  vi.mocked(joinVoiceChannel).mockReturnValue(connection as unknown as VoiceConnection);
-  vi.mocked(createAudioResource).mockImplementation(
-    () => resources[creates++] as unknown as AudioResource<null>,
-  );
-  vi.mocked(transcodeMp3).mockImplementation((_source, _path, _signal, observer) => {
-    observer?.push(Buffer.alloc(19200));
-    return processes[transcodes++]!;
-  });
-  vi.mocked(publishAttribution).mockImplementation(async () => {
-    trace.push('announce-' + announces);
-    return messages[announces++]!;
-  });
-  vi.mocked(prepareSessionChannels).mockResolvedValue({
-    voice,
-    member,
-    text: {} as Awaited<ReturnType<typeof prepareSessionChannels>>['text'],
-  });
-  const verify = vi.fn().mockResolvedValue(undefined);
-  const adapter = new DiscordQueuePlayback(client, {
-    guilds: [{ guildId: request.guildId, textChannelId: 'fixed-text' }],
-    ffmpegPath: 'approved-ffmpeg.exe',
-    verify,
-    signal: controller.signal,
-    onSnapshot: (value) => snapshots.push(value),
-    ...(analysis ? { analysis } : {}),
-    ...(diagnosticLog ? { diagnosticLog } : {}),
-  });
-  const execute = () =>
-    adapter.requestQueue({
-      guildId: request.guildId,
-      actorId: request.actorId,
-      voiceChannelId: request.voiceChannelId,
-      trackReferences: inputs.map(() => request.trackReference),
-    });
-  const ready = async (index: number) => {
-    if (index === 0) {
-      await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
-      connection.move(VoiceConnectionStatus.Ready);
+    state: { status: string };
+    constructor(status: string) {
+        super();
+        this.state = { status };
     }
-    await vi.waitFor(() => expect(player.play).toHaveBeenCalledTimes(index + 1));
-    const itemId = adapter.position().itemId;
-    player.move(AudioPlayerStatus.Playing);
-    await vi.waitFor(() =>
-      expect(snapshots.at(-1)).toMatchObject({ state: 'playing', currentItemId: itemId }),
-    );
-  };
-  const finish = (index: number) => {
-    resources[index]!.playbackDuration = 190_000;
-    player.move(AudioPlayerStatus.Idle);
-  };
-  return {
-    adapter,
-    execute,
-    ready,
-    finish,
-    controller,
-    trace,
-    snapshots,
-    client,
-    voice,
-    permissions,
-    connection,
-    player,
-    inputs,
-    resources,
-    processes,
-    messages,
-    verify,
-    unsubscribe,
-  };
-}
-function analysisPool(options: { denied?: boolean; pendingClose?: boolean } = {}) {
-  const leases: AnalysisLease[] = [];
-  const pool: AnalysisPool = {
-    open: vi.fn((itemId: string) => {
-      let received = false;
-      const lease: AnalysisLease = {
-        push: vi.fn(() => {
-          received = true;
-        }),
-        end: vi.fn(),
-        fail: vi.fn(),
-        read: (positionMs) => {
-          if (options.denied)
-            return { itemId, status: 'unavailable', reason: 'ANALYSIS_CAPACITY', frame: null };
-          if (!received || positionMs < 100)
-            return { itemId, status: 'warming', reason: null, frame: null };
-          return {
-            itemId,
-            status: 'ready',
-            reason: null,
-            frame: {
-              sequence: Math.floor(positionMs / 100),
-              positionMs: Math.floor(positionMs / 100) * 100,
-              playbackPositionMs: positionMs,
-              rms: 20,
-              peak: 50,
-              bands: Array<number>(16).fill(30),
-            },
-          };
-        },
-        close: vi.fn(() =>
-          options.pendingClose ? new Promise<boolean>(() => {}) : Promise.resolve(true),
-        ),
-      };
-      leases.push(lease);
-      return lease;
-    }),
-    close: vi.fn(async () => true),
-  };
-  return { pool, leases };
-}
+    move(status: string) {
+        const before = this.state;
 
-describe('one voice connection across queue item lifecycles', () => {
-  it('should_record_aborted_startup_when_session_is_cancelled_before_playing', async () => {
-    //given
-    const records: Record<string, unknown>[] = [];
-    const app = setup(1, undefined, new DiagnosticLog((line) => records.push(JSON.parse(line))));
-    const result = app.execute();
-    onTestFinished(async () => {
-      app.controller.abort(new SessionStop());
-      await result;
-    });
-    await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
-    app.connection.move(VoiceConnectionStatus.Ready);
-    await vi.waitFor(() => expect(app.player.play).toHaveBeenCalledOnce());
-    //when
-    app.controller.abort(new SessionStop());
-    //then
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-    expect(
-      records.filter((record) => record.event === 'phase.end' && record.phase === 'startup'),
-    ).toMatchObject([{ outcome: 'aborted' }]);
-  });
-  it.each([false, true])(
-    'should_preserve_audio_and_correlate_startup_when_diagnostic_writer_throws_is_%s',
-    async (throws) => {
-      //given
-      const records: Record<string, unknown>[] = [];
-      const app = setup(
-        1,
-        undefined,
-        new DiagnosticLog((line) => {
-          if (throws) throw new Error('writer unavailable');
-          records.push(JSON.parse(line));
+        this.state = { status };
+        this.emit("stateChange", before, this.state);
+        this.emit(status, before, this.state);
+    }
+}
+function setup(
+    count = 2,
+    analysis?: AnalysisPool,
+    diagnosticLog?: DiagnosticLog,
+) {
+    const controller = new AbortController();
+    const trace: string[] = [];
+    const snapshots: QueueSnapshot[] = [];
+    const client = new EventEmitter() as unknown as Client;
+    const permissions = { has: vi.fn(() => true) };
+    const guild = { id: request.guildId, voiceAdapterCreator: vi.fn() };
+    const voice = {
+        id: request.voiceChannelId,
+        guild,
+        type: ChannelType.GuildVoice,
+        permissionsFor: () => permissions,
+    } as unknown as VoiceChannel;
+    const member = { id: "bot", guild } as unknown as GuildMember;
+    const unsubscribe = vi.fn();
+    const connection = Object.assign(
+        new ControlledState(VoiceConnectionStatus.Connecting),
+        {
+            subscribe: vi.fn(() => ({ unsubscribe })),
+            destroy: vi.fn(() => {
+                trace.push("voice-close");
+                connection.move(VoiceConnectionStatus.Destroyed);
+            }),
+        },
+    );
+    const player = Object.assign(new ControlledState(AudioPlayerStatus.Idle), {
+        play: vi.fn(() => player.move(AudioPlayerStatus.Buffering)),
+        pause: vi.fn(() => {
+            player.move(AudioPlayerStatus.Paused);
+
+            return true;
         }),
-      );
-      const result = app.execute();
-      onTestFinished(async () => {
-        app.controller.abort(new SessionStop());
-        await result;
-      });
-      //when
-      await app.ready(0);
-      const snapshot = app.snapshots.at(-1)!;
-      const firstByte = source.open.mock.calls[0]?.[2] as (() => void) | undefined;
-      firstByte?.();
-      firstByte?.();
-      app.resources[0]!.playStream.emit('readable');
-      expect(
-        records.some((record) => record.phase === 'opus_first_packet' && record.outcome === 'ok'),
-      ).toBe(false);
-      app.resources[0]!.playStream.write(Buffer.alloc(192));
-      app.resources[0]!.playStream.emit('readable');
-      app.finish(0);
-      //then
-      expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
-      expect(app.adapter.diagnostics().connections).toBe(1);
-      if (!throws) {
-        const ends = records.filter((record) => record.event === 'phase.end');
-        expect(ends.map((record) => record.phase)).toEqual(
-          expect.arrayContaining([
-            'ffmpeg_verify',
-            'channel_access',
-            'metadata',
-            'attribution',
-            'voice_ready',
-            'source_open',
-            'ffmpeg_spawn',
-            'resource_create',
-            'play_gate',
-            'source_first_byte',
-            'opus_first_packet',
-            'audio_start',
-            'startup',
-            'cleanup',
-          ]),
+        unpause: vi.fn(() => {
+            player.move(AudioPlayerStatus.Playing);
+
+            return true;
+        }),
+        stop: vi.fn(() => {
+            player.move(AudioPlayerStatus.Idle);
+
+            return true;
+        }),
+    });
+    const inputs = Array.from({ length: count }, () => new PassThrough());
+    const resources = inputs.map(() => ({
+        playStream: new PassThrough({ objectMode: true }),
+        ended: true,
+        playbackDuration: 0,
+    }));
+    const processes = inputs.map((_, i) => ({
+        stream: new PassThrough(),
+        completed: Promise.resolve(),
+        close: vi.fn(async () => {
+            trace.push("process-close-" + i);
+        }),
+    }));
+    const messages = inputs.map((_, i) => ({
+        close: vi.fn(async () => {
+            trace.push("message-close-" + i);
+        }),
+    }));
+    let opens = 0,
+        transcodes = 0,
+        creates = 0,
+        announces = 0;
+
+    source.resolve.mockResolvedValue(validateTrack(approvedMetadata().data));
+    source.open.mockImplementation(async () => {
+        trace.push("source-open-" + opens);
+
+        return inputs[opens++]!;
+    });
+    vi.mocked(createAudioPlayer).mockReturnValue(
+        player as unknown as AudioPlayer,
+    );
+    vi.mocked(joinVoiceChannel).mockReturnValue(
+        connection as unknown as VoiceConnection,
+    );
+    vi.mocked(createAudioResource).mockImplementation(
+        () => resources[creates++] as unknown as AudioResource<null>,
+    );
+    vi.mocked(transcodeMp3).mockImplementation(
+        (_source, _path, _signal, observer) => {
+            observer?.push(Buffer.alloc(19200));
+
+            return processes[transcodes++]!;
+        },
+    );
+    vi.mocked(publishAttribution).mockImplementation(async () => {
+        trace.push("announce-" + announces);
+
+        return messages[announces++]!;
+    });
+    vi.mocked(prepareSessionChannels).mockResolvedValue({
+        voice,
+        member,
+        text: {} as Awaited<ReturnType<typeof prepareSessionChannels>>["text"],
+    });
+    const verify = vi.fn().mockResolvedValue(undefined);
+    const adapter = new DiscordQueuePlayback(client, {
+        guilds: [{ guildId: request.guildId, textChannelId: "fixed-text" }],
+        ffmpegPath: "approved-ffmpeg.exe",
+        verify,
+        signal: controller.signal,
+        onSnapshot: (value) => snapshots.push(value),
+        ...(analysis ? { analysis } : {}),
+        ...(diagnosticLog ? { diagnosticLog } : {}),
+    });
+    const execute = () =>
+        adapter.requestQueue({
+            guildId: request.guildId,
+            actorId: request.actorId,
+            voiceChannelId: request.voiceChannelId,
+            trackReferences: inputs.map(() => request.trackReference),
+        });
+    const ready = async (index: number) => {
+        if (index === 0) {
+            await vi.waitFor(() =>
+                expect(joinVoiceChannel).toHaveBeenCalledOnce(),
+            );
+            connection.move(VoiceConnectionStatus.Ready);
+        }
+
+        await vi.waitFor(() =>
+            expect(player.play).toHaveBeenCalledTimes(index + 1),
         );
-        expect(ends.filter((record) => record.phase === 'source_first_byte')).toHaveLength(1);
-        expect(ends.filter((record) => record.phase === 'opus_first_packet')).toHaveLength(1);
+        const itemId = adapter.position().itemId;
+
+        player.move(AudioPlayerStatus.Playing);
+        await vi.waitFor(() =>
+            expect(snapshots.at(-1)).toMatchObject({
+                state: "playing",
+                currentItemId: itemId,
+            }),
+        );
+    };
+    const finish = (index: number) => {
+        resources[index]!.playbackDuration = 190_000;
+        player.move(AudioPlayerStatus.Idle);
+    };
+
+    return {
+        adapter,
+        execute,
+        ready,
+        finish,
+        controller,
+        trace,
+        snapshots,
+        client,
+        voice,
+        permissions,
+        connection,
+        player,
+        inputs,
+        resources,
+        processes,
+        messages,
+        verify,
+        unsubscribe,
+    };
+}
+function analysisPool(
+    options: { denied?: boolean; pendingClose?: boolean } = {},
+) {
+    const leases: AnalysisLease[] = [];
+    const pool: AnalysisPool = {
+        open: vi.fn((itemId: string) => {
+            let received = false;
+            const lease: AnalysisLease = {
+                push: vi.fn(() => {
+                    received = true;
+                }),
+                end: vi.fn(),
+                fail: vi.fn(),
+                read: (positionMs) => {
+                    if (options.denied) {
+                        return {
+                            itemId,
+                            status: "unavailable",
+                            reason: "ANALYSIS_CAPACITY",
+                            frame: null,
+                        };
+                    }
+
+                    if (!received || positionMs < 100) {
+                        return {
+                            itemId,
+                            status: "warming",
+                            reason: null,
+                            frame: null,
+                        };
+                    }
+
+                    return {
+                        itemId,
+                        status: "ready",
+                        reason: null,
+                        frame: {
+                            sequence: Math.floor(positionMs / 100),
+                            positionMs: Math.floor(positionMs / 100) * 100,
+                            playbackPositionMs: positionMs,
+                            rms: 20,
+                            peak: 50,
+                            bands: Array<number>(16).fill(30),
+                        },
+                    };
+                },
+                close: vi.fn(() =>
+                    options.pendingClose
+                        ? new Promise<boolean>(() => {})
+                        : Promise.resolve(true),
+                ),
+            };
+
+            leases.push(lease);
+
+            return lease;
+        }),
+        close: vi.fn(async () => true),
+    };
+
+    return { pool, leases };
+}
+
+describe("one voice connection across queue item lifecycles", () => {
+    it("should_record_aborted_startup_when_session_is_cancelled_before_playing", async () => {
+        //given
+        const records: Record<string, unknown>[] = [];
+        const app = setup(
+            1,
+            undefined,
+            new DiagnosticLog((line) => records.push(JSON.parse(line))),
+        );
+        const result = app.execute();
+
+        onTestFinished(async () => {
+            app.controller.abort(new SessionStop());
+            await result;
+        });
+        await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
+        app.connection.move(VoiceConnectionStatus.Ready);
+        await vi.waitFor(() => expect(app.player.play).toHaveBeenCalledOnce());
+        //when
+        app.controller.abort(new SessionStop());
+        //then
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
         expect(
-          ends.every(
-            (record) =>
-              record.outcome === 'ok' &&
-              record.itemId === snapshot.currentItemId &&
-              record.sessionId === snapshot.sessionId &&
-              record.runtimeId === snapshot.runtimeId,
-          ),
-        ).toBe(true);
-        expect(JSON.stringify(records)).not.toMatch(/approved-ffmpeg|private|https:/);
-      }
-    },
-  );
-  it('should_warm_analysis_after_metadata_without_blocking_voice_playback', async () => {
-    //given
-    const { pool, leases } = analysisPool();
-    const app = setup(1, pool);
-    const metadata = deferred<Awaited<ReturnType<typeof validateTrack>>>();
-    source.resolve.mockReturnValue(metadata.promise);
-    const result = app.execute();
-    await vi.waitFor(() => expect(source.resolve).toHaveBeenCalledOnce());
-    const itemId = app.snapshots.at(-1)!.currentItemId;
-    expect(app.adapter.visualization(itemId, 0)).toMatchObject({ status: 'warming', frame: null });
-    expect(pool.open).not.toHaveBeenCalled();
-    //when
-    metadata.resolve(validateTrack(approvedMetadata().data));
-    await app.ready(0);
-    app.resources[0]!.playbackDuration = 1000;
-    const features = app.adapter.visualization(itemId, 1000);
-    app.finish(0);
-    const final = await result;
-    //then
-    expect(pool.open).toHaveBeenCalledWith(itemId, 190000);
-    expect(vi.mocked(transcodeMp3).mock.calls[0]![3]).toBe(leases[0]);
-    expect(features).toMatchObject({
-      itemId,
-      status: 'ready',
-      frame: { sequence: 10, playbackPositionMs: 1000 },
+            records.filter(
+                (record) =>
+                    record.event === "phase.end" && record.phase === "startup",
+            ),
+        ).toMatchObject([{ outcome: "aborted" }]);
     });
-    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
-    expect(leases[0]!.close).toHaveBeenCalledOnce();
-    expect(pool.close).not.toHaveBeenCalled();
-  });
+    it.each([false, true])(
+        "should_preserve_audio_and_correlate_startup_when_diagnostic_writer_throws_is_%s",
+        async (throws) => {
+            //given
+            const records: Record<string, unknown>[] = [];
+            const app = setup(
+                1,
+                undefined,
+                new DiagnosticLog((line) => {
+                    if (throws) {
+                        throw new Error("writer unavailable");
+                    }
 
-  it('should_complete_audio_without_pcm_branch_when_analysis_capacity_is_denied', async () => {
-    //given
-    const { pool, leases } = analysisPool({ denied: true });
-    const app = setup(1, pool);
-    const result = app.execute();
-    await app.ready(0);
-    const itemId = app.snapshots.at(-1)!.currentItemId;
-    //when
-    const features = app.adapter.visualization(itemId, 1000);
-    app.finish(0);
-    const final = await result;
-    //then
-    expect(features).toMatchObject({
-      status: 'unavailable',
-      reason: 'ANALYSIS_CAPACITY',
-      frame: null,
-    });
-    expect(vi.mocked(transcodeMp3).mock.calls[0]).toHaveLength(3);
-    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
-    expect(leases[0]!.close).toHaveBeenCalledOnce();
-  });
+                    records.push(JSON.parse(line));
+                }),
+            );
+            const result = app.execute();
 
-  it('should_preserve_audio_when_analysis_creation_fails', async () => {
-    //given
-    const { pool } = analysisPool();
-    vi.mocked(pool.open).mockImplementation(() => {
-      throw new Error('private analysis failure');
-    });
-    const app = setup(1, pool);
-    const result = app.execute();
-    await app.ready(0);
-    const itemId = app.snapshots.at(-1)!.currentItemId;
-    //when
-    const features = app.adapter.visualization(itemId, 1000);
-    app.finish(0);
-    //then
-    expect(features).toMatchObject({
-      status: 'unavailable',
-      reason: 'ANALYSIS_FAILED',
-      frame: null,
-    });
-    expect(JSON.stringify(features)).not.toContain('private');
-    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
-  });
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await result;
+            });
+            //when
+            await app.ready(0);
+            const snapshot = app.snapshots.at(-1)!;
+            const firstByte = source.open.mock.calls[0]?.[2] as
+                (() => void) | undefined;
 
-  it('should_advance_resource_without_waiting_for_analysis_cleanup', async () => {
-    //given
-    const { pool, leases } = analysisPool({ pendingClose: true });
-    const app = setup(2, pool);
-    const result = app.execute();
-    await app.ready(0);
-    const first = app.snapshots.at(-1)!;
-    //when
-    app.adapter.transition(
-      'next',
-      {
-        currentItemId: first.currentItemId,
-        expectedQueueVersion: first.queueVersion,
-        expectedControlVersion: first.controlVersion,
-      },
-      'unused',
-      'unused2',
-    );
-    await app.ready(1);
-    const second = app.snapshots.at(-1)!;
-    const old = app.adapter.visualization(first.currentItemId, 1000);
-    const current = app.adapter.visualization(second.currentItemId, 1000);
-    app.finish(1);
-    const final = await result;
-    //then
-    expect(old).toBeUndefined();
-    expect(current).toMatchObject({ itemId: second.currentItemId, status: 'ready' });
-    expect(leases[0]!.close).toHaveBeenCalledOnce();
-    expect(leases[1]!.close).toHaveBeenCalledOnce();
-    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
-    expect(app.adapter.diagnostics().connections).toBe(1);
-  });
-  it('should_cancel_only_current_item_when_next_is_requested_during_playback', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    app.resources[0]!.playbackDuration = 5_000;
-    const current = app.snapshots.at(-1)!;
-    //when
-    const changed = app.adapter.transition(
-      'next',
-      {
-        currentItemId: current.currentItemId,
-        expectedQueueVersion: current.queueVersion,
-        expectedControlVersion: current.controlVersion,
-      },
-      'unused',
-      'unused2',
-    );
-    await app.ready(1);
-    app.finish(1);
-    const final = await result;
-    //then
-    expect(changed.status).toBe('applied');
-    expect(final).toMatchObject({ state: 'completed', cleanupComplete: true });
-    expect(final.history[0]).toMatchObject({ outcome: 'skipped', positionMs: 5_000 });
-    expect(app.adapter.diagnostics().connections).toBe(1);
-  });
-  it.each(['next', 'previous'] as const)(
-    'should_play_selected_resource_when_manual_%s_leaves_pause',
-    async (action) => {
-      //given
-      const app = setup(action === 'next' ? 2 : 3);
-      const result = app.execute();
-      onTestFinished(async () => {
-        app.controller.abort(new SessionStop());
-        await result;
-      });
-      await app.ready(0);
-      if (action === 'previous') {
-        app.finish(0);
-        await app.ready(1);
-      }
-      const index = action === 'next' ? 0 : 1;
-      app.resources[index]!.playbackDuration = 8000;
-      const initial = app.snapshots.at(-1)!;
-      const paused = app.adapter.setPaused({
-        currentItemId: initial.currentItemId,
-        expectedControlVersion: initial.controlVersion,
-        paused: true,
-      });
-      if (paused.status === 'rejected') throw new Error(paused.code);
-      //when
-      const changed = app.adapter.transition(
-        action,
-        {
-          currentItemId: paused.snapshot.currentItemId,
-          expectedQueueVersion: paused.snapshot.queueVersion,
-          expectedControlVersion: paused.snapshot.controlVersion,
+            firstByte?.();
+            firstByte?.();
+            app.resources[0]!.playStream.emit("readable");
+            expect(
+                records.some(
+                    (record) =>
+                        record.phase === "opus_first_packet" &&
+                        record.outcome === "ok",
+                ),
+            ).toBe(false);
+            app.resources[0]!.playStream.write(Buffer.alloc(192));
+            app.resources[0]!.playStream.emit("readable");
+            app.finish(0);
+            //then
+            expect(await result).toMatchObject({
+                state: "completed",
+                cleanupComplete: true,
+            });
+            expect(app.adapter.diagnostics().connections).toBe(1);
+
+            if (!throws) {
+                const ends = records.filter(
+                    (record) => record.event === "phase.end",
+                );
+
+                expect(ends.map((record) => record.phase)).toEqual(
+                    expect.arrayContaining([
+                        "ffmpeg_verify",
+                        "channel_access",
+                        "metadata",
+                        "attribution",
+                        "voice_ready",
+                        "source_open",
+                        "ffmpeg_spawn",
+                        "resource_create",
+                        "play_gate",
+                        "source_first_byte",
+                        "opus_first_packet",
+                        "audio_start",
+                        "startup",
+                        "cleanup",
+                    ]),
+                );
+                expect(
+                    ends.filter(
+                        (record) => record.phase === "source_first_byte",
+                    ),
+                ).toHaveLength(1);
+                expect(
+                    ends.filter(
+                        (record) => record.phase === "opus_first_packet",
+                    ),
+                ).toHaveLength(1);
+                expect(
+                    ends.every(
+                        (record) =>
+                            record.outcome === "ok" &&
+                            record.itemId === snapshot.currentItemId &&
+                            record.sessionId === snapshot.sessionId &&
+                            record.runtimeId === snapshot.runtimeId,
+                    ),
+                ).toBe(true);
+                expect(JSON.stringify(records)).not.toMatch(
+                    /approved-ffmpeg|private|https:/,
+                );
+            }
         },
-        'replayed',
-        'returned',
-      );
-      await app.ready(index + 1);
-      //then
-      expect(changed.status).toBe('applied');
-      expect(app.snapshots.at(-1)).toMatchObject({
-        state: 'playing',
-        pauseRequested: false,
-        positionMs: 0,
-      });
-      expect(app.snapshots.at(-1)?.currentItemId).not.toBe(initial.currentItemId);
-      expect(app.player.unpause).not.toHaveBeenCalled();
-      expect(app.trace.indexOf('process-close-' + index)).toBeLessThan(
-        app.trace.indexOf('source-open-' + (index + 1)),
-      );
-      expect(app.adapter.diagnostics().connections).toBe(1);
-      app.controller.abort(new SessionStop());
-      expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-    },
-  );
-  it.each(['next', 'previous'] as const)(
-    'should_cancel_old_deadline_and_allow_a_full_new_pause_when_manual_%s_is_accepted',
-    async (action) => {
-      //given
-      vi.useFakeTimers();
-      const app = setup(action === 'next' ? 2 : 3);
-      const result = app.execute();
-      onTestFinished(async () => {
-        app.controller.abort(new SessionStop());
-        await result;
-      });
-      await app.ready(0);
-      if (action === 'previous') {
+    );
+    it("should_warm_analysis_after_metadata_without_blocking_voice_playback", async () => {
+        //given
+        const { pool, leases } = analysisPool();
+        const app = setup(1, pool);
+        const metadata = deferred<Awaited<ReturnType<typeof validateTrack>>>();
+
+        source.resolve.mockReturnValue(metadata.promise);
+        const result = app.execute();
+
+        await vi.waitFor(() => expect(source.resolve).toHaveBeenCalledOnce());
+        const itemId = app.snapshots.at(-1)!.currentItemId;
+
+        expect(app.adapter.visualization(itemId, 0)).toMatchObject({
+            status: "warming",
+            frame: null,
+        });
+        expect(pool.open).not.toHaveBeenCalled();
+        //when
+        metadata.resolve(validateTrack(approvedMetadata().data));
+        await app.ready(0);
+        app.resources[0]!.playbackDuration = 1000;
+        const features = app.adapter.visualization(itemId, 1000);
+
         app.finish(0);
+        const final = await result;
+
+        //then
+        expect(pool.open).toHaveBeenCalledWith(itemId, 190000);
+        expect(vi.mocked(transcodeMp3).mock.calls[0]![3]).toBe(leases[0]);
+        expect(features).toMatchObject({
+            itemId,
+            status: "ready",
+            frame: { sequence: 10, playbackPositionMs: 1000 },
+        });
+        expect(final).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(leases[0]!.close).toHaveBeenCalledOnce();
+        expect(pool.close).not.toHaveBeenCalled();
+    });
+
+    it("should_complete_audio_without_pcm_branch_when_analysis_capacity_is_denied", async () => {
+        //given
+        const { pool, leases } = analysisPool({ denied: true });
+        const app = setup(1, pool);
+        const result = app.execute();
+
+        await app.ready(0);
+        const itemId = app.snapshots.at(-1)!.currentItemId;
+        //when
+        const features = app.adapter.visualization(itemId, 1000);
+
+        app.finish(0);
+        const final = await result;
+
+        //then
+        expect(features).toMatchObject({
+            status: "unavailable",
+            reason: "ANALYSIS_CAPACITY",
+            frame: null,
+        });
+        expect(vi.mocked(transcodeMp3).mock.calls[0]).toHaveLength(3);
+        expect(final).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(leases[0]!.close).toHaveBeenCalledOnce();
+    });
+
+    it("should_preserve_audio_when_analysis_creation_fails", async () => {
+        //given
+        const { pool } = analysisPool();
+
+        vi.mocked(pool.open).mockImplementation(() => {
+            throw new Error("private analysis failure");
+        });
+        const app = setup(1, pool);
+        const result = app.execute();
+
+        await app.ready(0);
+        const itemId = app.snapshots.at(-1)!.currentItemId;
+        //when
+        const features = app.adapter.visualization(itemId, 1000);
+
+        app.finish(0);
+        //then
+        expect(features).toMatchObject({
+            status: "unavailable",
+            reason: "ANALYSIS_FAILED",
+            frame: null,
+        });
+        expect(JSON.stringify(features)).not.toContain("private");
+        expect(await result).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+    });
+
+    it("should_advance_resource_without_waiting_for_analysis_cleanup", async () => {
+        //given
+        const { pool, leases } = analysisPool({ pendingClose: true });
+        const app = setup(2, pool);
+        const result = app.execute();
+
+        await app.ready(0);
+        const first = app.snapshots.at(-1)!;
+
+        //when
+        app.adapter.transition(
+            "next",
+            {
+                currentItemId: first.currentItemId,
+                expectedQueueVersion: first.queueVersion,
+                expectedControlVersion: first.controlVersion,
+            },
+            "unused",
+            "unused2",
+        );
         await app.ready(1);
-      }
-      const initial = app.snapshots.at(-1)!;
-      const paused = app.adapter.setPaused({
-        currentItemId: initial.currentItemId,
-        expectedControlVersion: initial.controlVersion,
-        paused: true,
-      });
-      if (paused.status === 'rejected') throw new Error(paused.code);
-      await vi.advanceTimersByTimeAsync(590000);
-      //when
-      app.adapter.transition(
-        action,
-        {
-          currentItemId: paused.snapshot.currentItemId,
-          expectedQueueVersion: paused.snapshot.queueVersion,
-          expectedControlVersion: paused.snapshot.controlVersion,
+        const second = app.snapshots.at(-1)!;
+        const old = app.adapter.visualization(first.currentItemId, 1000);
+        const current = app.adapter.visualization(second.currentItemId, 1000);
+
+        app.finish(1);
+        const final = await result;
+
+        //then
+        expect(old).toBeUndefined();
+        expect(current).toMatchObject({
+            itemId: second.currentItemId,
+            status: "ready",
+        });
+        expect(leases[0]!.close).toHaveBeenCalledOnce();
+        expect(leases[1]!.close).toHaveBeenCalledOnce();
+        expect(final).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(app.adapter.diagnostics().connections).toBe(1);
+    });
+    it("should_cancel_only_current_item_when_next_is_requested_during_playback", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        app.resources[0]!.playbackDuration = 5_000;
+        const current = app.snapshots.at(-1)!;
+        //when
+        const changed = app.adapter.transition(
+            "next",
+            {
+                currentItemId: current.currentItemId,
+                expectedQueueVersion: current.queueVersion,
+                expectedControlVersion: current.controlVersion,
+            },
+            "unused",
+            "unused2",
+        );
+
+        await app.ready(1);
+        app.finish(1);
+        const final = await result;
+
+        //then
+        expect(changed.status).toBe("applied");
+        expect(final).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(final.history[0]).toMatchObject({
+            outcome: "skipped",
+            positionMs: 5_000,
+        });
+        expect(app.adapter.diagnostics().connections).toBe(1);
+    });
+    it.each(["next", "previous"] as const)(
+        "should_play_selected_resource_when_manual_%s_leaves_pause",
+        async (action) => {
+            //given
+            const app = setup(action === "next" ? 2 : 3);
+            const result = app.execute();
+
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await result;
+            });
+            await app.ready(0);
+
+            if (action === "previous") {
+                app.finish(0);
+                await app.ready(1);
+            }
+
+            const index = action === "next" ? 0 : 1;
+
+            app.resources[index]!.playbackDuration = 8000;
+            const initial = app.snapshots.at(-1)!;
+            const paused = app.adapter.setPaused({
+                currentItemId: initial.currentItemId,
+                expectedControlVersion: initial.controlVersion,
+                paused: true,
+            });
+
+            if (paused.status === "rejected") {
+                throw new Error(paused.code);
+            }
+
+            //when
+            const changed = app.adapter.transition(
+                action,
+                {
+                    currentItemId: paused.snapshot.currentItemId,
+                    expectedQueueVersion: paused.snapshot.queueVersion,
+                    expectedControlVersion: paused.snapshot.controlVersion,
+                },
+                "replayed",
+                "returned",
+            );
+
+            await app.ready(index + 1);
+            //then
+            expect(changed.status).toBe("applied");
+            expect(app.snapshots.at(-1)).toMatchObject({
+                state: "playing",
+                pauseRequested: false,
+                positionMs: 0,
+            });
+            expect(app.snapshots.at(-1)?.currentItemId).not.toBe(
+                initial.currentItemId,
+            );
+            expect(app.player.unpause).not.toHaveBeenCalled();
+            expect(app.trace.indexOf("process-close-" + index)).toBeLessThan(
+                app.trace.indexOf("source-open-" + (index + 1)),
+            );
+            expect(app.adapter.diagnostics().connections).toBe(1);
+            app.controller.abort(new SessionStop());
+            expect(await result).toMatchObject({
+                state: "stopped",
+                cleanupComplete: true,
+            });
         },
-        'replayed',
-        'returned',
-      );
-      await app.ready(action === 'next' ? 1 : 2);
-      await vi.advanceTimersByTimeAsync(10000);
-      //then
-      expect(app.snapshots.at(-1)).toMatchObject({
-        state: 'playing',
-        pauseRequested: false,
-        error: null,
-      });
-      const current = app.snapshots.at(-1)!;
-      expect(
+    );
+    it.each(["next", "previous"] as const)(
+        "should_cancel_old_deadline_and_allow_a_full_new_pause_when_manual_%s_is_accepted",
+        async (action) => {
+            //given
+            vi.useFakeTimers();
+            const app = setup(action === "next" ? 2 : 3);
+            const result = app.execute();
+
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await result;
+            });
+            await app.ready(0);
+
+            if (action === "previous") {
+                app.finish(0);
+                await app.ready(1);
+            }
+
+            const initial = app.snapshots.at(-1)!;
+            const paused = app.adapter.setPaused({
+                currentItemId: initial.currentItemId,
+                expectedControlVersion: initial.controlVersion,
+                paused: true,
+            });
+
+            if (paused.status === "rejected") {
+                throw new Error(paused.code);
+            }
+
+            await vi.advanceTimersByTimeAsync(590000);
+            //when
+            app.adapter.transition(
+                action,
+                {
+                    currentItemId: paused.snapshot.currentItemId,
+                    expectedQueueVersion: paused.snapshot.queueVersion,
+                    expectedControlVersion: paused.snapshot.controlVersion,
+                },
+                "replayed",
+                "returned",
+            );
+            await app.ready(action === "next" ? 1 : 2);
+            await vi.advanceTimersByTimeAsync(10000);
+            //then
+            expect(app.snapshots.at(-1)).toMatchObject({
+                state: "playing",
+                pauseRequested: false,
+                error: null,
+            });
+            const current = app.snapshots.at(-1)!;
+
+            expect(
+                app.adapter.setPaused({
+                    currentItemId: current.currentItemId,
+                    expectedControlVersion: current.controlVersion,
+                    paused: true,
+                }).status,
+            ).toBe("applied");
+            await vi.advanceTimersByTimeAsync(599999);
+            expect(app.snapshots.at(-1)?.cleanupComplete).toBeNull();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(await result).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+                error: { code: "PAUSE_EXPIRED" },
+            });
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
+    it.each(["next", "previous"] as const)(
+        "should_keep_pause_deadline_when_manual_%s_is_rejected",
+        async (action) => {
+            //given
+            vi.useFakeTimers();
+            const app = setup(1);
+            const result = app.execute();
+
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await result;
+            });
+            await app.ready(0);
+            const initial = app.snapshots.at(-1)!;
+            const paused = app.adapter.setPaused({
+                currentItemId: initial.currentItemId,
+                expectedControlVersion: initial.controlVersion,
+                paused: true,
+            });
+
+            if (paused.status === "rejected") {
+                throw new Error(paused.code);
+            }
+
+            await vi.advanceTimersByTimeAsync(590000);
+            //when
+            const changed = app.adapter.transition(
+                action,
+                {
+                    currentItemId: paused.snapshot.currentItemId,
+                    expectedQueueVersion: paused.snapshot.queueVersion,
+                    expectedControlVersion: paused.snapshot.controlVersion,
+                },
+                "replayed",
+                "returned",
+            );
+
+            //then
+            expect(changed).toMatchObject({
+                status: "rejected",
+                code: action === "next" ? "NO_NEXT_TRACK" : "NO_PREVIOUS_TRACK",
+            });
+            expect(app.player.state.status).toBe(AudioPlayerStatus.Paused);
+            await vi.advanceTimersByTimeAsync(10000);
+            expect(await result).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+                error: { code: "PAUSE_EXPIRED" },
+            });
+            expect(app.player.play).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(0);
+        },
+    );
+    it("should_keep_silent_preparation_and_original_deadline_when_natural_completion_races_with_pause", async () => {
+        //given
+        vi.useFakeTimers();
+        const app = setup();
+        const result = app.execute();
+
+        onTestFinished(async () => {
+            app.controller.abort(new SessionStop());
+            await result;
+        });
+        await app.ready(0);
+        const initial = app.snapshots.at(-1)!;
+
         app.adapter.setPaused({
-          currentItemId: current.currentItemId,
-          expectedControlVersion: current.controlVersion,
-          paused: true,
-        }).status,
-      ).toBe('applied');
-      await vi.advanceTimersByTimeAsync(599999);
-      expect(app.snapshots.at(-1)?.cleanupComplete).toBeNull();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(await result).toMatchObject({
-        state: 'failed',
-        cleanupComplete: true,
-        error: { code: 'PAUSE_EXPIRED' },
-      });
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
-  it.each(['next', 'previous'] as const)(
-    'should_keep_pause_deadline_when_manual_%s_is_rejected',
-    async (action) => {
-      //given
-      vi.useFakeTimers();
-      const app = setup(1);
-      const result = app.execute();
-      onTestFinished(async () => {
-        app.controller.abort(new SessionStop());
-        await result;
-      });
-      await app.ready(0);
-      const initial = app.snapshots.at(-1)!;
-      const paused = app.adapter.setPaused({
-        currentItemId: initial.currentItemId,
-        expectedControlVersion: initial.controlVersion,
-        paused: true,
-      });
-      if (paused.status === 'rejected') throw new Error(paused.code);
-      await vi.advanceTimersByTimeAsync(590000);
-      //when
-      const changed = app.adapter.transition(
-        action,
-        {
-          currentItemId: paused.snapshot.currentItemId,
-          expectedQueueVersion: paused.snapshot.queueVersion,
-          expectedControlVersion: paused.snapshot.controlVersion,
-        },
-        'replayed',
-        'returned',
-      );
-      //then
-      expect(changed).toMatchObject({
-        status: 'rejected',
-        code: action === 'next' ? 'NO_NEXT_TRACK' : 'NO_PREVIOUS_TRACK',
-      });
-      expect(app.player.state.status).toBe(AudioPlayerStatus.Paused);
-      await vi.advanceTimersByTimeAsync(10000);
-      expect(await result).toMatchObject({
-        state: 'failed',
-        cleanupComplete: true,
-        error: { code: 'PAUSE_EXPIRED' },
-      });
-      expect(app.player.play).toHaveBeenCalledOnce();
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
-  it('should_keep_silent_preparation_and_original_deadline_when_natural_completion_races_with_pause', async () => {
-    //given
-    vi.useFakeTimers();
-    const app = setup();
-    const result = app.execute();
-    onTestFinished(async () => {
-      app.controller.abort(new SessionStop());
-      await result;
+            currentItemId: initial.currentItemId,
+            expectedControlVersion: initial.controlVersion,
+            paused: true,
+        });
+        await vi.advanceTimersByTimeAsync(590000);
+        //when
+        app.finish(0);
+        await vi.advanceTimersByTimeAsync(0);
+        //then
+        expect(app.snapshots.at(-1)).toMatchObject({
+            state: "paused",
+            pauseRequested: true,
+            positionMs: 0,
+        });
+        expect(app.player.play).toHaveBeenCalledOnce();
+        expect(createAudioResource).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(await result).toMatchObject({
+            state: "failed",
+            cleanupComplete: true,
+            error: { code: "PAUSE_EXPIRED" },
+        });
+        expect(vi.getTimerCount()).toBe(0);
     });
-    await app.ready(0);
-    const initial = app.snapshots.at(-1)!;
-    app.adapter.setPaused({
-      currentItemId: initial.currentItemId,
-      expectedControlVersion: initial.controlVersion,
-      paused: true,
-    });
-    await vi.advanceTimersByTimeAsync(590000);
-    //when
-    app.finish(0);
-    await vi.advanceTimersByTimeAsync(0);
-    //then
-    expect(app.snapshots.at(-1)).toMatchObject({
-      state: 'paused',
-      pauseRequested: true,
-      positionMs: 0,
-    });
-    expect(app.player.play).toHaveBeenCalledOnce();
-    expect(createAudioResource).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(10000);
-    expect(await result).toMatchObject({
-      state: 'failed',
-      cleanupComplete: true,
-      error: { code: 'PAUSE_EXPIRED' },
-    });
-    expect(vi.getTimerCount()).toBe(0);
-  });
-  it('should_resume_silent_resource_when_user_continues_after_natural_completion_race', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    onTestFinished(async () => {
-      app.controller.abort(new SessionStop());
-      await result;
-    });
-    await app.ready(0);
-    const initial = app.snapshots.at(-1)!;
-    app.adapter.setPaused({
-      currentItemId: initial.currentItemId,
-      expectedControlVersion: initial.controlVersion,
-      paused: true,
-    });
-    app.finish(0);
-    await vi.waitFor(() => {
-      expect(createAudioResource).toHaveBeenCalledTimes(2);
-      expect(app.snapshots.at(-1)).toMatchObject({ state: 'paused', pauseRequested: true });
-    });
-    const held = app.snapshots.at(-1)!;
-    expect(app.player.play).toHaveBeenCalledOnce();
-    //when
-    const resumed = app.adapter.setPaused({
-      currentItemId: held.currentItemId,
-      expectedControlVersion: held.controlVersion,
-      paused: false,
-    });
-    await app.ready(1);
-    //then
-    expect(resumed.status).toBe('applied');
-    expect(app.snapshots.at(-1)).toMatchObject({ state: 'playing', pauseRequested: false });
-    expect(app.player.unpause).not.toHaveBeenCalled();
-    expect(app.adapter.diagnostics().connections).toBe(1);
-    app.controller.abort(new SessionStop());
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-  });
-  it('should_replay_previous_and_return_current_to_front_without_reconnect', async () => {
-    //given
-    const app = setup(3);
-    const result = app.execute();
-    await app.ready(0);
-    app.finish(0);
-    await app.ready(1);
-    const current = app.snapshots.at(-1)!;
-    //when
-    const changed = app.adapter.transition(
-      'previous',
-      {
-        currentItemId: current.currentItemId,
-        expectedQueueVersion: current.queueVersion,
-        expectedControlVersion: current.controlVersion,
-      },
-      'replayed',
-      'returned',
-    );
-    if (changed.status === 'rejected') throw new Error(changed.code);
-    //then
-    expect(changed.snapshot).toMatchObject({
-      currentItemId: 'replayed',
-      positionMs: 0,
-      history: [],
-    });
-    expect(changed.snapshot.upcoming[0]?.itemId).toBe('returned');
-    await app.ready(2);
-    app.controller.abort(new SessionStop());
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-    expect(app.adapter.diagnostics().connections).toBe(1);
-  });
-  it('should_reject_unknown_source_before_preparation_when_request_is_not_allowlisted', async () => {
-    //given
-    const app = setup();
-    //when & then
-    await expect(
-      app.adapter.requestQueue({
-        guildId: request.guildId,
-        actorId: request.actorId,
-        voiceChannelId: request.voiceChannelId,
-        trackReferences: ['https://untrusted.example/audio'],
-      }),
-    ).rejects.toThrow('queue admission');
-    expect(prepareSessionChannels).not.toHaveBeenCalled();
-    expect(joinVoiceChannel).not.toHaveBeenCalled();
-    expect(source.open).not.toHaveBeenCalled();
-  });
+    it("should_resume_silent_resource_when_user_continues_after_natural_completion_race", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
 
-  beforeEach(() => vi.clearAllMocks());
-  afterEach(() => vi.useRealTimers());
-  it('should_complete_two_items_without_reconnecting_when_first_resource_finishes', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    //when
-    app.finish(0);
-    await app.ready(1);
-    app.finish(1);
-    const final = await result;
-    //then
-    expect(final).toMatchObject({
-      state: 'completed',
-      cleanupComplete: true,
-      positionMs: 190_000,
-      upcoming: [],
+        onTestFinished(async () => {
+            app.controller.abort(new SessionStop());
+            await result;
+        });
+        await app.ready(0);
+        const initial = app.snapshots.at(-1)!;
+
+        app.adapter.setPaused({
+            currentItemId: initial.currentItemId,
+            expectedControlVersion: initial.controlVersion,
+            paused: true,
+        });
+        app.finish(0);
+        await vi.waitFor(() => {
+            expect(createAudioResource).toHaveBeenCalledTimes(2);
+            expect(app.snapshots.at(-1)).toMatchObject({
+                state: "paused",
+                pauseRequested: true,
+            });
+        });
+        const held = app.snapshots.at(-1)!;
+
+        expect(app.player.play).toHaveBeenCalledOnce();
+        //when
+        const resumed = app.adapter.setPaused({
+            currentItemId: held.currentItemId,
+            expectedControlVersion: held.controlVersion,
+            paused: false,
+        });
+
+        await app.ready(1);
+        //then
+        expect(resumed.status).toBe("applied");
+        expect(app.snapshots.at(-1)).toMatchObject({
+            state: "playing",
+            pauseRequested: false,
+        });
+        expect(app.player.unpause).not.toHaveBeenCalled();
+        expect(app.adapter.diagnostics().connections).toBe(1);
+        app.controller.abort(new SessionStop());
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
     });
-    expect(final.history).toHaveLength(1);
-    expect(final.history[0]?.outcome).toBe('completed');
-    expect(new Set(app.snapshots.map((x) => x.sessionId)).size).toBe(1);
-    expect(new Set(app.snapshots.map((x) => x.currentItemId)).size).toBe(2);
-    expect(app.adapter.diagnostics()).toEqual({ connections: 1, players: 1, subscriptions: 1 });
-    expect(app.trace.indexOf('message-close-0')).toBeLessThan(app.trace.indexOf('announce-1'));
-    expect(app.trace.indexOf('process-close-0')).toBeLessThan(app.trace.indexOf('source-open-1'));
-    expect(app.verify).toHaveBeenCalledTimes(2);
-    expect(prepareSessionChannels).toHaveBeenCalledTimes(2);
-    expect(app.connection.destroy).toHaveBeenCalledOnce();
-    expect(app.unsubscribe).toHaveBeenCalledOnce();
-    expect(app.connection.listenerCount('stateChange')).toBe(0);
-    expect(app.client.eventNames()).toEqual([]);
-    expect(app.inputs.every((x) => x.destroyed)).toBe(true);
-  });
-  it('should_wait_for_previous_cleanup_before_opening_successor_when_message_delete_is_pending', async () => {
-    //given
-    const app = setup();
-    const deleted = deferred<void>();
-    app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
-    const result = app.execute();
-    await app.ready(0);
-    //when
-    app.finish(0);
-    await vi.waitFor(() => expect(app.messages[0]!.close).toHaveBeenCalled());
-    //then
-    expect(app.snapshots.at(-1)?.state).toBe('transitioning');
-    expect(source.open).toHaveBeenCalledOnce();
-    expect(app.connection.destroy).not.toHaveBeenCalled();
-    deleted.resolve();
-    await app.ready(1);
-    app.controller.abort(new SessionStop());
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-  });
-  it('should_fail_without_opening_successor_when_previous_cleanup_is_incomplete', async () => {
-    //given
-    const app = setup();
-    app.messages[0]!.close.mockRejectedValueOnce(new Error('private cleanup failure'));
-    const result = app.execute();
-    await app.ready(0);
-    //when
-    app.finish(0);
-    //then
-    expect(await result).toMatchObject({
-      state: 'failed',
-      cleanupComplete: false,
-      error: { code: 'CLEANUP_INCOMPLETE' },
-      positionMs: 0,
+    it("should_replay_previous_and_return_current_to_front_without_reconnect", async () => {
+        //given
+        const app = setup(3);
+        const result = app.execute();
+
+        await app.ready(0);
+        app.finish(0);
+        await app.ready(1);
+        const current = app.snapshots.at(-1)!;
+        //when
+        const changed = app.adapter.transition(
+            "previous",
+            {
+                currentItemId: current.currentItemId,
+                expectedQueueVersion: current.queueVersion,
+                expectedControlVersion: current.controlVersion,
+            },
+            "replayed",
+            "returned",
+        );
+
+        if (changed.status === "rejected") {
+            throw new Error(changed.code);
+        }
+
+        //then
+        expect(changed.snapshot).toMatchObject({
+            currentItemId: "replayed",
+            positionMs: 0,
+            history: [],
+        });
+        expect(changed.snapshot.upcoming[0]?.itemId).toBe("returned");
+        await app.ready(2);
+        app.controller.abort(new SessionStop());
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
+        expect(app.adapter.diagnostics().connections).toBe(1);
     });
-    expect(source.open).toHaveBeenCalledOnce();
-    expect(app.connection.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_keep_unplayed_successor_position_zero_when_fresh_text_check_denies_it', async () => {
-    //given
-    const app = setup(3);
-    const result = app.execute();
-    await app.ready(0);
-    vi.mocked(prepareSessionChannels).mockRejectedValueOnce(
-      new MusicPilotFailure('text channel permissions'),
-    );
-    //when
-    app.finish(0);
-    const final = await result;
-    //then
-    expect(final).toMatchObject({
-      state: 'failed',
-      positionMs: 0,
-      cleanupComplete: true,
-      error: { code: 'TEXT_ACCESS_REVOKED' },
+    it("should_reject_unknown_source_before_preparation_when_request_is_not_allowlisted", async () => {
+        //given
+        const app = setup();
+
+        //when & then
+        await expect(
+            app.adapter.requestQueue({
+                guildId: request.guildId,
+                actorId: request.actorId,
+                voiceChannelId: request.voiceChannelId,
+                trackReferences: ["https://untrusted.example/audio"],
+            }),
+        ).rejects.toThrow("queue admission");
+        expect(prepareSessionChannels).not.toHaveBeenCalled();
+        expect(joinVoiceChannel).not.toHaveBeenCalled();
+        expect(source.open).not.toHaveBeenCalled();
     });
-    expect(final.history[0]?.positionMs).toBe(190_000);
-    expect(final.upcoming).toHaveLength(1);
-    expect(source.open).toHaveBeenCalledOnce();
-    expect(publishAttribution).toHaveBeenCalledOnce();
-  });
-  it('should_stop_and_release_current_item_when_parent_cancels_second_playback', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    app.finish(0);
-    await app.ready(1);
-    app.resources[1]!.playbackDuration = 3_000;
-    //when
-    app.controller.abort(new SessionStop());
-    //then
-    expect(await result).toMatchObject({
-      state: 'stopped',
-      positionMs: 3_000,
-      cleanupComplete: true,
-      upcoming: [],
+
+    beforeEach(() => vi.clearAllMocks());
+    afterEach(() => vi.useRealTimers());
+    it("should_complete_two_items_without_reconnecting_when_first_resource_finishes", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.finish(0);
+        await app.ready(1);
+        app.finish(1);
+        const final = await result;
+
+        //then
+        expect(final).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+            positionMs: 190_000,
+            upcoming: [],
+        });
+        expect(final.history).toHaveLength(1);
+        expect(final.history[0]?.outcome).toBe("completed");
+        expect(new Set(app.snapshots.map((x) => x.sessionId)).size).toBe(1);
+        expect(new Set(app.snapshots.map((x) => x.currentItemId)).size).toBe(2);
+        expect(app.adapter.diagnostics()).toEqual({
+            connections: 1,
+            players: 1,
+            subscriptions: 1,
+        });
+        expect(app.trace.indexOf("message-close-0")).toBeLessThan(
+            app.trace.indexOf("announce-1"),
+        );
+        expect(app.trace.indexOf("process-close-0")).toBeLessThan(
+            app.trace.indexOf("source-open-1"),
+        );
+        expect(app.verify).toHaveBeenCalledTimes(2);
+        expect(prepareSessionChannels).toHaveBeenCalledTimes(2);
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+        expect(app.unsubscribe).toHaveBeenCalledOnce();
+        expect(app.connection.listenerCount("stateChange")).toBe(0);
+        expect(app.client.eventNames()).toEqual([]);
+        expect(app.inputs.every((x) => x.destroyed)).toBe(true);
     });
-    expect(app.messages[1]!.close).toHaveBeenCalledOnce();
-    expect(app.processes[1]!.close).toHaveBeenCalledOnce();
-    expect(app.connection.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_ignore_detached_resource_errors_when_second_item_is_playing', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    app.finish(0);
-    await app.ready(1);
-    //when
-    app.player.emit(
-      'error',
-      Object.assign(new Error('old SDK error'), { resource: app.resources[0] }),
-    );
-    app.inputs[0]!.emit('error', new Error('old source error'));
-    app.finish(1);
-    //then
-    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
-  });
-  it('should_keep_successor_alive_when_completed_resource_emits_sdk_error_during_local_abort', async () => {
-    //given
-    const app = setup();
-    let index = 0;
-    vi.mocked(transcodeMp3).mockImplementation((_input, _path, signal) => {
-      const current = index++;
-      signal.addEventListener(
-        'abort',
-        () =>
-          app.player.emit(
-            'error',
-            Object.assign(new Error('closed resource'), { resource: app.resources[current] }),
-          ),
-        { once: true },
-      );
-      return app.processes[current]!;
+    it("should_wait_for_previous_cleanup_before_opening_successor_when_message_delete_is_pending", async () => {
+        //given
+        const app = setup();
+        const deleted = deferred<void>();
+
+        app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.finish(0);
+        await vi.waitFor(() =>
+            expect(app.messages[0]!.close).toHaveBeenCalled(),
+        );
+        //then
+        expect(app.snapshots.at(-1)?.state).toBe("transitioning");
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(app.connection.destroy).not.toHaveBeenCalled();
+        deleted.resolve();
+        await app.ready(1);
+        app.controller.abort(new SessionStop());
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
     });
-    const result = app.execute();
-    await app.ready(0);
-    //when
-    app.finish(0);
-    await app.ready(1);
-    app.finish(1);
-    //then
-    expect(await result).toMatchObject({ state: 'completed', cleanupComplete: true });
-    expect(joinVoiceChannel).toHaveBeenCalledOnce();
-    expect(app.messages.every((message) => message.close.mock.calls.length === 1)).toBe(true);
-  });
-  it('should_cancel_entire_queue_when_voice_permissions_change', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    //when
-    app.permissions.has.mockReturnValue(false);
-    app.client.emit(Events.ChannelUpdate, app.voice, app.voice);
-    //then
-    expect(await result).toMatchObject({
-      state: 'failed',
-      cleanupComplete: true,
-      error: { code: 'VOICE_ACCESS_REVOKED' },
+    it("should_fail_without_opening_successor_when_previous_cleanup_is_incomplete", async () => {
+        //given
+        const app = setup();
+
+        app.messages[0]!.close.mockRejectedValueOnce(
+            new Error("private cleanup failure"),
+        );
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.finish(0);
+        //then
+        expect(await result).toMatchObject({
+            state: "failed",
+            cleanupComplete: false,
+            error: { code: "CLEANUP_INCOMPLETE" },
+            positionMs: 0,
+        });
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
     });
-    expect(source.open).toHaveBeenCalledOnce();
-    expect(app.client.eventNames()).toEqual([]);
-  });
-  it('should_close_late_source_when_stopped_during_audio_open', async () => {
-    //given
-    const app = setup();
-    const opened = deferred<PassThrough>();
-    source.open.mockReturnValueOnce(opened.promise);
-    const result = app.execute();
-    await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
-    app.connection.move(VoiceConnectionStatus.Ready);
-    await vi.waitFor(() => expect(source.open).toHaveBeenCalled());
-    //when
-    app.controller.abort(new SessionStop());
-    opened.resolve(app.inputs[0]!);
-    //then
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-    expect(app.inputs[0]!.destroyed).toBe(true);
-    expect(app.player.play).not.toHaveBeenCalled();
-    expect(app.connection.destroy).toHaveBeenCalledOnce();
-  });
-  it('should_release_late_attribution_without_connecting_when_cancelled_during_publication', async () => {
-    //given
-    const app = setup();
-    const published = deferred<NonNullable<(typeof app.messages)[0]>>();
-    vi.mocked(publishAttribution).mockReturnValueOnce(
-      published.promise as Promise<NonNullable<(typeof app.messages)[0]>>,
-    );
-    const result = app.execute();
-    await vi.waitFor(() => expect(publishAttribution).toHaveBeenCalled());
-    //when
-    app.controller.abort(new SessionStop());
-    published.resolve(app.messages[0]!);
-    //then
-    expect(await result).toMatchObject({ state: 'stopped', cleanupComplete: true });
-    expect(app.messages[0]!.close).toHaveBeenCalledOnce();
-    expect(joinVoiceChannel).not.toHaveBeenCalled();
-  });
-  it('should_fail_without_reconnect_when_connection_breaks_between_items', async () => {
-    //given
-    const app = setup();
-    const result = app.execute();
-    await app.ready(0);
-    const deleted = deferred<void>();
-    app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
-    app.finish(0);
-    await vi.waitFor(() => expect(app.messages[0]!.close).toHaveBeenCalled());
-    //when
-    app.connection.move(VoiceConnectionStatus.Disconnected);
-    deleted.resolve();
-    //then
-    expect(await result).toMatchObject({ state: 'failed', cleanupComplete: true });
-    expect(source.open).toHaveBeenCalledOnce();
-    expect(joinVoiceChannel).toHaveBeenCalledOnce();
-  });
+    it("should_keep_unplayed_successor_position_zero_when_fresh_text_check_denies_it", async () => {
+        //given
+        const app = setup(3);
+        const result = app.execute();
+
+        await app.ready(0);
+        vi.mocked(prepareSessionChannels).mockRejectedValueOnce(
+            new MusicPilotFailure("text channel permissions"),
+        );
+        //when
+        app.finish(0);
+        const final = await result;
+
+        //then
+        expect(final).toMatchObject({
+            state: "failed",
+            positionMs: 0,
+            cleanupComplete: true,
+            error: { code: "TEXT_ACCESS_REVOKED" },
+        });
+        expect(final.history[0]?.positionMs).toBe(190_000);
+        expect(final.upcoming).toHaveLength(1);
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(publishAttribution).toHaveBeenCalledOnce();
+    });
+    it("should_stop_and_release_current_item_when_parent_cancels_second_playback", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        app.finish(0);
+        await app.ready(1);
+        app.resources[1]!.playbackDuration = 3_000;
+        //when
+        app.controller.abort(new SessionStop());
+        //then
+        expect(await result).toMatchObject({
+            state: "stopped",
+            positionMs: 3_000,
+            cleanupComplete: true,
+            upcoming: [],
+        });
+        expect(app.messages[1]!.close).toHaveBeenCalledOnce();
+        expect(app.processes[1]!.close).toHaveBeenCalledOnce();
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_ignore_detached_resource_errors_when_second_item_is_playing", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        app.finish(0);
+        await app.ready(1);
+        //when
+        app.player.emit(
+            "error",
+            Object.assign(new Error("old SDK error"), {
+                resource: app.resources[0],
+            }),
+        );
+        app.inputs[0]!.emit("error", new Error("old source error"));
+        app.finish(1);
+        //then
+        expect(await result).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+    });
+    it("should_keep_successor_alive_when_completed_resource_emits_sdk_error_during_local_abort", async () => {
+        //given
+        const app = setup();
+        let index = 0;
+
+        vi.mocked(transcodeMp3).mockImplementation((_input, _path, signal) => {
+            const current = index++;
+
+            signal.addEventListener(
+                "abort",
+                () =>
+                    app.player.emit(
+                        "error",
+                        Object.assign(new Error("closed resource"), {
+                            resource: app.resources[current],
+                        }),
+                    ),
+                { once: true },
+            );
+
+            return app.processes[current]!;
+        });
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.finish(0);
+        await app.ready(1);
+        app.finish(1);
+        //then
+        expect(await result).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+        expect(
+            app.messages.every(
+                (message) => message.close.mock.calls.length === 1,
+            ),
+        ).toBe(true);
+    });
+    it("should_cancel_entire_queue_when_voice_permissions_change", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.permissions.has.mockReturnValue(false);
+        app.client.emit(Events.ChannelUpdate, app.voice, app.voice);
+        //then
+        expect(await result).toMatchObject({
+            state: "failed",
+            cleanupComplete: true,
+            error: { code: "VOICE_ACCESS_REVOKED" },
+        });
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(app.client.eventNames()).toEqual([]);
+    });
+    it("should_close_late_source_when_stopped_during_audio_open", async () => {
+        //given
+        const app = setup();
+        const opened = deferred<PassThrough>();
+
+        source.open.mockReturnValueOnce(opened.promise);
+        const result = app.execute();
+
+        await vi.waitFor(() => expect(joinVoiceChannel).toHaveBeenCalledOnce());
+        app.connection.move(VoiceConnectionStatus.Ready);
+        await vi.waitFor(() => expect(source.open).toHaveBeenCalled());
+        //when
+        app.controller.abort(new SessionStop());
+        opened.resolve(app.inputs[0]!);
+        //then
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
+        expect(app.inputs[0]!.destroyed).toBe(true);
+        expect(app.player.play).not.toHaveBeenCalled();
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_release_late_attribution_without_connecting_when_cancelled_during_publication", async () => {
+        //given
+        const app = setup();
+        const published = deferred<NonNullable<(typeof app.messages)[0]>>();
+
+        vi.mocked(publishAttribution).mockReturnValueOnce(
+            published.promise as Promise<NonNullable<(typeof app.messages)[0]>>,
+        );
+        const result = app.execute();
+
+        await vi.waitFor(() => expect(publishAttribution).toHaveBeenCalled());
+        //when
+        app.controller.abort(new SessionStop());
+        published.resolve(app.messages[0]!);
+        //then
+        expect(await result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
+        expect(app.messages[0]!.close).toHaveBeenCalledOnce();
+        expect(joinVoiceChannel).not.toHaveBeenCalled();
+    });
+    it("should_fail_without_reconnect_when_connection_breaks_between_items", async () => {
+        //given
+        const app = setup();
+        const result = app.execute();
+
+        await app.ready(0);
+        const deleted = deferred<void>();
+
+        app.messages[0]!.close.mockReturnValueOnce(deleted.promise);
+        app.finish(0);
+        await vi.waitFor(() =>
+            expect(app.messages[0]!.close).toHaveBeenCalled(),
+        );
+        //when
+        app.connection.move(VoiceConnectionStatus.Disconnected);
+        deleted.resolve();
+        //then
+        expect(await result).toMatchObject({
+            state: "failed",
+            cleanupComplete: true,
+        });
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+    });
 });

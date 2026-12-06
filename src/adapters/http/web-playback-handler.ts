@@ -1,312 +1,538 @@
-import { requestTrace } from '../diagnostics/http-diagnostics.js';
-import type { DiagnosticTrace } from '../diagnostics/diagnostic-log.js';
-import type { ChangeQueue } from '../../core/use-case/change-queue.js';
-import type { QueueAction } from '../../core/port/queue-commands-port.js';
-import { PlaybackPayloadFailure } from './playback-streams.js';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
+import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import type { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
+import type { QueueAction } from "@discordmusic/core/port/queue-commands-port.js";
+import { PlaybackPayloadFailure } from "@discordmusic/adapters/http/playback-streams.js";
 import type {
-  StartPlayback,
-  StopPlayback,
-  ReadPlayback,
-  SetPlaybackPaused,
-} from '../../core/use-case/control-playback.js';
-import type { SessionRejectionCode, SessionTrack } from '../../core/model/playback-session.js';
-import type { WebSession } from '../auth/web-sessions.js';
-import { isDiscordId } from '../discord/discord-id.js';
-import { AuthFailure } from '../auth/auth-types.js';
-import { playbackBody } from './playback-json.js';
-import { PlaybackStreams, publicSnapshot } from './playback-streams.js';
-import type { PlaybackStreamOptions } from './playback-streams.js';
+    ReadPlayback,
+    SetPlaybackPaused,
+    StartPlayback,
+    StopPlayback,
+} from "@discordmusic/core/use-case/control-playback.js";
+import type {
+    SessionRejectionCode,
+    SessionTrack,
+} from "@discordmusic/core/model/playback-session.js";
+import type { WebSession } from "@discordmusic/adapters/auth/web-sessions.js";
+import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
+import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
+import { playbackBody } from "@discordmusic/adapters/http/playback-json.js";
+import {
+    PlaybackStreams,
+    publicSnapshot,
+} from "@discordmusic/adapters/http/playback-streams.js";
+import type { PlaybackStreamOptions } from "@discordmusic/adapters/http/playback-streams.js";
 
 export interface WebPlaybackOptions extends PlaybackStreamOptions {
-  readonly track: SessionTrack;
-  readonly commands: (
-    signal: AbortSignal,
-    assertCurrent: () => void,
-    trace?: DiagnosticTrace,
-  ) => {
-    readonly start: Pick<StartPlayback, 'execute'>;
-    readonly stop: Pick<StopPlayback, 'execute'>;
-    readonly read: Pick<ReadPlayback, 'execute'>;
-    readonly pause: Pick<SetPlaybackPaused, 'execute'>;
-    readonly queue: Pick<ChangeQueue, 'execute'>;
-  };
-  readonly now?: () => number;
-  readonly userLimit?: number;
-  readonly guildLimit?: number;
+    readonly track: SessionTrack;
+    readonly commands: (
+        signal: AbortSignal,
+        assertCurrent: () => void,
+        trace?: DiagnosticTrace,
+    ) => {
+        readonly start: Pick<StartPlayback, "execute">;
+        readonly stop: Pick<StopPlayback, "execute">;
+        readonly read: Pick<ReadPlayback, "execute">;
+        readonly pause: Pick<SetPlaybackPaused, "execute">;
+        readonly queue: Pick<ChangeQueue, "execute">;
+    };
+    readonly now?: () => number;
+    readonly userLimit?: number;
+    readonly guildLimit?: number;
 }
 export interface PlaybackHttpContext {
-  readonly session: WebSession;
-  readonly signal: AbortSignal;
-  readonly assertCurrent: () => void;
-  readonly assertMutation: () => void;
-  readonly invoke: <T>(job: (signal: AbortSignal) => Promise<T>, parent: AbortSignal) => Promise<T>;
+    readonly session: WebSession;
+    readonly signal: AbortSignal;
+    readonly assertCurrent: () => void;
+    readonly assertMutation: () => void;
+    readonly invoke: <T>(
+        job: (signal: AbortSignal) => Promise<T>,
+        parent: AbortSignal,
+    ) => Promise<T>;
 }
 export const playbackPath = (path: string) =>
-  path === '/api/catalog' ||
-  /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
-    path,
-  );
+    path === "/api/catalog" ||
+    /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
+        path,
+    );
 const uuid = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        value,
+    );
 const statusFor = (code: SessionRejectionCode): number => {
-  if (['INVALID_REQUEST', 'TRACK_NOT_ALLOWED', 'INVALID_CHANNEL'].includes(code)) return 400;
-  if (code === 'GUILD_UNAVAILABLE') return 404;
-  if (['FORBIDDEN', 'NOT_IN_VOICE_CHANNEL', 'BOT_PERMISSIONS'].includes(code)) return 403;
-  if (
-    [
-      'STALE_QUEUE',
-      'STALE_ITEM',
-      'QUEUE_FULL',
-      'NO_NEXT_TRACK',
-      'NO_PREVIOUS_TRACK',
-      'PLAYBACK_BUSY',
-      'STALE_SESSION',
-      'REQUEST_CONFLICT',
-      'CLEANUP_INCOMPLETE',
-      'STALE_CONTROL',
-      'PLAYBACK_NOT_READY',
-    ].includes(code)
-  )
-    return 409;
-  return 503;
+    if (
+        ["INVALID_REQUEST", "TRACK_NOT_ALLOWED", "INVALID_CHANNEL"].includes(
+            code,
+        )
+    ) {
+        return 400;
+    }
+
+    if (code === "GUILD_UNAVAILABLE") {
+        return 404;
+    }
+
+    if (
+        ["FORBIDDEN", "NOT_IN_VOICE_CHANNEL", "BOT_PERMISSIONS"].includes(code)
+    ) {
+        return 403;
+    }
+
+    if (
+        [
+            "STALE_QUEUE",
+            "STALE_ITEM",
+            "QUEUE_FULL",
+            "NO_NEXT_TRACK",
+            "NO_PREVIOUS_TRACK",
+            "PLAYBACK_BUSY",
+            "STALE_SESSION",
+            "REQUEST_CONFLICT",
+            "CLEANUP_INCOMPLETE",
+            "STALE_CONTROL",
+            "PLAYBACK_NOT_READY",
+        ].includes(code)
+    ) {
+        return 409;
+    }
+
+    return 503;
 };
+
 class PlaybackFailure extends Error {
-  constructor(
-    readonly code: string,
-    readonly status: number,
-  ) {
-    super(code);
-  }
+    constructor(
+        readonly code: string,
+        readonly status: number,
+    ) {
+        super(code);
+    }
 }
 export class WebPlaybackRoutes {
-  private readonly streams: PlaybackStreams | undefined;
-  private readonly limits = new Map<string, { until: number; count: number }>();
-  constructor(private readonly options?: WebPlaybackOptions) {
-    this.streams = options ? new PlaybackStreams(options) : undefined;
-  }
-  revoke(sessionKey: string) {
-    this.streams?.revoke(sessionKey);
-  }
-  close() {
-    this.streams?.close();
-    this.limits.clear();
-  }
-  private charge(actorId: string, guildId: string) {
-    const now = (this.options?.now ?? Date.now)();
-    for (const [key, value] of this.limits) if (value.until <= now) this.limits.delete(key);
-    const pairs = [
-      [`user:${actorId}`, this.options?.userLimit ?? 12],
-      [`guild:${guildId}`, this.options?.guildLimit ?? 30],
-    ] as const;
-    if (pairs.some(([key, limit]) => (this.limits.get(key)?.count ?? 0) >= limit))
-      throw new PlaybackFailure('RATE_LIMITED', 429);
-    if (this.limits.size + pairs.filter(([key]) => !this.limits.has(key)).length > 2000)
-      throw new PlaybackFailure('COMMAND_CAPACITY', 503);
-    for (const [key] of pairs) {
-      const value = this.limits.get(key) ?? { until: now + 60_000, count: 0 };
-      value.count++;
-      this.limits.set(key, value);
+    private readonly streams: PlaybackStreams | undefined;
+    private readonly limits = new Map<
+        string,
+        { until: number; count: number }
+    >();
+    constructor(private readonly options?: WebPlaybackOptions) {
+        this.streams = options ? new PlaybackStreams(options) : undefined;
     }
-  }
-  async route(
-    request: IncomingMessage,
-    response: ServerResponse,
-    path: string,
-    context: PlaybackHttpContext,
-  ): Promise<void> {
-    try {
-      await this.execute(request, response, path, context);
-    } catch (cause: unknown) {
-      if (!(cause instanceof PlaybackFailure) && !(cause instanceof PlaybackPayloadFailure))
-        throw cause;
-      if (response.destroyed || response.writableEnded) return;
-      if (cause.status === 429) response.setHeader('Retry-After', '60');
-      response.writeHead(cause.status, { 'Content-Type': 'application/json; charset=utf-8' }).end(
-        JSON.stringify({
-          error: { code: cause.code, message: 'Playback request could not be completed.' },
-        }),
-      );
+    revoke(sessionKey: string) {
+        this.streams?.revoke(sessionKey);
     }
-  }
-  private async execute(
-    request: IncomingMessage,
-    response: ServerResponse,
-    path: string,
-    context: PlaybackHttpContext,
-  ) {
-    if (!this.options || !this.streams) throw new PlaybackFailure('PLAYBACK_UNAVAILABLE', 503);
-    const match = path.match(
-      /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume|next|previous|queue\/items)(?:\/([^/]+)(?:\/(move))?)?)?$/,
-    );
-    const action =
-      match?.[4] === 'queue/items' ? (match[6] ? 'move' : match[5] ? 'remove' : 'add') : match?.[4];
-    if (match?.[5] && match[4] !== 'queue/items') throw new PlaybackFailure('INVALID_REQUEST', 400);
-    const method =
-      action === 'remove' ? 'DELETE' : action ? 'POST' : match && !match[2] ? 'GET, POST' : 'GET';
-    if (!method.split(', ').includes(request.method ?? '')) {
-      response.writeHead(405, { Allow: method }).end();
-      return;
+    close() {
+        this.streams?.close();
+        this.limits.clear();
     }
-    const send = (status: number, body: unknown) => {
-      context.assertCurrent();
-      const payload = JSON.stringify(body);
-      if (Buffer.byteLength(payload, 'utf8') > 64 * 1024) throw new PlaybackPayloadFailure();
-      response
-        .writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-        .end(payload);
-    };
-    if (path === '/api/catalog') {
-      const { trackReference, title, artist, durationSeconds, attribution } = this.options.track;
-      send(200, { tracks: [{ trackReference, title, artist, durationSeconds, attribution }] });
-      return;
-    }
-    const guildId = match?.[1];
-    if (!isDiscordId(guildId ?? '')) throw new AuthFailure('INVALID_REQUEST', 400);
-    const actor = { actorId: context.session.user.id, guildId: guildId! };
-    const read = (signal: AbortSignal) =>
-      context.invoke(async (operation) => {
-        const result = await this.options!.commands(
-          operation,
-          context.assertCurrent,
-          requestTrace(request),
-        ).read.execute(actor);
-        context.assertCurrent();
-        if (result.status === 'rejected')
-          throw new PlaybackFailure(result.code, statusFor(result.code));
-        return result.snapshot;
-      }, signal);
-    if (request.method === 'GET') {
-      if (match?.[2]) {
-        if (!this.streams.hasCapacity(context.session.key))
-          throw new PlaybackFailure('SUBSCRIPTION_CAPACITY', 503);
-        await this.streams.open(request, response, guildId!, {
-          ...context,
-          read,
-          trace: requestTrace(request),
-        });
-      } else send(200, publicSnapshot(await read(context.signal)));
-      return;
-    }
-    context.assertMutation();
-    const body = await context.invoke(
-      (signal) => playbackBody(request, signal, action === 'stop'),
-      context.signal,
-    );
-    context.assertCurrent();
-    const exact = (keys: string[]) =>
-      Object.keys(body).length === keys.length && keys.every((key) => Object.hasOwn(body, key));
-    const version = (key: string) => Number.isSafeInteger(body[key]) && (body[key] as number) >= 0;
-    if (action) {
-      if (!uuid(match?.[3])) throw new AuthFailure('INVALID_REQUEST', 400);
-      if (action === 'stop') {
-        if (!exact([])) throw new AuthFailure('INVALID_REQUEST', 400);
-      } else if (action === 'pause' || action === 'resume') {
+    private charge(actorId: string, guildId: string) {
+        const now = (this.options?.now ?? Date.now)();
+
+        for (const [key, value] of this.limits) {
+            if (value.until <= now) {
+                this.limits.delete(key);
+            }
+        }
+
+        const pairs = [
+            [`user:${actorId}`, this.options?.userLimit ?? 12],
+            [`guild:${guildId}`, this.options?.guildLimit ?? 30],
+        ] as const;
+
         if (
-          !exact(['expectedControlVersion', 'currentItemId']) ||
-          !version('expectedControlVersion') ||
-          !uuid(body.currentItemId)
-        )
-          throw new AuthFailure('INVALID_REQUEST', 400);
-      } else {
-        const extra =
-          action === 'add'
-            ? ['trackReference']
-            : action === 'move'
-              ? ['beforeItemId']
-              : action === 'next' || action === 'previous'
-                ? ['currentItemId', 'expectedControlVersion']
-                : [];
+            pairs.some(
+                ([key, limit]) => (this.limits.get(key)?.count ?? 0) >= limit,
+            )
+        ) {
+            throw new PlaybackFailure("RATE_LIMITED", 429);
+        }
+
         if (
-          !exact(['requestId', 'expectedQueueVersion', ...extra]) ||
-          !uuid(body.requestId) ||
-          !version('expectedQueueVersion')
-        )
-          throw new AuthFailure('INVALID_REQUEST', 400);
-        if ((action === 'move' || action === 'remove') && !uuid(match?.[5]))
-          throw new AuthFailure('INVALID_REQUEST', 400);
-        if (action === 'add' && body.trackReference !== this.options.track.trackReference)
-          throw new AuthFailure('INVALID_REQUEST', 400);
-        if (action === 'move' && body.beforeItemId !== null && !uuid(body.beforeItemId))
-          throw new AuthFailure('INVALID_REQUEST', 400);
-        if (
-          (action === 'next' || action === 'previous') &&
-          (!uuid(body.currentItemId) || !version('expectedControlVersion'))
-        )
-          throw new AuthFailure('INVALID_REQUEST', 400);
-      }
-    } else if (
-      !exact(['requestId', 'voiceChannelId', 'trackReference']) ||
-      !uuid(body.requestId) ||
-      !isDiscordId(String(body.voiceChannelId ?? '')) ||
-      typeof body.voiceChannelId !== 'string' ||
-      body.trackReference !== this.options.track.trackReference
-    )
-      throw new AuthFailure('INVALID_REQUEST', 400);
-    this.charge(actor.actorId, actor.guildId);
-    await context.invoke(async (signal) => {
-      const commands = this.options!.commands(signal, context.assertCurrent, requestTrace(request));
-      const sessionId = match?.[3]?.toLowerCase();
-      if (action === 'pause' || action === 'resume') {
-        const result = await commands.pause.execute({
-          ...actor,
-          sessionId: sessionId!,
-          currentItemId: (body.currentItemId as string).toLowerCase(),
-          paused: action === 'pause',
-          expectedControlVersion: body.expectedControlVersion as number,
-        });
-        if (result.status === 'rejected')
-          throw new PlaybackFailure(result.code, statusFor(result.code));
-        send(200, { snapshot: publicSnapshot(result.snapshot) });
-      } else if (action === 'stop') {
-        const result = await commands.stop.execute({ ...actor, sessionId: sessionId! });
-        if (result.status === 'rejected')
-          throw new PlaybackFailure(result.code, statusFor(result.code));
-        send(result.status === 'accepted' ? 202 : 200, {
-          snapshot: publicSnapshot(result.snapshot),
-        });
-      } else if (action) {
-        let operation: QueueAction;
-        if (action === 'add') operation = { action, trackReference: body.trackReference as string };
-        else if (action === 'remove') operation = { action, itemId: match![5]!.toLowerCase() };
-        else if (action === 'move')
-          operation = {
-            action,
-            itemId: match![5]!.toLowerCase(),
-            beforeItemId:
-              body.beforeItemId === null ? null : (body.beforeItemId as string).toLowerCase(),
-          };
-        else
-          operation = {
-            action: action as 'next' | 'previous',
-            currentItemId: (body.currentItemId as string).toLowerCase(),
-            expectedControlVersion: body.expectedControlVersion as number,
-          };
-        const result = await commands.queue.execute({
-          ...actor,
-          ...operation,
-          sessionId: sessionId!,
-          requestId: (body.requestId as string).toLowerCase(),
-          expectedQueueVersion: body.expectedQueueVersion as number,
-        });
-        if (result.status === 'rejected')
-          throw new PlaybackFailure(result.code, statusFor(result.code));
-        send(
-          action === 'add' ? 201 : action === 'next' || action === 'previous' ? 202 : 200,
-          result.receipt,
+            this.limits.size +
+                pairs.filter(([key]) => !this.limits.has(key)).length >
+            2000
+        ) {
+            throw new PlaybackFailure("COMMAND_CAPACITY", 503);
+        }
+
+        for (const [key] of pairs) {
+            const value = this.limits.get(key) ?? {
+                until: now + 60_000,
+                count: 0,
+            };
+
+            value.count++;
+            this.limits.set(key, value);
+        }
+    }
+    async route(
+        request: IncomingMessage,
+        response: ServerResponse,
+        path: string,
+        context: PlaybackHttpContext,
+    ): Promise<void> {
+        try {
+            await this.execute(request, response, path, context);
+        } catch (cause: unknown) {
+            if (
+                !(cause instanceof PlaybackFailure) &&
+                !(cause instanceof PlaybackPayloadFailure)
+            ) {
+                throw cause;
+            }
+
+            if (response.destroyed || response.writableEnded) {
+                return;
+            }
+
+            if (cause.status === 429) {
+                response.setHeader("Retry-After", "60");
+            }
+
+            response
+                .writeHead(cause.status, {
+                    "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(
+                    JSON.stringify({
+                        error: {
+                            code: cause.code,
+                            message: "Playback request could not be completed.",
+                        },
+                    }),
+                );
+        }
+    }
+    private async execute(
+        request: IncomingMessage,
+        response: ServerResponse,
+        path: string,
+        context: PlaybackHttpContext,
+    ) {
+        if (!this.options || !this.streams) {
+            throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
+        }
+
+        const match = path.match(
+            /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume|next|previous|queue\/items)(?:\/([^/]+)(?:\/(move))?)?)?$/,
         );
-      } else {
-        const result = await commands.start.execute({
-          ...actor,
-          requestId: (body.requestId as string).toLowerCase(),
-          voiceChannelId: body.voiceChannelId as string,
-          trackReference: body.trackReference as string,
-        });
-        if (result.status === 'rejected')
-          throw new PlaybackFailure(result.code, statusFor(result.code));
-        send(202, { requestId: result.requestId, sessionId: result.sessionId });
-      }
-    }, context.signal);
-  }
+        const action =
+            match?.[4] === "queue/items"
+                ? match[6]
+                    ? "move"
+                    : match[5]
+                      ? "remove"
+                      : "add"
+                : match?.[4];
+
+        if (match?.[5] && match[4] !== "queue/items") {
+            throw new PlaybackFailure("INVALID_REQUEST", 400);
+        }
+
+        const method =
+            action === "remove"
+                ? "DELETE"
+                : action
+                  ? "POST"
+                  : match && !match[2]
+                    ? "GET, POST"
+                    : "GET";
+
+        if (!method.split(", ").includes(request.method ?? "")) {
+            response.writeHead(405, { Allow: method }).end();
+
+            return;
+        }
+
+        const send = (status: number, body: unknown) => {
+            context.assertCurrent();
+            const payload = JSON.stringify(body);
+
+            if (Buffer.byteLength(payload, "utf8") > 64 * 1024) {
+                throw new PlaybackPayloadFailure();
+            }
+
+            response
+                .writeHead(status, {
+                    "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(payload);
+        };
+
+        if (path === "/api/catalog") {
+            const {
+                trackReference,
+                title,
+                artist,
+                durationSeconds,
+                attribution,
+            } = this.options.track;
+
+            send(200, {
+                tracks: [
+                    {
+                        trackReference,
+                        title,
+                        artist,
+                        durationSeconds,
+                        attribution,
+                    },
+                ],
+            });
+
+            return;
+        }
+
+        const guildId = match?.[1];
+
+        if (!isDiscordId(guildId ?? "")) {
+            throw new AuthFailure("INVALID_REQUEST", 400);
+        }
+
+        const actor = { actorId: context.session.user.id, guildId: guildId! };
+        const read = (signal: AbortSignal) =>
+            context.invoke(async (operation) => {
+                const result = await this.options!.commands(
+                    operation,
+                    context.assertCurrent,
+                    requestTrace(request),
+                ).read.execute(actor);
+
+                context.assertCurrent();
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                return result.snapshot;
+            }, signal);
+
+        if (request.method === "GET") {
+            if (match?.[2]) {
+                if (!this.streams.hasCapacity(context.session.key)) {
+                    throw new PlaybackFailure("SUBSCRIPTION_CAPACITY", 503);
+                }
+
+                await this.streams.open(request, response, guildId!, {
+                    ...context,
+                    read,
+                    trace: requestTrace(request),
+                });
+            } else {
+                send(200, publicSnapshot(await read(context.signal)));
+            }
+
+            return;
+        }
+
+        context.assertMutation();
+        const body = await context.invoke(
+            (signal) => playbackBody(request, signal, action === "stop"),
+            context.signal,
+        );
+
+        context.assertCurrent();
+        const exact = (keys: string[]) =>
+            Object.keys(body).length === keys.length &&
+            keys.every((key) => Object.hasOwn(body, key));
+        const version = (key: string) =>
+            Number.isSafeInteger(body[key]) && (body[key] as number) >= 0;
+
+        if (action) {
+            if (!uuid(match?.[3])) {
+                throw new AuthFailure("INVALID_REQUEST", 400);
+            }
+
+            if (action === "stop") {
+                if (!exact([])) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+            } else if (action === "pause" || action === "resume") {
+                if (
+                    !exact(["expectedControlVersion", "currentItemId"]) ||
+                    !version("expectedControlVersion") ||
+                    !uuid(body.currentItemId)
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+            } else {
+                const extra =
+                    action === "add"
+                        ? ["trackReference"]
+                        : action === "move"
+                          ? ["beforeItemId"]
+                          : action === "next" || action === "previous"
+                            ? ["currentItemId", "expectedControlVersion"]
+                            : [];
+
+                if (
+                    !exact(["requestId", "expectedQueueVersion", ...extra]) ||
+                    !uuid(body.requestId) ||
+                    !version("expectedQueueVersion")
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+
+                if (
+                    (action === "move" || action === "remove") &&
+                    !uuid(match?.[5])
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+
+                if (
+                    action === "add" &&
+                    body.trackReference !== this.options.track.trackReference
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+
+                if (
+                    action === "move" &&
+                    body.beforeItemId !== null &&
+                    !uuid(body.beforeItemId)
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+
+                if (
+                    (action === "next" || action === "previous") &&
+                    (!uuid(body.currentItemId) ||
+                        !version("expectedControlVersion"))
+                ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+            }
+        } else if (
+            !exact(["requestId", "voiceChannelId", "trackReference"]) ||
+            !uuid(body.requestId) ||
+            !isDiscordId(String(body.voiceChannelId ?? "")) ||
+            typeof body.voiceChannelId !== "string" ||
+            body.trackReference !== this.options.track.trackReference
+        ) {
+            throw new AuthFailure("INVALID_REQUEST", 400);
+        }
+
+        this.charge(actor.actorId, actor.guildId);
+        await context.invoke(async (signal) => {
+            const commands = this.options!.commands(
+                signal,
+                context.assertCurrent,
+                requestTrace(request),
+            );
+            const sessionId = match?.[3]?.toLowerCase();
+
+            if (action === "pause" || action === "resume") {
+                const result = await commands.pause.execute({
+                    ...actor,
+                    sessionId: sessionId!,
+                    currentItemId: (body.currentItemId as string).toLowerCase(),
+                    paused: action === "pause",
+                    expectedControlVersion:
+                        body.expectedControlVersion as number,
+                });
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                send(200, { snapshot: publicSnapshot(result.snapshot) });
+            } else if (action === "stop") {
+                const result = await commands.stop.execute({
+                    ...actor,
+                    sessionId: sessionId!,
+                });
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                send(result.status === "accepted" ? 202 : 200, {
+                    snapshot: publicSnapshot(result.snapshot),
+                });
+            } else if (action) {
+                let operation: QueueAction;
+
+                if (action === "add") {
+                    operation = {
+                        action,
+                        trackReference: body.trackReference as string,
+                    };
+                } else if (action === "remove") {
+                    operation = { action, itemId: match![5]!.toLowerCase() };
+                } else if (action === "move") {
+                    operation = {
+                        action,
+                        itemId: match![5]!.toLowerCase(),
+                        beforeItemId:
+                            body.beforeItemId === null
+                                ? null
+                                : (body.beforeItemId as string).toLowerCase(),
+                    };
+                } else {
+                    operation = {
+                        action: action as "next" | "previous",
+                        currentItemId: (
+                            body.currentItemId as string
+                        ).toLowerCase(),
+                        expectedControlVersion:
+                            body.expectedControlVersion as number,
+                    };
+                }
+
+                const result = await commands.queue.execute({
+                    ...actor,
+                    ...operation,
+                    sessionId: sessionId!,
+                    requestId: (body.requestId as string).toLowerCase(),
+                    expectedQueueVersion: body.expectedQueueVersion as number,
+                });
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                send(
+                    action === "add"
+                        ? 201
+                        : action === "next" || action === "previous"
+                          ? 202
+                          : 200,
+                    result.receipt,
+                );
+            } else {
+                const result = await commands.start.execute({
+                    ...actor,
+                    requestId: (body.requestId as string).toLowerCase(),
+                    voiceChannelId: body.voiceChannelId as string,
+                    trackReference: body.trackReference as string,
+                });
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                send(202, {
+                    requestId: result.requestId,
+                    sessionId: result.sessionId,
+                });
+            }
+        }, context.signal);
+    }
 }
