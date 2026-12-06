@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
+import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
 import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
 import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
@@ -27,6 +29,10 @@ import type { PlaybackStreamOptions } from "@discordmusic/adapters/http/playback
 
 export interface WebPlaybackOptions extends PlaybackStreamOptions {
     readonly track: SessionTrack;
+    readonly playlistPreview?: (
+        url: string,
+        signal: AbortSignal,
+    ) => Promise<PlaylistPreview>;
     readonly commands: (
         signal: AbortSignal,
         assertCurrent: () => void,
@@ -54,6 +60,7 @@ export interface PlaybackHttpContext {
 }
 export const playbackPath = (path: string) =>
     path === "/api/catalog" ||
+    /^\/api\/guilds\/[^/]+\/playback\/playlist-preview$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
         path,
     );
@@ -111,6 +118,11 @@ class PlaybackFailure extends Error {
     }
 }
 export class WebPlaybackRoutes {
+    private readonly previewRunning = new Set<string>();
+    private readonly previewLimits = new Map<
+        string,
+        { until: number; count: number }
+    >();
     private readonly streams: PlaybackStreams | undefined;
     private readonly limits = new Map<
         string,
@@ -125,45 +137,47 @@ export class WebPlaybackRoutes {
     close() {
         this.streams?.close();
         this.limits.clear();
+        this.previewLimits.clear();
     }
-    private charge(actorId: string, guildId: string) {
+    private charge(actorId: string, guildId: string, preview = false) {
         const now = (this.options?.now ?? Date.now)();
+        const limits = preview ? this.previewLimits : this.limits;
 
-        for (const [key, value] of this.limits) {
+        for (const [key, value] of limits) {
             if (value.until <= now) {
-                this.limits.delete(key);
+                limits.delete(key);
             }
         }
 
         const pairs = [
-            [`user:${actorId}`, this.options?.userLimit ?? 12],
-            [`guild:${guildId}`, this.options?.guildLimit ?? 30],
+            [`user:${actorId}`, preview ? 4 : (this.options?.userLimit ?? 12)],
+            [
+                `guild:${guildId}`,
+                preview ? 10 : (this.options?.guildLimit ?? 30),
+            ],
         ] as const;
 
         if (
-            pairs.some(
-                ([key, limit]) => (this.limits.get(key)?.count ?? 0) >= limit,
-            )
+            pairs.some(([key, limit]) => (limits.get(key)?.count ?? 0) >= limit)
         ) {
             throw new PlaybackFailure("RATE_LIMITED", 429);
         }
 
         if (
-            this.limits.size +
-                pairs.filter(([key]) => !this.limits.has(key)).length >
+            limits.size + pairs.filter(([key]) => !limits.has(key)).length >
             2000
         ) {
             throw new PlaybackFailure("COMMAND_CAPACITY", 503);
         }
 
         for (const [key] of pairs) {
-            const value = this.limits.get(key) ?? {
+            const value = limits.get(key) ?? {
                 until: now + 60_000,
                 count: 0,
             };
 
             value.count++;
-            this.limits.set(key, value);
+            limits.set(key, value);
         }
     }
     async route(
@@ -204,6 +218,107 @@ export class WebPlaybackRoutes {
                 );
         }
     }
+    private async preview(
+        request: IncomingMessage,
+        response: ServerResponse,
+        guildId: string,
+        context: PlaybackHttpContext,
+    ) {
+        if (request.method !== "POST") {
+            response.writeHead(405, { Allow: "POST" }).end();
+
+            return;
+        }
+
+        context.assertMutation();
+
+        if (!isDiscordId(guildId)) {
+            throw new PlaybackFailure("INVALID_REQUEST", 400);
+        }
+
+        const result = await context.invoke(async (signal) => {
+            const body = await playbackBody(request, signal);
+
+            context.assertCurrent();
+
+            if (
+                Object.keys(body).length !== 1 ||
+                typeof body.url !== "string" ||
+                !body.url.trim() ||
+                body.url.length > 2048
+            ) {
+                throw new PlaybackFailure("INVALID_REQUEST", 400);
+            }
+
+            if (!this.options?.playlistPreview) {
+                throw new PlaybackFailure("PLAYLIST_PREVIEW_UNAVAILABLE", 503);
+            }
+
+            const actorId = context.session.user.id;
+
+            this.charge(actorId, guildId, true);
+
+            if (
+                this.previewRunning.has(actorId) ||
+                this.previewRunning.size >= 4
+            ) {
+                throw new PlaybackFailure("PLAYLIST_PREVIEW_BUSY", 429);
+            }
+
+            this.previewRunning.add(actorId);
+            const authorize = async () => {
+                const access = await this.options!.commands(
+                    signal,
+                    context.assertCurrent,
+                ).read.execute({ actorId, guildId });
+
+                context.assertCurrent();
+                signal.throwIfAborted();
+
+                if (access.status === "rejected") {
+                    throw new PlaybackFailure(
+                        access.code,
+                        statusFor(access.code),
+                    );
+                }
+            };
+
+            try {
+                await authorize();
+                const payload = await this.options.playlistPreview(
+                    body.url.trim(),
+                    signal,
+                );
+
+                await authorize();
+
+                return payload;
+            } catch (cause: unknown) {
+                if (cause instanceof PlaylistProbeFailure) {
+                    const invalid = [
+                        "INVALID_PLAYLIST_URL",
+                        "YOUTUBE_RADIO_NOT_SUPPORTED",
+                    ].includes(cause.code);
+
+                    throw new PlaybackFailure(
+                        invalid ? cause.code : "PLAYLIST_SOURCE_UNAVAILABLE",
+                        invalid ? 400 : 503,
+                    );
+                }
+
+                throw cause;
+            } finally {
+                this.previewRunning.delete(actorId);
+            }
+        }, context.signal);
+
+        context.assertCurrent();
+        response
+            .writeHead(200, {
+                "Content-Type": "application/json; charset=utf-8",
+            })
+            .end(JSON.stringify(result));
+    }
     private async execute(
         request: IncomingMessage,
         response: ServerResponse,
@@ -212,6 +327,16 @@ export class WebPlaybackRoutes {
     ) {
         if (!this.options || !this.streams) {
             throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
+        }
+
+        const preview = path.match(
+            /^\/api\/guilds\/([^/]+)\/playback\/playlist-preview$/,
+        );
+
+        if (preview) {
+            await this.preview(request, response, preview[1]!, context);
+
+            return;
         }
 
         const match = path.match(

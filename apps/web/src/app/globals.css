@@ -238,6 +238,55 @@ main:has(.playback-card) {
     border-left: 1px solid #ffffff15;
     padding-left: 24px;
 }
+.playlist-preview {
+    border-top: 1px solid #ffffff15;
+    margin-top: 28px;
+    padding-top: 20px;
+    min-width: 0;
+}
+.playlist-preview form {
+    display: grid;
+    gap: 10px;
+}
+.playlist-preview input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid #ffffff30;
+    border-radius: 8px;
+    background: #14241a;
+    color: inherit;
+    font: inherit;
+}
+.playlist-preview input:focus-visible {
+    outline: 2px solid #b9f2b7;
+    outline-offset: 3px;
+}
+.playlist-preview-actions {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.playlist-preview-items {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: 12px;
+}
+.playlist-preview-items li {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid #ffffff15;
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+}
+.playlist-preview-title {
+    font-weight: 600;
+    min-width: 0;
+}
 .visualization {
     min-width: 0;
     margin: 0 0 24px;

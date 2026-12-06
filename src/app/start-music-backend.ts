@@ -36,6 +36,7 @@ import { BackendFailure } from "@discordmusic/app/backend-failure.js";
 import type { BackendConfig } from "@discordmusic/app/backend-config.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createVoiceSmokeClient } from "@discordmusic/app/run-voice-smoke.js";
+import { readPlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 
 export interface BackendDependencies {
     readonly signal?: AbortSignal;
@@ -241,6 +242,19 @@ export async function startMusicBackend(
                       : {}),
                   playback: {
                       track: sessionTrack,
+                      ...(config.youtubeApiKey
+                          ? {
+                                playlistPreview: (
+                                    url: string,
+                                    signal: AbortSignal,
+                                ) =>
+                                    readPlaylistPreview(
+                                        url,
+                                        config.youtubeApiKey!,
+                                        signal,
+                                    ),
+                            }
+                          : {}),
                       position: (guildId) => sessions.position(guildId),
                       visualization: (guildId) =>
                           sessions.visualization(guildId),

@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
+import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playback-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import type { OAuthProvider } from "@discordmusic/adapters/auth/auth-types.js";
 import { sessionRequest as request, sessionTrack } from "./session-fixture.js";
@@ -86,7 +87,10 @@ export async function createBrowserOAuth(publicOrigin: string) {
     };
     const reset = (
         track = sessionTrack,
-        options: { visualization?: boolean } = {},
+        options: {
+            visualization?: boolean;
+            playlistPreview?: WebPlaybackOptions["playlistPreview"];
+        } = {},
     ) => {
         clearInterval(visualClock);
         void routes?.close();
@@ -170,7 +174,12 @@ export async function createBrowserOAuth(publicOrigin: string) {
                 secureCookies: false,
             },
             provider,
-            playback: playback.options,
+            playback: {
+                ...playback.options,
+                ...(options.playlistPreview
+                    ? { playlistPreview: options.playlistPreview }
+                    : {}),
+            },
             configuredGuildIds: [request.guildId],
             store: new WebSessions({
                 now: () => Date.now() + controls.clockOffset,

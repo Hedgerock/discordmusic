@@ -22,3 +22,8 @@
 | ADR-0015 | [Коррелированная диагностика запуска и HTTP/SSE](records/ADR-0015-correlated-playback-diagnostics.md)         |
 | ADR-0016 | [Воспроизводимые профили графики и аудиотракта](records/ADR-0016-reproducible-player-profiles.md)             |
 | ADR-0017 | [Единый стиль кода и проектные импорты](records/ADR-0017-code-style-and-source-aliases.md)                    |
+| ADR-0018 | [Границы первого релиза](records/ADR-0018-link-playlist-release-scope.md)                                     |
+| ADR-0019 | [Прогон источников плейлиста](records/ADR-0019-cross-catalog-source-probe.md)                                 |
+| ADR-0020 | [Оценка метаданных записи](records/ADR-0020-recording-metadata-assessment.md)                                 |
+| ADR-0021 | [Полный цикл контрольного плейлиста](records/ADR-0021-approved-playlist-audio-pilot.md)                       |
+| ADR-0022 | [Предпросмотр плейлиста в веб-плеере](records/ADR-0022-web-playlist-preview.md)                               |

@@ -12,6 +12,7 @@ export interface BackendConfig {
     readonly guilds: readonly GuildPlaybackConfig[];
     readonly ffmpegPath: string;
     readonly apiKey?: string;
+    readonly youtubeApiKey?: string;
     readonly port: number;
     readonly auth?: WebAuthConfig;
     readonly diagnostics?: boolean;
@@ -52,6 +53,7 @@ export function readBackendConfig(
     }
 
     const apiKey = environment.AUDIUS_API_KEY?.trim();
+    const youtubeApiKey = environment.YOUTUBE_API_KEY?.trim();
     const auth = readWebAuthConfig(environment);
     const diagnostics = environment.MUSIC_DIAGNOSTICS?.trim();
 
@@ -67,6 +69,7 @@ export function readBackendConfig(
         ffmpegPath,
         port: Number(portText),
         ...(apiKey ? { apiKey } : {}),
+        ...(youtubeApiKey ? { youtubeApiKey } : {}),
         ...(auth ? { auth } : {}),
         ...(diagnostics === "1" ? { diagnostics: true } : {}),
     };

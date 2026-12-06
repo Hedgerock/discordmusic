@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import QueuePanel from "@discordmusic/web/app/queue-panel";
+import PlaylistPreviewPanel from "@discordmusic/web/app/playlist-preview-panel";
 import VisualizationPanel from "@discordmusic/web/app/visualization-panel";
 import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
 import type { BrowserSession } from "@discordmusic/web/lib/auth";
@@ -831,6 +832,12 @@ export default function PlaybackPanel({
                     {message}
                 </p>
             )}
+            <PlaylistPreviewPanel
+                key={`${guildId}:${channelId}:${session.csrfToken}`}
+                guildId={guildId}
+                csrfToken={session.csrfToken}
+                onAuthRequired={onAuthRequired}
+            />
         </section>
     );
 }

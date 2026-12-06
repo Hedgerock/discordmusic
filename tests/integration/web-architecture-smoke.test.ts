@@ -28,6 +28,8 @@ import { browserRendererProbe } from "../support/renderer-probe.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../support/browser-oauth.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
+import { deferred } from "../support/session-fixture.js";
+import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import {
     browserDirectory,
     browserJavaScript,
@@ -232,14 +234,172 @@ describe("production web page through the actual HTTP adapter", () => {
             /private|csrf|Cookie|Approved title/,
         );
     }, 25000);
+    it("should_render_order_unavailability_and_long_titles_when_playlist_preview_completes", async () => {
+        //given
+        const title = "VeryLongArtistAndTrackName".repeat(16);
+        const plan: PlaylistPreview = {
+            schema: 1,
+            provider: "youtube",
+            playlistId: "PLKoUDBO0HxQM",
+            limit: 5,
+            hasMore: true,
+            items: [
+                {
+                    position: 0,
+                    videoId: "jE0zl_cQnQY",
+                    title,
+                    status: "admitted",
+                    trackReference: "audius:B0aN9",
+                },
+                {
+                    position: 1,
+                    videoId: "unknown0001",
+                    title: "Another song",
+                    status: "unavailable",
+                    code: "UNMAPPED_VIDEO",
+                },
+                {
+                    position: 2,
+                    videoId: "jE0zl_cQnQY",
+                    title: "Repeated song",
+                    status: "admitted",
+                    trackReference: "audius:B0aN9",
+                },
+            ],
+        };
+        const page = await openVisual({ playlistPreview: async () => plan });
+        const input = page.getByLabel("Ссылка на плейлист YouTube", {
+            exact: true,
+        });
+
+        //when
+        await input.fill("https://www.youtube.com/playlist?list=PLKoUDBO0HxQM");
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+
+        //then
+        expect(
+            await page.locator(".playlist-preview-title").allTextContents(),
+        ).toEqual([`1. ${title}`, "2. Another song", "3. Repeated song"]);
+        expect(
+            await page
+                .getByText(
+                    "Показаны только первые 5 позиций. Список неполный.",
+                    { exact: true },
+                )
+                .count(),
+        ).toBe(1);
+        expect(
+            await page
+                .getByText(
+                    "Проверенная запись в аудиокаталоге пока не найдена",
+                    { exact: true },
+                )
+                .count(),
+        ).toBe(1);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)?.upcoming,
+        ).toHaveLength(0);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.screenshot({
+            path: join(screenshotDirectory, "playlist-preview-desktop.png"),
+            fullPage: true,
+        });
+        await page.setViewportSize({ width: 360, height: 850 });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await page.screenshot({
+            path: join(screenshotDirectory, "playlist-preview-mobile.png"),
+            fullPage: true,
+        });
+        await input.fill(
+            "https://www.youtube.com/playlist?list=PLanother12345",
+        );
+        expect(await page.locator(".playlist-preview-items").count()).toBe(0);
+    }, 25_000);
+    it("should_keep_animation_and_stop_available_when_playlist_read_is_pending_and_cancelled", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        const reader = vi.fn<
+            (url: string, signal: AbortSignal) => Promise<PlaylistPreview>
+        >(() => gate.promise);
+        const page = await openVisual({ playlistPreview: reader });
+
+        onTestFinished(() =>
+            gate.resolve({
+                schema: 1,
+                provider: "youtube",
+                playlistId: "PLKoUDBO0HxQM",
+                limit: 5,
+                hasMore: false,
+                items: [],
+            }),
+        );
+        await waitForDraws(page, 12);
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill("https://www.youtube.com/playlist?list=PLKoUDBO0HxQM");
+
+        //when
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
+        const draws = await visualDrawCount(page);
+
+        await waitForDraws(page, draws + 6);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        await page
+            .getByRole("button", { name: "Отменить проверку", exact: true })
+            .click();
+        gate.resolve({
+            schema: 1,
+            provider: "youtube",
+            playlistId: "PLKoUDBO0HxQM",
+            limit: 5,
+            hasMore: false,
+            items: [],
+        });
+
+        //then
+        await page.getByText("Проверка отменена.", { exact: true }).waitFor();
+        expect(await page.locator(".playlist-preview-items").count()).toBe(0);
+        expect(auth!.playback.controls.stops).toBeGreaterThan(0);
+        await vi.waitFor(() =>
+            expect(reader.mock.calls[0]![1].aborted).toBe(true),
+        );
+    }, 25_000);
     async function openVisual(
         options: Parameters<typeof installVisualMetrics>[1] & {
             reduced?: boolean;
+            playlistPreview?: (
+                url: string,
+                signal: AbortSignal,
+            ) => Promise<PlaylistPreview>;
         } = {},
         track = sessionTrack,
         address = origin,
     ) {
-        auth!.reset(track, { visualization: true });
+        auth!.reset(track, {
+            visualization: true,
+            ...(options.playlistPreview
+                ? { playlistPreview: options.playlistPreview }
+                : {}),
+        });
         auth!.playback.controls.autoPlaying = true;
         const page = await context.newPage();
 

@@ -9,6 +9,24 @@ const environment = {
 };
 
 describe("persistent backend configuration", () => {
+    it("should_enable_optional_youtube_preview_when_key_is_nonblank", () => {
+        //given
+        const configured = {
+            ...environment,
+            YOUTUBE_API_KEY: " private-youtube-key ",
+        };
+
+        //when
+        const enabled = readBackendConfig(configured);
+        const disabled = readBackendConfig({
+            ...environment,
+            YOUTUBE_API_KEY: " ",
+        });
+
+        //then
+        expect(enabled.youtubeApiKey).toBe("private-youtube-key");
+        expect(disabled.youtubeApiKey).toBeUndefined();
+    });
     it.each(["", "0", "1"])(
         "should_enable_diagnostics_only_when_flag_is_one_and_value_is_%s",
         (MUSIC_DIAGNOSTICS) => {

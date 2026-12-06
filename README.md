@@ -98,6 +98,16 @@ The [live pilot acceptance](docs/testing/results/2026-12-07-playlist-audio-accep
 Full-track audibility, attribution removal, voice disconnect, rejection without Speak, and a successful retry after restoring permissions were confirmed manually.
 A live transition between two playlist occurrences, general web import, and broader catalogue coverage remain unverified or unimplemented as described in the report.
 
+## Preview a YouTube playlist
+
+The web player also provides a bounded YouTube playlist preview when the backend has `YOUTUBE_API_KEY` configured.
+The form shows the first five items, reviewed matches, unavailable entries, and whether more items exist.
+Previewing does not add tracks to the queue or start playback. Spotify and batch import remain pending.
+See the [preview procedure](docs/testing/web-playlist-preview-testing.md) and [ADR-0022](docs/decisions/records/ADR-0022-web-playlist-preview.md) (Russian).
+
+The [preview acceptance](docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md) records confirmation of manual checks, full checks, and the build, with no defects reported.
+This accepts the bounded preview; batch import, Spotify, and additional audio mappings remain pending.
+
 ## Development requirements
 
 - Node.js 24.23.0 or a newer release within Node.js 24.
