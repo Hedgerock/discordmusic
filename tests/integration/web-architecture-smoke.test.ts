@@ -135,6 +135,269 @@ describe("production web page through the actual HTTP adapter", () => {
         }
     }, 20_000);
 
+    async function openInitialPlaylist(
+        reader: NonNullable<
+            import("@discordmusic/adapters/http/web-playback-handler.js").WebPlaybackOptions["playlistPreview"]
+        > = async () => playlistPlan,
+    ) {
+        auth!.reset(sessionTrack, { playlistPreview: reader });
+        auth!.playback.controls.autoPlaying = true;
+        const page = await context.newPage();
+
+        onTestFinished(() => page.close());
+        await page.goto(origin);
+        await page.getByRole("link", { name: "Войти через Discord" }).click();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+
+        return page;
+    }
+    it("should_start_selected_playlist_without_prior_track_and_transition_with_one_session", async () => {
+        //given
+        const page = await openInitialPlaylist();
+
+        expect(auth!.playback.runs).toHaveLength(0);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("idle");
+
+        //when
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText("Запуск принят. Треков: 2.", { exact: true })
+            .waitFor();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        const initial = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        //then
+        expect(initial.upcoming).toHaveLength(1);
+        expect(initial.queueVersion).toBe(1);
+        expect(auth!.playback.runs).toHaveLength(1);
+
+        //when
+        auth!.playback.runs[0]!.result.resolve({
+            outcome: "completed",
+            cleanupComplete: true,
+        });
+        await vi.waitFor(() => expect(auth!.playback.runs).toHaveLength(2));
+        await page
+            .getByRole("heading", { name: "Далее (0/150)", exact: true })
+            .waitFor();
+
+        //then
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!,
+        ).toMatchObject({
+            sessionId: initial.sessionId,
+            currentItemId: initial.upcoming[0]!.itemId,
+            state: "playing",
+        });
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+    }, 25_000);
+    it("should_allow_new_playlist_after_clean_stop_without_restarting_backend", async () => {
+        //given
+        const page = await openInitialPlaylist();
+
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText("Запуск принят. Треков: 2.", { exact: true })
+            .waitFor();
+        const first = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+
+        //when
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .check();
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 3:/ })
+            .check();
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText("Запуск принят. Треков: 2.", { exact: true })
+            .waitFor();
+
+        //then
+        const second = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        expect(second.sessionId).not.toBe(first.sessionId);
+        expect(second.currentItemId).not.toBe(first.currentItemId);
+        expect(second.upcoming).toHaveLength(1);
+        expect(second.history).toEqual([]);
+        await page.setViewportSize({ width: 360, height: 900 });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+    }, 25_000);
+    it("should_not_restart_stopped_queue_when_initial_playlist_source_finishes_late", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        let reads = 0;
+        const page = await openInitialPlaylist(async () =>
+            ++reads === 1 ? playlistPlan : gate.promise,
+        );
+
+        onTestFinished(() => gate.resolve(playlistPlan));
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await vi.waitFor(() => expect(reads).toBe(2));
+
+        //when
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        gate.resolve(playlistPlan);
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .waitFor({ state: "visible" });
+        await vi.waitFor(async () =>
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Воспроизвести выбранные",
+                        exact: true,
+                    })
+                    .isEnabled(),
+            ).toBe(true),
+        );
+
+        //then
+        expect(auth!.playback.sessions.read(sessionRequest.guildId)).toEqual(
+            before,
+        );
+        expect(auth!.playback.runs).toHaveLength(1);
+    }, 25_000);
+    it("should_recover_initial_playlist_without_replay_when_accepted_response_is_lost", async () => {
+        //given
+        const page = await openInitialPlaylist();
+        let commands = 0;
+
+        page.on("request", (request) => {
+            if (
+                new URL(request.url()).pathname.endsWith("/playback/playlist")
+            ) {
+                commands++;
+            }
+        });
+        await page.evaluate(() => {
+            const original = window.fetch;
+
+            window.fetch = async (input, options) => {
+                const response = await original(input, options);
+
+                if (
+                    typeof input === "string" &&
+                    input.endsWith("/playback/playlist")
+                ) {
+                    await response.arrayBuffer();
+
+                    throw new TypeError("simulated initial response loss");
+                }
+
+                return response;
+            };
+        });
+
+        //when
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText(
+                "Состояние очереди обновлено. Проверьте список: повторная команда не отправлялась.",
+                { exact: true },
+            )
+            .waitFor();
+
+        //then
+        expect(commands).toBe(1);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(1);
+        expect(auth!.playback.runs).toHaveLength(1);
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .isDisabled(),
+        ).toBe(true);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+    }, 25_000);
     async function openQueue(track = sessionTrack) {
         auth!.reset(track);
         auth!.playback.controls.autoPlaying = true;

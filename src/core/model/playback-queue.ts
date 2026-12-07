@@ -61,6 +61,7 @@ export class PlaybackQueue {
         sessionId: string;
         voiceChannelId: string;
         first: QueueItem;
+        upcoming?: readonly QueueItem[];
         tracks: readonly SessionTrack[];
     }) {
         for (const track of input.tracks) {
@@ -111,6 +112,23 @@ export class PlaybackQueue {
             throw new Error("Invalid initial queue.");
         }
 
+        const upcoming = input.upcoming ?? [];
+        const items = [input.first, ...upcoming];
+
+        if (
+            upcoming.length > upcomingQueueLimit ||
+            items.some(
+                (item) =>
+                    !validId(item.itemId) ||
+                    !this.catalog.has(item.trackReference),
+            ) ||
+            new Set(items.map((item) => item.itemId)).size !== items.length
+        ) {
+            throw new Error("Invalid initial queue items.");
+        }
+
+        const references = new Set(items.map((item) => item.trackReference));
+
         this.value = Object.freeze({
             runtimeId: input.runtimeId,
             guildId: input.guildId,
@@ -124,9 +142,15 @@ export class PlaybackQueue {
             pauseRequested: false,
             track,
             positionMs: 0,
-            upcoming: Object.freeze([]),
+            upcoming: Object.freeze(
+                upcoming.map((item) => Object.freeze({ ...item })),
+            ),
             history: Object.freeze([]),
-            tracks: Object.freeze([track]),
+            tracks: Object.freeze(
+                [...references].map((reference) =>
+                    this.catalog.get(reference)!,
+                ),
+            ),
             error: null,
             cleanupComplete: null,
         });

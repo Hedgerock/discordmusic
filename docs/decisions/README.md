@@ -29,3 +29,4 @@
 | ADR-0022 | [Предпросмотр плейлиста в веб-плеере](records/ADR-0022-web-playlist-preview.md)                               |
 | ADR-0023 | [Очередь на 150 следующих треков](records/ADR-0023-queue-capacity-150.md)                                     |
 | ADR-0024 | [Атомарное добавление выбранных позиций плейлиста](records/ADR-0024-atomic-playlist-append.md)                |
+| ADR-0025 | [Запуск выбранного плейлиста без активного сеанса](records/ADR-0025-playlist-start-without-active-session.md) |

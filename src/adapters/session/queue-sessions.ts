@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 
+import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
+import type {
+    StartPlaylistRequest,
+    StartPlaylistResult,
+} from "@discordmusic/core/model/playlist-start.js";
+
 import { PlaybackQueue } from "@discordmusic/core/model/playback-queue.js";
 import type {
     QueueMutation,
@@ -56,7 +62,7 @@ interface Entry {
 type Cached = {
     fingerprint: string;
     expires: number;
-    result: StartSessionResult | QueueCommandResult;
+    result: StartSessionResult | StartPlaylistResult | QueueCommandResult;
 };
 export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     private readonly runtimeId: string;
@@ -234,6 +240,45 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         return !this.closing && this.options.isReady();
     }
     start(request: StartSessionRequest): StartSessionResult {
+        return this.launch(
+            request,
+            [request.trackReference],
+            JSON.stringify([
+                "start",
+                request.voiceChannelId,
+                request.trackReference,
+            ]),
+        );
+    }
+    startPlaylist(request: StartPlaylistRequest): StartPlaylistResult {
+        const references = Object.freeze([...request.trackReferences]);
+
+        return this.launch(
+            request,
+            references,
+            JSON.stringify([
+                "startPlaylist",
+                request.voiceChannelId,
+                request.expectedRuntimeId,
+                request.expectedRevision,
+                request.batchKey,
+                references,
+            ]),
+            {
+                runtimeId: request.expectedRuntimeId,
+                revision: request.expectedRevision,
+            },
+        );
+    }
+    private launch(
+        request: Pick<
+            StartSessionRequest,
+            "guildId" | "actorId" | "voiceChannelId" | "requestId"
+        >,
+        references: readonly string[],
+        fingerprint: string,
+        expected?: { readonly runtimeId: string; readonly revision: number },
+    ): StartPlaylistResult {
         if (!this.options.guildIds.includes(request.guildId)) {
             return { status: "rejected", code: "GUILD_UNAVAILABLE" };
         }
@@ -242,22 +287,25 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        const now = this.expire(),
-            key = this.key(request),
-            fingerprint = JSON.stringify([
-                "start",
-                request.voiceChannelId,
-                request.trackReference,
-            ]);
+        const now = this.expire();
+        const key = this.key(request);
         const cached = this.commands.get(key);
 
         if (cached) {
             return cached.fingerprint === fingerprint
-                ? (cached.result as StartSessionResult)
+                ? (cached.result as StartPlaylistResult)
                 : { status: "rejected", code: "REQUEST_CONFLICT" };
         }
 
         const previous = this.entries.get(request.guildId)?.queue.snapshot();
+
+        if (
+            expected &&
+            (expected.runtimeId !== this.runtimeId ||
+                expected.revision !== (previous?.revision ?? 0))
+        ) {
+            return { status: "rejected", code: "STALE_QUEUE" };
+        }
 
         if (previous?.cleanupComplete === null) {
             return { status: "rejected", code: "PLAYBACK_BUSY" };
@@ -268,8 +316,13 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         }
 
         if (
-            !this.options.tracks.some(
-                (x) => x.trackReference === request.trackReference,
+            !references.length ||
+            references.length > upcomingQueueLimit + 1 ||
+            references.some(
+                (reference) =>
+                    !this.options.tracks.some(
+                        (track) => track.trackReference === reference,
+                    ),
             )
         ) {
             return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
@@ -281,16 +334,20 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
         const sessionId = this.id(),
             controller = new AbortController();
+        const items = references.map((trackReference) =>
+            Object.freeze({
+                itemId: this.id(),
+                trackReference,
+            }),
+        );
         const queue = new PlaybackQueue({
             runtimeId: this.runtimeId,
             guildId: request.guildId,
             voiceChannelId: request.voiceChannelId,
             sessionId,
             revision: (previous?.revision ?? 0) + 1,
-            first: {
-                itemId: this.id(),
-                trackReference: request.trackReference,
-            },
+            first: items[0]!,
+            upcoming: items.slice(1),
             tracks: this.options.tracks,
         });
         let runtime: QueueRuntime;
@@ -313,16 +370,18 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         };
 
         this.entries.set(request.guildId, entry);
-        const result: StartSessionResult = Object.freeze({
+        const result: StartPlaylistResult = Object.freeze({
             status: "accepted",
             requestId: request.requestId,
             sessionId,
+            revision: queue.snapshot().revision,
+            itemIds: Object.freeze(items.map((item) => item.itemId)),
         });
 
         this.commands.set(key, { fingerprint, expires: now + 600_000, result });
         const accepted = Object.freeze({
             ...request,
-            trackReferences: Object.freeze([request.trackReference]),
+            trackReferences: Object.freeze([...references]),
         });
 
         entry.task = Promise.resolve()

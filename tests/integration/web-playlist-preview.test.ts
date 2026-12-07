@@ -8,6 +8,7 @@ import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
+import type { PlaybackAccess } from "@discordmusic/core/model/playback-session.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";
@@ -674,5 +675,347 @@ describe("playlist preview through authenticated HTTP", () => {
             error: { code: "PLAYLIST_PREVIEW_UNAVAILABLE" },
         });
         expect(fixture.read).not.toHaveBeenCalled();
+    });
+});
+
+async function playlistStartFixture(
+    reader: (
+        url: string,
+        signal: AbortSignal,
+    ) => Promise<PlaylistPreview> = async () => playlistPlan,
+) {
+    const fixture = await setup(reader);
+    const initial = fixture.playback.sessions.read(sessionRequest.guildId)!;
+    const body = {
+        requestId: randomUUID(),
+        expectedRuntimeId: initial.runtimeId,
+        expectedRevision: initial.revision,
+        voiceChannelId: sessionRequest.voiceChannelId,
+        url: playlistUrl,
+        items: playlistSelection,
+    };
+    const path = `/api/guilds/${sessionRequest.guildId}/playback/playlist`;
+    const start = (input: unknown = body, extra: Record<string, string> = {}) =>
+        fetch(fixture.origin + path, {
+            method: "POST",
+            headers: { ...fixture.headers, ...extra },
+            body: JSON.stringify(input),
+        });
+
+    fixture.playback.controls.autoPlaying = true;
+
+    return { ...fixture, body, start, initial };
+}
+
+describe("initial playlist through authenticated HTTP", () => {
+    it("should_create_one_ordered_queue_when_idle_playlist_start_is_replayed", async () => {
+        //given
+        const fixture = await playlistStartFixture();
+
+        //when
+        const first = await fixture.start();
+        const receipt = (await first.json()) as {
+            sessionId: string;
+            itemIds: string[];
+            revision: number;
+        };
+        const repeated = await fixture.start();
+        const snapshot = fixture.playback.sessions.read(
+            sessionRequest.guildId,
+        )!;
+
+        //then
+        expect(first.status).toBe(202);
+        expect(repeated.status).toBe(202);
+        expect(await repeated.json()).toEqual(receipt);
+        expect(receipt.revision).toBe(1);
+        expect(receipt.itemIds).toEqual([
+            snapshot.currentItemId,
+            snapshot.upcoming[0]!.itemId,
+        ]);
+        expect(snapshot.sessionId).toBe(receipt.sessionId);
+        expect(snapshot.upcoming).toHaveLength(1);
+        expect(snapshot.queueVersion).toBe(1);
+        expect(snapshot.pauseRequested).toBe(false);
+        expect(fixture.playback.runs).toHaveLength(1);
+        expect(
+            (
+                await fixture.start({
+                    ...fixture.body,
+                    items: [playlistSelection[0]],
+                })
+            ).status,
+        ).toBe(409);
+        expect(fixture.playback.runs).toHaveLength(1);
+    });
+    it.each([
+        { expectedRuntimeId: "bad" },
+        { expectedRevision: -1 },
+        { voiceChannelId: 123 },
+        { expectedQueueVersion: 0 },
+        { items: [] },
+        { items: [playlistSelection[0], playlistSelection[0]] },
+    ])(
+        "should_reject_without_source_read_when_start_shape_is_invalid_%#",
+        async (change) => {
+            //given
+            const fixture = await playlistStartFixture();
+
+            //when
+            const response = await fixture.start({
+                ...fixture.body,
+                ...change,
+            });
+
+            //then
+            expect(response.status).toBe(400);
+            expect(fixture.read).not.toHaveBeenCalled();
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId),
+            ).toEqual(fixture.initial);
+        },
+    );
+    it.each([
+        { Cookie: "" },
+        { Origin: "http://other.invalid" },
+        { "X-CSRF-Token": "invalid" },
+    ])(
+        "should_reject_without_read_or_start_when_session_or_mutation_headers_fail_%#",
+        async (headers) => {
+            //given
+            const fixture = await playlistStartFixture();
+
+            //when
+            const response = await fixture.start(fixture.body, headers);
+
+            //then
+            expect([401, 403]).toContain(response.status);
+            expect(fixture.read).not.toHaveBeenCalled();
+            expect(fixture.playback.runs).toHaveLength(0);
+        },
+    );
+    it.each([
+        "concurrent-start",
+        "start-and-stop",
+        "voice",
+        "access",
+        "logout",
+    ])(
+        "should_not_launch_late_playlist_when_%s_changes_during_source_read",
+        async (condition) => {
+            //given
+            const gate = deferred<PlaylistPreview>();
+
+            releaseSourceReads.push(() => gate.resolve(playlistPlan));
+            const fixture = await playlistStartFixture(
+                async () => gate.promise,
+            );
+            const pending = fixture.start();
+
+            await vi.waitFor(() => expect(fixture.read).toHaveBeenCalledOnce());
+
+            if (
+                condition.startsWith("concurrent") ||
+                condition === "start-and-stop"
+            ) {
+                fixture.playback.sessions.start({
+                    ...sessionRequest,
+                    requestId: "other-launch",
+                });
+                await vi.waitFor(() =>
+                    expect(fixture.playback.runs).toHaveLength(1),
+                );
+
+                if (condition === "start-and-stop") {
+                    fixture.playback.sessions.stop(
+                        sessionRequest.guildId,
+                        fixture.playback.sessions.read(sessionRequest.guildId)!
+                            .sessionId!,
+                    );
+                    await vi.waitFor(() =>
+                        expect(
+                            fixture.playback.sessions.read(
+                                sessionRequest.guildId,
+                            )!.cleanupComplete,
+                        ).toBe(true),
+                    );
+                }
+            } else if (condition === "voice") {
+                fixture.playback.controls.control = false;
+            } else if (condition === "access") {
+                fixture.playback.controls.read = false;
+            } else {
+                fixture.store.logout(fixture.session.session);
+            }
+
+            const before = fixture.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+
+            //when
+            gate.resolve(playlistPlan);
+            const response = await pending;
+
+            //then
+            expect(response.status).toBe(
+                condition === "logout"
+                    ? 401
+                    : ["voice", "access"].includes(condition)
+                      ? 403
+                      : 409,
+            );
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId),
+            ).toEqual(before);
+        },
+    );
+    it.each(["changed", "unavailable"])(
+        "should_keep_idle_when_selected_source_item_is_%s",
+        async (kind) => {
+            //given
+            const fixture = await playlistStartFixture(async () => ({
+                ...playlistPlan,
+                items: playlistPlan.items.map((item) =>
+                    item.position === 0
+                        ? { ...item, videoId: "other_id_11" }
+                        : item,
+                ),
+            }));
+
+            //when
+            const response = await fixture.start({
+                ...fixture.body,
+                ...(kind === "unavailable"
+                    ? {
+                          items: [
+                              {
+                                  position: 1,
+                                  videoId: playlistPlan.items[1]!.videoId,
+                              },
+                          ],
+                      }
+                    : {}),
+            });
+
+            //then
+            expect(response.status).toBe(409);
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId)!.state,
+            ).toBe("idle");
+            expect(fixture.playback.runs).toHaveLength(0);
+        },
+    );
+    it("should_create_new_session_only_after_clean_stop_when_playlist_is_started_again", async () => {
+        //given
+        const fixture = await playlistStartFixture();
+        const first = await fixture.start();
+        const receipt = (await first.json()) as { sessionId: string };
+
+        fixture.playback.sessions.stop(
+            sessionRequest.guildId,
+            receipt.sessionId,
+        );
+        await vi.waitFor(() =>
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId)!
+                    .cleanupComplete,
+            ).toBe(true),
+        );
+        const terminal = fixture.playback.sessions.read(
+            sessionRequest.guildId,
+        )!;
+
+        //when
+        const response = await fixture.start({
+            ...fixture.body,
+            requestId: randomUUID(),
+            expectedRevision: terminal.revision,
+        });
+        const second = (await response.json()) as { sessionId: string };
+
+        //then
+        expect(response.status).toBe(202);
+        expect(second.sessionId).not.toBe(receipt.sessionId);
+        expect(
+            fixture.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(1);
+    });
+});
+
+describe("playlist launch final mutation boundary", () => {
+    it("should_forbid_launch_when_logout_occurs_during_final_access_check", async () => {
+        //given
+        const fixture = await playlistStartFixture();
+        const access = deferred<PlaybackAccess>();
+        const allowed = {
+            status: "available" as const,
+            canView: true,
+            canConnect: true,
+            actorVoiceChannelId: sessionRequest.voiceChannelId,
+            botCanPlay: true,
+        };
+
+        releaseSourceReads.push(() => access.resolve(allowed));
+        fixture.playback.check.mockImplementation(
+            async (_guild, _actor, _channel, action) =>
+                action === "start" ? access.promise : allowed,
+        );
+        const pending = fixture.start();
+
+        await vi.waitFor(() =>
+            expect(
+                fixture.playback.check.mock.calls.some(
+                    (args) => args[3] === "start",
+                ),
+            ).toBe(true),
+        );
+
+        //when
+        fixture.store.logout(fixture.session.session);
+        access.resolve(allowed);
+        const response = await pending;
+
+        //then
+        expect(response.status).toBe(401);
+        expect(
+            fixture.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("idle");
+        expect(fixture.playback.runs).toHaveLength(0);
+    });
+    it("should_forbid_new_playlist_when_previous_cleanup_is_incomplete", async () => {
+        //given
+        const fixture = await playlistStartFixture();
+
+        fixture.playback.controls.cleanupComplete = false;
+        fixture.playback.sessions.start(sessionRequest);
+        await vi.waitFor(() => expect(fixture.playback.runs).toHaveLength(1));
+        const sessionId = fixture.playback.sessions.read(
+            sessionRequest.guildId,
+        )!.sessionId!;
+
+        fixture.playback.sessions.stop(sessionRequest.guildId, sessionId);
+        await vi.waitFor(() =>
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId)!
+                    .cleanupComplete,
+            ).toBe(false),
+        );
+        const before = fixture.playback.sessions.read(sessionRequest.guildId)!;
+
+        //when
+        const response = await fixture.start({
+            ...fixture.body,
+            expectedRevision: before.revision,
+        });
+
+        //then
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+            error: { code: "CLEANUP_INCOMPLETE" },
+        });
+        expect(fixture.playback.sessions.read(sessionRequest.guildId)).toEqual(
+            before,
+        );
+        expect(fixture.playback.runs).toHaveLength(1);
     });
 });

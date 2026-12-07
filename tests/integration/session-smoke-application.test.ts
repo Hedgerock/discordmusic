@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
+import { StartPlaylistPlayback } from "@discordmusic/core/use-case/start-playlist-playback.js";
 import { PlaybackSessions } from "@discordmusic/adapters/session/playback-sessions.js";
 import { sessionTrack } from "@discordmusic/adapters/discord/session-runner.js";
 import {
@@ -67,6 +68,12 @@ function setup(firstFails = false) {
         }),
     };
     const commands = {
+        startPlaylist: new StartPlaylistPlayback(access, {
+            startPlaylist: () => ({
+                status: "rejected",
+                code: "PLAYBACK_NOT_READY",
+            }),
+        }),
         queue: new ChangeQueue(access, {
             read: (id) => sessions.read(id),
             mutateQueue: () => ({

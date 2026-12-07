@@ -590,6 +590,41 @@ export default function PlaybackPanel({
                     )))
         );
     };
+    const reconcilePlaylistStart = async (
+        origin: BrowserPlayback,
+        receipt: {
+            readonly sessionId: string;
+            readonly revision: number;
+        } | null,
+    ): Promise<boolean> => {
+        const sameContext = () =>
+            mounted.current &&
+            latest.current?.guildId === origin.guildId &&
+            latest.current.runtimeId === origin.runtimeId;
+        const accepted = () =>
+            sameContext() &&
+            receipt !== null &&
+            latest.current?.sessionId === receipt.sessionId &&
+            latest.current.revision >= receipt.revision;
+
+        if (!sameContext()) {
+            return false;
+        }
+
+        if (
+            receipt &&
+            latest.current!.sessionId !== origin.sessionId &&
+            latest.current!.sessionId !== receipt.sessionId
+        ) {
+            return false;
+        }
+
+        if (!accepted()) {
+            await synchronize.current();
+        }
+
+        return receipt === null ? sameContext() : accepted();
+    };
     const busy =
         snapshot !== null &&
         ["starting", "transitioning", "playing", "paused", "stopping"].includes(
@@ -885,6 +920,8 @@ export default function PlaybackPanel({
                 csrfToken={session.csrfToken}
                 playback={snapshot}
                 online={confirmed && !pending}
+                channelId={channelId}
+                onStartResult={reconcilePlaylistStart}
                 onQueueResult={reconcileBatch}
                 onAuthRequired={onAuthRequired}
             />

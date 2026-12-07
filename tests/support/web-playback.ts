@@ -2,6 +2,8 @@ import { vi } from "vitest";
 
 import { QueueSessions } from "@discordmusic/adapters/session/queue-sessions.js";
 import { queueRuntimeFromRunner } from "./queue-runtime.js";
+import { StartPlaylistPlayback } from "@discordmusic/core/use-case/start-playlist-playback.js";
+import type { PlaylistStartPort } from "@discordmusic/core/port/playlist-start-port.js";
 import { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
 import type { QueueCommandsPort } from "@discordmusic/core/port/queue-commands-port.js";
 import {
@@ -148,7 +150,14 @@ export function createWebPlayback(
                 assertCurrent();
                 signal.throwIfAborted();
             };
-            const port: PlaybackSessionsPort & QueueCommandsPort = {
+            const port: PlaybackSessionsPort &
+                QueueCommandsPort &
+                PlaylistStartPort = {
+                startPlaylist: (request) => {
+                    guard();
+
+                    return sessions.startPlaylist(request);
+                },
                 mutateQueue: (request) => {
                     guard();
 
@@ -173,6 +182,7 @@ export function createWebPlayback(
             };
 
             return {
+                startPlaylist: new StartPlaylistPlayback({ check }, port),
                 queue: new ChangeQueue({ check }, port),
                 start: new StartPlayback({ check }, port),
                 stop: new StopPlayback({ check }, port),

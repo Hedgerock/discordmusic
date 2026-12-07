@@ -18,6 +18,8 @@ import { SessionUnavailable } from "@discordmusic/adapters/session/playback-sess
 import { QueueSessions } from "@discordmusic/adapters/session/queue-sessions.js";
 import type { QueueRuntimeFactory } from "@discordmusic/adapters/session/queue-sessions.js";
 import { DiscordQueuePlayback } from "@discordmusic/adapters/discord/queue-playback.js";
+import { StartPlaylistPlayback } from "@discordmusic/core/use-case/start-playlist-playback.js";
+import type { PlaylistStartPort } from "@discordmusic/core/port/playlist-start-port.js";
 import { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
 import type { QueueCommandsPort } from "@discordmusic/core/port/queue-commands-port.js";
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
@@ -166,7 +168,14 @@ export async function startMusicBackend(
             assertCurrent?.();
             combined.throwIfAborted();
         };
-        const guarded: PlaybackSessionsPort & QueueCommandsPort = {
+        const guarded: PlaybackSessionsPort &
+            QueueCommandsPort &
+            PlaylistStartPort = {
+            startPlaylist: (request) => {
+                assertMutation();
+
+                return sessions.startPlaylist(request);
+            },
             mutateQueue: (request) => {
                 assertMutation();
 
@@ -203,6 +212,10 @@ export async function startMusicBackend(
         };
 
         return {
+            startPlaylist: new StartPlaylistPlayback(
+                observedAccess,
+                assertCurrent ? guarded : sessions,
+            ),
             queue: new ChangeQueue(
                 observedAccess,
                 assertCurrent ? guarded : sessions,

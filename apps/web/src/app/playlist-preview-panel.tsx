@@ -13,6 +13,7 @@ import {
     addPlaylistItems,
     PlaybackApiFailure,
     playbackError,
+    startPlaylistItems,
     upcomingQueueLimit,
 } from "@discordmusic/web/lib/playback";
 import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
@@ -24,7 +25,18 @@ export default function PlaylistPreviewPanel({
     playback,
     online,
     onQueueResult,
+    channelId,
+    onStartResult,
 }: {
+    readonly channelId: string;
+    readonly onStartResult: (
+        origin: BrowserPlayback,
+        receipt: {
+            readonly sessionId: string;
+            readonly revision: number;
+        } | null,
+        signal: AbortSignal,
+    ) => Promise<boolean>;
     readonly guildId: string;
     readonly csrfToken: string;
     readonly onAuthRequired: () => void;
@@ -127,12 +139,21 @@ export default function PlaylistPreviewPanel({
         ["starting", "transitioning", "playing", "paused"].includes(
             playback.state,
         );
-    const remaining = upcomingQueueLimit - (playback?.upcoming.length ?? 0);
+    const canStart = Boolean(
+        playback &&
+        channelId &&
+        (playback.state === "idle" ||
+            (["completed", "stopped", "failed"].includes(playback.state) &&
+                playback.cleanupComplete === true)),
+    );
+    const remaining = canAppend
+        ? upcomingQueueLimit - (playback?.upcoming.length ?? 0)
+        : upcomingQueueLimit + 1;
     const append = async () => {
         if (
             !result ||
             !playback ||
-            !canAppend ||
+            (!canAppend && !canStart) ||
             !online ||
             !chosen.length ||
             chosen.length > remaining ||
@@ -142,6 +163,7 @@ export default function PlaylistPreviewPanel({
         }
 
         const origin = playback;
+        const starting = !canAppend && canStart;
         const items = result.items.flatMap((item) =>
             chosen.includes(item.position) &&
             item.status === "admitted" &&
@@ -154,32 +176,51 @@ export default function PlaylistPreviewPanel({
 
         activeImport.current = controller;
         setImporting(true);
-        setImportMessage("Проверяем выбранные позиции и добавляем пакет…");
+        setImportMessage(
+            starting
+                ? "Проверяем выбранные позиции и запускаем плейлист…"
+                : "Проверяем выбранные позиции и добавляем пакет…",
+        );
 
         try {
-            const receipt = await addPlaylistItems(
-                origin,
-                url.trim(),
-                items,
-                csrfToken,
-                controller.signal,
-            );
+            const receipt = starting
+                ? await startPlaylistItems(
+                      origin,
+                      channelId,
+                      url.trim(),
+                      items,
+                      csrfToken,
+                      controller.signal,
+                  )
+                : await addPlaylistItems(
+                      origin,
+                      url.trim(),
+                      items,
+                      csrfToken,
+                      controller.signal,
+                  );
 
             if (activeImport.current !== controller) {
                 return;
             }
 
             setChosen([]);
-            const confirmed = await onQueueResult(
-                origin,
-                receipt.revision,
-                controller.signal,
+            const confirmed = await (
+                starting && "sessionId" in receipt
+                    ? onStartResult(
+                          origin,
+                          receipt as { sessionId: string; revision: number },
+                          controller.signal,
+                      )
+                    : onQueueResult(origin, receipt.revision, controller.signal)
             ).catch(() => false);
 
             if (activeImport.current === controller) {
                 setImportMessage(
                     confirmed
-                        ? `Добавлено в очередь: ${receipt.itemIds.length}.`
+                        ? starting
+                            ? `Запуск принят. Треков: ${receipt.itemIds.length}.`
+                            : `Добавлено в очередь: ${receipt.itemIds.length}.`
                         : "Пакет принят. Сеанс изменился или состояние ещё не подтверждено; проверьте очередь.",
                 );
             }
@@ -208,13 +249,13 @@ export default function PlaylistPreviewPanel({
 
             setImportMessage(
                 uncertain
-                    ? "Ответ добавления не получен. Исход проверяется по очереди; повторная отправка не выполняется."
+                    ? "Ответ команды не получен. Исход проверяется по очереди; повторная отправка не выполняется."
                     : playbackError((cause as PlaybackApiFailure).code),
             );
-            const recovered = await onQueueResult(
-                origin,
-                null,
-                controller.signal,
+            const recovered = await (
+                starting
+                    ? onStartResult(origin, null, controller.signal)
+                    : onQueueResult(origin, null, controller.signal)
             ).catch(() => false);
 
             if (uncertain && recovered && activeImport.current === controller) {
@@ -238,7 +279,10 @@ export default function PlaylistPreviewPanel({
             aria-label="Предпросмотр плейлиста"
         >
             <h3>Плейлист по ссылке</h3>
-            <p>Выберите доступные записи и добавьте их в текущую очередь.</p>
+            <p>
+                Выберите доступные записи: запустите плейлист или добавьте их в
+                текущую очередь.
+            </p>
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -367,10 +411,10 @@ export default function PlaylistPreviewPanel({
                     <p>
                         Выбрано: {chosen.length}. Свободных мест: {remaining}.
                     </p>
-                    {!canAppend && (
+                    {!canAppend && !canStart && (
                         <p>
-                            Сначала включите трек, чтобы появилась активная
-                            очередь.
+                            Дождитесь подтверждённого завершения текущего сеанса
+                            и выберите голосовой канал.
                         </p>
                     )}
                     {chosen.length > remaining && (
@@ -382,7 +426,7 @@ export default function PlaylistPreviewPanel({
                     <button
                         type="button"
                         disabled={
-                            !canAppend ||
+                            (!canAppend && !canStart) ||
                             !online ||
                             importing ||
                             !chosen.length ||
@@ -392,7 +436,9 @@ export default function PlaylistPreviewPanel({
                             void append();
                         }}
                     >
-                        Добавить выбранные в очередь
+                        {canAppend
+                            ? "Добавить выбранные в очередь"
+                            : "Воспроизвести выбранные"}
                     </button>
                 </>
             )}

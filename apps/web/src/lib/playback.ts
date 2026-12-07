@@ -583,6 +583,64 @@ export interface PlaylistBatchReceipt {
     readonly revision: number;
     readonly itemIds: readonly string[];
 }
+export interface PlaylistStartReceipt extends PlaylistBatchReceipt {
+    readonly sessionId: string;
+}
+export async function startPlaylistItems(
+    snapshot: BrowserPlayback,
+    voiceChannelId: string,
+    url: string,
+    items: readonly PlaylistSelection[],
+    csrfToken: string,
+    signal: AbortSignal,
+): Promise<PlaylistStartReceipt> {
+    const requestId = crypto.randomUUID();
+    const response = await request(
+        `/api/guilds/${snapshot.guildId}/playback/playlist`,
+        signal,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken,
+            },
+            body: JSON.stringify({
+                requestId,
+                voiceChannelId,
+                url,
+                items,
+                expectedRuntimeId: snapshot.runtimeId,
+                expectedRevision: snapshot.revision,
+            }),
+        },
+    );
+    const value: unknown = await response.json();
+
+    signal.throwIfAborted();
+
+    if (
+        response.status !== 202 ||
+        !object(value) ||
+        value.requestId !== requestId ||
+        !uuid(value.sessionId) ||
+        value.sessionId === snapshot.sessionId ||
+        !Number.isSafeInteger(value.revision) ||
+        (value.revision as number) <= snapshot.revision ||
+        !Array.isArray(value.itemIds) ||
+        !value.itemIds.length ||
+        value.itemIds.length !== items.length ||
+        !value.itemIds.every(uuid) ||
+        new Set(value.itemIds).size !== value.itemIds.length
+    ) {
+        throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return {
+        sessionId: value.sessionId,
+        revision: value.revision as number,
+        itemIds: Object.freeze([...value.itemIds] as string[]),
+    };
+}
 export async function addPlaylistItems(
     snapshot: BrowserPlayback,
     url: string,

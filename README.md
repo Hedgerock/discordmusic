@@ -13,7 +13,7 @@ Playback currently uses one approved Audius track: Purrple Cat — “Secret of 
 | Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                       |
 | Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending |
 | Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                       |
-| YouTube playlist preview and selected-item appending  | Accepted within the first five items and one reviewed mapping |
+| YouTube playlist preview, starting, and appending     | Accepted within the first five items and one reviewed mapping |
 | Spotify playlist links                                | Planned; source access and playback require verification      |
 | Search, saved playlists, seeking, and mini-window     | Planned                                                       |
 
@@ -111,9 +111,18 @@ See the [preview procedure](docs/testing/web-playlist-preview-testing.md) and [A
 
 The [preview acceptance](docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md) records confirmation of manual checks, full checks, and the build, with no defects reported.
 That report accepts the preview only. Selected-item appending has a separate [procedure](docs/testing/playlist-batch-import-testing.md), [API contract](docs/contracts/playlist-batch-api.md), and [ADR-0024](docs/decisions/records/ADR-0024-atomic-playlist-append.md) (Russian).
+
 The [batch acceptance](docs/testing/results/2026-12-07-atomic-playlist-import-acceptance.md) records successful project checks and four confirmed manual scenarios: one explicit append, continuous sound and animation, preserved pause, and navigation followed by stop and restart.
 The applied files match the reviewed implementation; no defects were reported.
-Only the visible first five items can be selected. Starting a playlist without an active queue, pagination, Spotify, and additional audio mappings remain pending.
+
+Without an active session, the form now offers **Play selected**: the first item becomes current and the remaining selected items form one initial queue.
+The backend revalidates the source, access, runtime, and observed revision before publishing the session. A lost response triggers state recovery without automatically repeating the command.
+See the [start procedure](docs/testing/playlist-start-testing.md), [start API](docs/contracts/playlist-start-api.md), and [ADR-0025](docs/decisions/records/ADR-0025-playlist-start-without-active-session.md) (Russian).
+
+The [initial-start acceptance](docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md) records successful checks and build, complete audibility and cleanup, restart after stopping, preserved pause when appending, and rejection without Speak followed by recovery.
+The applied files match the reviewed implementation; no defects were reported.
+
+Only the visible first five items can be selected. Pagination, Spotify, and additional audio mappings remain pending.
 
 ## Development requirements
 

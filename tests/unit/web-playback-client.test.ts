@@ -12,6 +12,7 @@ import {
     readPlayback,
     setPlaybackPaused,
     startPlayback,
+    startPlaylistItems,
     stopPlayback,
 } from "@discordmusic/web/lib/playback.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
@@ -793,5 +794,124 @@ describe("browser playback contract and ordering", () => {
 
         //then
         expect(result).toEqual(sessionTrack);
+    });
+});
+
+describe("initial playlist browser request", () => {
+    const ids = [
+        "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+        "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+    ];
+
+    it("should_bind_start_to_observed_runtime_and_revision_when_idle_items_are_confirmed", async () => {
+        //given
+        const fetcher = vi
+            .fn<typeof fetch>()
+            .mockImplementation(async (_input, options) => {
+                const body = JSON.parse(options!.body as string) as {
+                    requestId: string;
+                };
+
+                return response(
+                    {
+                        requestId: body.requestId,
+                        sessionId,
+                        revision: 1,
+                        itemIds: ids,
+                    },
+                    202,
+                );
+            });
+
+        vi.stubGlobal("fetch", fetcher);
+
+        //when
+        const receipt = await startPlaylistItems(
+            parsePlayback(idle),
+            sessionRequest.voiceChannelId,
+            playlistUrl,
+            playlistSelection,
+            "csrf",
+            new AbortController().signal,
+        );
+
+        //then
+        expect(receipt).toEqual({ sessionId, revision: 1, itemIds: ids });
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(fetcher.mock.calls[0]![0]).toBe(
+            `/api/guilds/${sessionRequest.guildId}/playback/playlist`,
+        );
+        expect(
+            JSON.parse(fetcher.mock.calls[0]![1]!.body as string),
+        ).toMatchObject({
+            expectedRuntimeId: runtimeId,
+            expectedRevision: 0,
+            voiceChannelId: sessionRequest.voiceChannelId,
+            items: playlistSelection,
+        });
+    });
+    it.each(["session", "revision", "duplicate", "count"])(
+        "should_reject_receipt_and_never_replay_when_%s_is_invalid",
+        async (kind) => {
+            //given
+            const fetcher = vi
+                .fn<typeof fetch>()
+                .mockImplementation(async (_input, options) => {
+                    const body = JSON.parse(options!.body as string) as {
+                        requestId: string;
+                    };
+
+                    return response(
+                        {
+                            requestId: body.requestId,
+                            sessionId: kind === "session" ? "wrong" : sessionId,
+                            revision: kind === "revision" ? 0 : 1,
+                            itemIds:
+                                kind === "duplicate"
+                                    ? [ids[0], ids[0]]
+                                    : kind === "count"
+                                      ? [ids[0]]
+                                      : ids,
+                        },
+                        202,
+                    );
+                });
+
+            vi.stubGlobal("fetch", fetcher);
+
+            //when / then
+            await expect(
+                startPlaylistItems(
+                    parsePlayback(idle),
+                    sessionRequest.voiceChannelId,
+                    playlistUrl,
+                    playlistSelection,
+                    "csrf",
+                    new AbortController().signal,
+                ),
+            ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+            expect(fetcher).toHaveBeenCalledOnce();
+        },
+    );
+    it("should_send_no_retry_when_playlist_start_response_is_lost", async () => {
+        //given
+        const fetcher = vi
+            .fn<typeof fetch>()
+            .mockRejectedValue(new TypeError("connection lost"));
+
+        vi.stubGlobal("fetch", fetcher);
+
+        //when / then
+        await expect(
+            startPlaylistItems(
+                parsePlayback(idle),
+                sessionRequest.voiceChannelId,
+                playlistUrl,
+                playlistSelection,
+                "csrf",
+                new AbortController().signal,
+            ),
+        ).rejects.toBeDefined();
+        expect(fetcher).toHaveBeenCalledOnce();
     });
 });

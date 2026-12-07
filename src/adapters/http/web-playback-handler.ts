@@ -9,6 +9,7 @@ import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-pr
 import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
 import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
 import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import type { StartPlaylistPlayback } from "@discordmusic/core/use-case/start-playlist-playback.js";
 import type { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
 import type { QueueAction } from "@discordmusic/core/port/queue-commands-port.js";
 import { PlaybackPayloadFailure } from "@discordmusic/adapters/http/playback-streams.js";
@@ -46,6 +47,7 @@ export interface WebPlaybackOptions extends PlaybackStreamOptions {
         trace?: DiagnosticTrace,
     ) => {
         readonly start: Pick<StartPlayback, "execute">;
+        readonly startPlaylist?: Pick<StartPlaylistPlayback, "execute">;
         readonly stop: Pick<StopPlayback, "execute">;
         readonly read: Pick<ReadPlayback, "execute">;
         readonly pause: Pick<SetPlaybackPaused, "execute">;
@@ -67,6 +69,7 @@ export interface PlaybackHttpContext {
 }
 export const playbackPath = (path: string) =>
     path === "/api/catalog" ||
+    /^\/api\/guilds\/[^/]+\/playback\/playlist$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback\/playlist-preview$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback\/[^/]+\/queue\/playlist$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
@@ -331,6 +334,119 @@ export class WebPlaybackRoutes {
             })
             .end(JSON.stringify(result));
     }
+    private async startPlaylist(
+        request: IncomingMessage,
+        response: ServerResponse,
+        guildId: string,
+        context: PlaybackHttpContext,
+    ) {
+        if (request.method !== "POST") {
+            response.writeHead(405, { Allow: "POST" }).end();
+
+            return;
+        }
+
+        context.assertMutation();
+
+        if (!isDiscordId(guildId)) {
+            throw new PlaybackFailure("INVALID_REQUEST", 400);
+        }
+
+        const receipt = await context.invoke(async (signal) => {
+            try {
+                const body = await playbackBody(request, signal);
+                const fields = [
+                    "url",
+                    "items",
+                    "requestId",
+                    "voiceChannelId",
+                    "expectedRuntimeId",
+                    "expectedRevision",
+                ];
+
+                context.assertCurrent();
+
+                if (
+                    Object.keys(body).length !== fields.length ||
+                    !fields.every((field) => Object.hasOwn(body, field)) ||
+                    typeof body.url !== "string" ||
+                    !body.url.trim() ||
+                    body.url.length > 2048 ||
+                    !uuid(body.requestId) ||
+                    !uuid(body.expectedRuntimeId) ||
+                    typeof body.voiceChannelId !== "string" ||
+                    !isDiscordId(body.voiceChannelId) ||
+                    !Number.isSafeInteger(body.expectedRevision) ||
+                    (body.expectedRevision as number) < 0
+                ) {
+                    throw new PlaybackFailure("INVALID_REQUEST", 400);
+                }
+
+                const selected = parsePlaylistSelection(body.items);
+                const actor = { actorId: context.session.user.id, guildId };
+
+                this.charge(actor.actorId, guildId);
+                const command = this.options!.commands(
+                    signal,
+                    context.assertCurrent,
+                    requestTrace(request),
+                ).startPlaylist;
+
+                if (!command) {
+                    throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
+                }
+
+                const plan = await this.loadPlaylist(
+                    body.url.trim(),
+                    guildId,
+                    context,
+                    signal,
+                );
+                const batch = selectPlaylistItems(plan, selected);
+
+                context.assertCurrent();
+                signal.throwIfAborted();
+                const result = await command.execute({
+                    ...actor,
+                    ...batch,
+                    requestId: body.requestId.toLowerCase(),
+                    voiceChannelId: body.voiceChannelId,
+                    expectedRuntimeId: body.expectedRuntimeId.toLowerCase(),
+                    expectedRevision: body.expectedRevision as number,
+                });
+
+                if (result.status === "rejected") {
+                    throw new PlaybackFailure(
+                        result.code,
+                        statusFor(result.code),
+                    );
+                }
+
+                return {
+                    requestId: result.requestId,
+                    sessionId: result.sessionId,
+                    revision: result.revision,
+                    itemIds: result.itemIds,
+                };
+            } catch (cause: unknown) {
+                if (cause instanceof PlaylistSelectionFailure) {
+                    throw new PlaybackFailure(
+                        cause.code,
+                        cause.code === "INVALID_REQUEST" ? 400 : 409,
+                    );
+                }
+
+                throw cause;
+            }
+        }, context.signal);
+
+        context.assertCurrent();
+        response
+            .writeHead(202, {
+                "Content-Type": "application/json; charset=utf-8",
+            })
+            .end(JSON.stringify(receipt));
+    }
     private async importPlaylist(
         request: IncomingMessage,
         response: ServerResponse,
@@ -464,6 +580,21 @@ export class WebPlaybackRoutes {
 
         if (preview) {
             await this.preview(request, response, preview[1]!, context);
+
+            return;
+        }
+
+        const initialPlaylist = path.match(
+            /^\/api\/guilds\/([^/]+)\/playback\/playlist$/,
+        );
+
+        if (initialPlaylist) {
+            await this.startPlaylist(
+                request,
+                response,
+                initialPlaylist[1]!,
+                context,
+            );
 
             return;
         }
