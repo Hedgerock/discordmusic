@@ -14,6 +14,8 @@ import {
     stopPlayback,
 } from "@discordmusic/web/lib/playback.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
+import { upcomingQueueLimit as coreQueueLimit } from "@discordmusic/core/model/queue-limits.js";
+import { upcomingQueueLimit as browserQueueLimit } from "@discordmusic/web/lib/playback.js";
 
 const runtimeId = "43acdf53-47f8-43ce-978c-4f2251d5250a";
 const sessionId = "e6e562f2-98ca-4eb4-89e1-1c5cdd9502b1";
@@ -51,6 +53,34 @@ const response = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
 
 describe("browser playback contract and ordering", () => {
+    it("should_accept_full_150_entry_snapshot_when_browser_and_core_limits_agree", () => {
+        //given
+        const items = Array.from({ length: 150 }, (_, index) => ({
+            itemId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}`,
+            trackReference: sessionTrack.trackReference,
+        }));
+
+        //when
+        const value = parsePlayback({ ...playing, upcoming: items });
+
+        //then
+        expect(coreQueueLimit).toBe(150);
+        expect(browserQueueLimit).toBe(coreQueueLimit);
+        expect(value.upcoming).toHaveLength(150);
+    });
+    it("should_reject_151_entry_snapshot_when_future_capacity_is_exceeded", () => {
+        //given
+        const items = Array.from({ length: 151 }, (_, index) => ({
+            itemId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}`,
+            trackReference: sessionTrack.trackReference,
+        }));
+
+        //when
+        const parse = () => parsePlayback({ ...playing, upcoming: items });
+
+        //then
+        expect(parse).toThrow();
+    });
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();

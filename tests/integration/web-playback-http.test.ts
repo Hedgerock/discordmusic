@@ -7,13 +7,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
-import type { PlaybackSession } from "@discordmusic/core/model/playback-session.js";
+import type {
+    PlaybackSession,
+    SessionTrack,
+} from "@discordmusic/core/model/playback-session.js";
 import type { FeatureReading } from "@discordmusic/adapters/audio/audio-features.js";
 import type { VisualizationEvent } from "@discordmusic/adapters/audio/visualization-event.js";
+import { parsePlayback } from "@discordmusic/web/lib/playback.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import {
     deferred,
     sessionRequest as request,
+    sessionTrack,
 } from "../support/session-fixture.js";
 
 const opened: {
@@ -24,6 +29,7 @@ const opened: {
 
 async function setup(
     options: {
+        track?: SessionTrack;
         maxStreams?: number;
         userLimit?: number;
         expiresMs?: number;
@@ -36,7 +42,7 @@ async function setup(
     } = {},
 ) {
     const playback = createWebPlayback(
-        undefined,
+        options.track,
         options.visualization ? { visualization: options.visualization } : {},
     );
     const store = new WebSessions();
@@ -215,6 +221,80 @@ describe("authenticated playback HTTP and SSE", () => {
         },
     });
 
+    it("should_deliver_150_entries_through_http_and_sse_when_last_slot_is_filled", async () => {
+        //given
+        const app = await setup({
+            checkIntervalMs: 20_000,
+            track: {
+                ...sessionTrack,
+                title: "\u0001".repeat(256),
+                artist: "\u0001".repeat(256),
+                attribution: "\u0001".repeat(4096),
+            },
+        });
+
+        expect((await app.post(app.body)).status).toBe(202);
+        const first = app.sessions.read(request.guildId)!;
+
+        for (let index = 0; index < 149; index++) {
+            expect(
+                app.sessions.mutateQueue({
+                    ...request,
+                    sessionId: first.sessionId!,
+                    action: "add",
+                    requestId: randomUUID(),
+                    expectedQueueVersion: app.sessions.read(request.guildId)!
+                        .queueVersion,
+                    trackReference: request.trackReference,
+                }).status,
+            ).toBe("applied");
+        }
+
+        const events = await stream(await app.get(`${app.base}/events`));
+
+        expect((await events.next())?.upcoming).toHaveLength(149);
+        const path = `${app.base}/${first.sessionId}/queue/items`;
+
+        //when
+        const added = await app.post(
+            {
+                requestId: randomUUID(),
+                expectedQueueVersion: app.sessions.read(request.guildId)!
+                    .queueVersion,
+                trackReference: request.trackReference,
+            },
+            path,
+        );
+        const event = await events.next();
+        const http = await app.get();
+        const payload = await http.text();
+        const snapshot = parsePlayback(JSON.parse(payload));
+        const before = app.sessions.read(request.guildId);
+        const overflow = await app.post(
+            {
+                requestId: randomUUID(),
+                expectedQueueVersion: before!.queueVersion,
+                trackReference: request.trackReference,
+            },
+            path,
+        );
+
+        //then
+        expect(added.status).toBe(201);
+        expect(http.status).toBe(200);
+        expect(Buffer.byteLength(payload, "utf8")).toBeGreaterThan(64 * 1024);
+        expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(
+            128 * 1024,
+        );
+        expect(snapshot.upcoming).toHaveLength(150);
+        expect(parsePlayback(event).upcoming).toEqual(snapshot.upcoming);
+        expect(overflow.status).toBe(409);
+        expect(await overflow.json()).toMatchObject({
+            error: { code: "QUEUE_FULL" },
+        });
+        expect(app.sessions.read(request.guildId)).toBe(before);
+        await events.reader.cancel();
+    });
     it("should_deliver_only_public_bound_frames_without_per_frame_access_checks_when_http_stream_is_authorized", async () => {
         //given
         const app = await setup({ visualization, checkIntervalMs: 20000 });

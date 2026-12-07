@@ -1,3 +1,6 @@
+// Mirrored from the core boundary; contract tests keep both limits aligned.
+export const upcomingQueueLimit = 150;
+
 export interface BrowserTrack {
     readonly trackReference: string;
     readonly title: string;
@@ -183,7 +186,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         (value.state === "playing" && value.pauseRequested) ||
         (terminal && value.pauseRequested) ||
         !Array.isArray(value.upcoming) ||
-        value.upcoming.length > 50 ||
+        value.upcoming.length > upcomingQueueLimit ||
         !Array.isArray(value.history) ||
         value.history.length > 20 ||
         !Array.isArray(value.tracks) ||
@@ -642,7 +645,7 @@ export const playbackError = (code: string): string =>
         PLAYBACK_BUSY: "На сервере уже выполняется музыкальный сеанс.",
         STALE_QUEUE: "Очередь уже изменилась. Состояние будет обновлено.",
         STALE_ITEM: "Текущий трек уже сменился. Состояние будет обновлено.",
-        QUEUE_FULL: "Очередь заполнена: не более 50 следующих треков.",
+        QUEUE_FULL: `Очередь заполнена: не более ${upcomingQueueLimit} следующих треков.`,
         NO_NEXT_TRACK: "Следующего трека нет.",
         NO_PREVIOUS_TRACK: "Предыдущего трека нет.",
         TEXT_ACCESS_REVOKED: "Не хватает текстовых прав для следующего трека.",

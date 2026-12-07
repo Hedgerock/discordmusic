@@ -1,3 +1,4 @@
+import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
 import type {
     QueuePlaybackPort,
@@ -26,7 +27,7 @@ export class RequestQueuePlayback {
 
         if (
             !request.trackReferences.length ||
-            request.trackReferences.length > 51 ||
+            request.trackReferences.length > upcomingQueueLimit + 1 ||
             !values.every(
                 (x) =>
                     typeof x === "string" &&

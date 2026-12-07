@@ -6,6 +6,7 @@ import type {
     SessionState,
     SessionTrack,
 } from "@discordmusic/core/model/playback-session.js";
+import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 
 export type QueueState = Exclude<SessionState, "idle"> | "transitioning";
 export type {
@@ -206,7 +207,7 @@ export class PlaybackQueue {
             return rejected("INVALID_REQUEST");
         }
 
-        if (this.value.upcoming.length >= 50) {
+        if (this.value.upcoming.length >= upcomingQueueLimit) {
             return rejected("QUEUE_FULL");
         }
 
@@ -341,7 +342,7 @@ export class PlaybackQueue {
             return rejected("NO_PREVIOUS_TRACK");
         }
 
-        if (this.value.upcoming.length >= 50) {
+        if (this.value.upcoming.length >= upcomingQueueLimit) {
             return rejected("QUEUE_FULL");
         }
 

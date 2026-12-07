@@ -27,3 +27,4 @@
 | ADR-0020 | [Оценка метаданных записи](records/ADR-0020-recording-metadata-assessment.md)                                 |
 | ADR-0021 | [Полный цикл контрольного плейлиста](records/ADR-0021-approved-playlist-audio-pilot.md)                       |
 | ADR-0022 | [Предпросмотр плейлиста в веб-плеере](records/ADR-0022-web-playlist-preview.md)                               |
+| ADR-0023 | [Очередь на 150 следующих треков](records/ADR-0023-queue-capacity-150.md)                                     |

@@ -13,6 +13,36 @@ const request = {
 };
 
 describe("queue architecture boundary", () => {
+    it("should_admit_151_total_entries_when_current_and_future_capacity_are_used", async () => {
+        //given
+        const access: PlaybackAccessPort = {
+            check: vi.fn(async () => ({
+                status: "available" as const,
+                canView: true,
+                canConnect: true,
+                actorVoiceChannelId: request.voiceChannelId,
+                botCanPlay: true,
+            })),
+        };
+        const port = {
+            requestQueue: vi
+                .fn<QueuePlaybackPort["requestQueue"]>()
+                .mockRejectedValue(new Error("cancelled diagnostic")),
+        };
+
+        //when
+        await new RequestQueuePlayback(access, port).execute({
+            ...request,
+            trackReferences: Array(151).fill(request.trackReferences[0]),
+        });
+
+        //then
+        expect(access.check).toHaveBeenCalledOnce();
+        expect(port.requestQueue).toHaveBeenCalledOnce();
+        expect(
+            port.requestQueue.mock.calls[0]![0].trackReferences,
+        ).toHaveLength(151);
+    });
     it("should_preserve_immutable_request_and_wait_for_port_when_access_is_granted", async () => {
         //given
         const pending = deferred<never>();
@@ -87,7 +117,7 @@ describe("queue architecture boundary", () => {
             expect(JSON.stringify(result)).not.toContain("private");
         },
     );
-    it.each([0, 52])(
+    it.each([0, 152])(
         "should_validate_size_before_access_when_item_count_is_%s",
         async (count) => {
             //given

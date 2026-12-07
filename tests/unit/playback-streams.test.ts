@@ -151,7 +151,7 @@ describe("bounded playback observers", () => {
                         ...snapshot,
                         track: {
                             ...snapshot.track!,
-                            attribution: "x".repeat(65536),
+                            attribution: "x".repeat(131072),
                         },
                     }),
                 },

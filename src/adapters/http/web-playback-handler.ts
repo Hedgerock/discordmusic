@@ -22,6 +22,7 @@ import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
 import { playbackBody } from "@discordmusic/adapters/http/playback-json.js";
 import {
+    playbackSnapshotLimitBytes,
     PlaybackStreams,
     publicSnapshot,
 } from "@discordmusic/adapters/http/playback-streams.js";
@@ -374,7 +375,9 @@ export class WebPlaybackRoutes {
             context.assertCurrent();
             const payload = JSON.stringify(body);
 
-            if (Buffer.byteLength(payload, "utf8") > 64 * 1024) {
+            if (
+                Buffer.byteLength(payload, "utf8") > playbackSnapshotLimitBytes
+            ) {
                 throw new PlaybackPayloadFailure();
             }
 

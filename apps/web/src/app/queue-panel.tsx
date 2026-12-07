@@ -7,7 +7,10 @@ import type {
     BrowserQueueItem,
     QueueOperation,
 } from "@discordmusic/web/lib/playback";
-import { formatPlaybackTime } from "@discordmusic/web/lib/playback";
+import {
+    formatPlaybackTime,
+    upcomingQueueLimit,
+} from "@discordmusic/web/lib/playback";
 
 function Icon({
     kind,
@@ -211,7 +214,9 @@ export default function QueuePanel({
         <div className="queue-panel">
             <h4 ref={heading} tabIndex={-1}>
                 {snapshot.state === "failed" ? "Не проиграно" : "Далее"}{" "}
-                <span>({snapshot.upcoming.length}/50)</span>
+                <span>
+                    ({snapshot.upcoming.length}/{upcomingQueueLimit})
+                </span>
             </h4>
             {!snapshot.upcoming.length ? (
                 <p className="queue-empty">Следующих треков пока нет.</p>

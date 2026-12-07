@@ -154,6 +154,83 @@ describe("production web page through the actual HTTP adapter", () => {
 
         return page;
     }
+    it("should_render_move_and_remove_full_150_entry_queue_when_capacity_is_reached", async () => {
+        //given
+        const page = await openVisual();
+        const state = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        for (let index = 0; index < 150; index++) {
+            expect(
+                auth!.playback.sessions.mutateQueue({
+                    ...sessionRequest,
+                    sessionId: state.sessionId!,
+                    action: "add",
+                    trackReference: sessionTrack.trackReference,
+                    requestId: `seed-${index}`,
+                    expectedQueueVersion: auth!.playback.sessions.read(
+                        sessionRequest.guildId,
+                    )!.queueVersion,
+                }).status,
+            ).toBe("applied");
+        }
+
+        //when
+        await page.reload();
+        await page
+            .getByLabel("Сервер", { exact: true })
+            .selectOption(sessionRequest.guildId);
+        await page
+            .getByLabel("Голосовой канал", { exact: true })
+            .selectOption(sessionRequest.voiceChannelId);
+        await page
+            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .waitFor();
+        await waitForDraws(page, 12);
+        const draws = await visualDrawCount(page);
+        const rows = page.locator(".queue-list > li");
+        const add = page.getByRole("button", {
+            name: "Добавить в очередь",
+            exact: true,
+        });
+        const lastId = await rows.last().getAttribute("data-item-id");
+        const handle = rows
+            .last()
+            .getByRole("button", { name: /^Переместить трек/ });
+
+        await handle.click();
+        await handle.press("Home");
+        await handle.press("Enter");
+        await vi.waitFor(async () =>
+            expect(await rows.first().getAttribute("data-item-id")).toBe(
+                lastId,
+            ),
+        );
+        await waitForDraws(page, draws + 6);
+        expect(await add.isDisabled()).toBe(true);
+        await rows
+            .last()
+            .getByRole("button", { name: /^Удалить трек/ })
+            .click();
+        await page
+            .getByRole("heading", { name: "Далее (149/150)", exact: true })
+            .waitFor();
+
+        //then
+        await vi.waitFor(async () => expect(await add.isEnabled()).toBe(true));
+        await add.click();
+        await page
+            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .waitFor();
+        expect(await rows.count()).toBe(150);
+        expect(await add.isDisabled()).toBe(true);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        expect(await rows.count()).toBe(0);
+    }, 25_000);
     it("should_correlate_browser_snapshot_and_sse_through_next_proxy_when_diagnostics_are_enabled", async () => {
         //given
         const records: Record<string, unknown>[] = [];

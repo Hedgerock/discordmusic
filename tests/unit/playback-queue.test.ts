@@ -21,50 +21,58 @@ const add = (queue: PlaybackQueue, id: string) =>
     queue.add(sessionTrack.trackReference, id, queue.snapshot().queueVersion);
 
 describe("pure bounded playback queue", () => {
-    it("should_fit_full_snapshot_when_queue_history_and_unicode_metadata_reach_limits", () => {
-        //given
-        const reference = "r".repeat(128);
-        const track = {
-            ...sessionTrack,
-            trackReference: reference,
-            title: "я".repeat(256),
-            artist: "界".repeat(256),
-            attribution: "界".repeat(4096),
-        };
-        const queue = new PlaybackQueue({
-            runtimeId: "runtime",
-            sessionId: "session",
-            guildId: "guild",
-            voiceChannelId: "voice",
-            first: { itemId: "first", trackReference: reference },
-            tracks: [track],
-        });
-        const id = (index: number) => ("item-" + index).padEnd(128, "x");
+    it.each(["unicode", "escaped"])(
+        "should_fit_full_snapshot_when_queue_history_and_metadata_reach_limits_with_%s",
+        (encoding) => {
+            //given
+            const reference = "r".repeat(128);
+            const track = {
+                ...sessionTrack,
+                trackReference: reference,
+                title: (encoding === "unicode" ? "я" : "\u0001").repeat(256),
+                artist: (encoding === "unicode" ? "界" : "\u0001").repeat(256),
+                attribution: (encoding === "unicode" ? "界" : "\u0001").repeat(
+                    4096,
+                ),
+            };
+            const queue = new PlaybackQueue({
+                runtimeId: "runtime",
+                sessionId: "session",
+                guildId: "guild",
+                voiceChannelId: "voice",
+                first: { itemId: "first", trackReference: reference },
+                tracks: [track],
+            });
+            const id = (index: number) => ("item-" + index).padEnd(128, "x");
 
-        for (let i = 0; i < 50; i++) {
-            queue.add(reference, id(i), queue.snapshot().queueVersion);
-        }
+            for (let i = 0; i < 150; i++) {
+                queue.add(reference, id(i), queue.snapshot().queueVersion);
+            }
 
-        queue.playing("first");
+            queue.playing("first");
 
-        //when
-        for (let i = 0; i < 20; i++) {
-            queue.complete(queue.snapshot().currentItemId);
-            queue.playing(queue.snapshot().currentItemId);
-        }
+            //when
+            for (let i = 0; i < 20; i++) {
+                queue.complete(queue.snapshot().currentItemId);
+                queue.playing(queue.snapshot().currentItemId);
+            }
 
-        for (let i = 50; i < 70; i++) {
-            queue.add(reference, id(i), queue.snapshot().queueVersion);
-        }
+            for (let i = 150; i < 170; i++) {
+                queue.add(reference, id(i), queue.snapshot().queueVersion);
+            }
 
-        //then
-        expect(queue.snapshot().upcoming).toHaveLength(50);
-        expect(queue.snapshot().history).toHaveLength(20);
-        expect(queue.snapshot().tracks).toHaveLength(1);
-        expect(
-            Buffer.byteLength(JSON.stringify(queue.snapshot()), "utf8"),
-        ).toBeLessThanOrEqual(64 * 1024);
-    });
+            //then
+            expect(queue.snapshot().upcoming).toHaveLength(150);
+            expect(queue.snapshot().history).toHaveLength(20);
+            expect(
+                Buffer.byteLength(JSON.stringify(queue.snapshot()), "utf8"),
+            ).toBeGreaterThan(64 * 1024);
+            expect(queue.snapshot().tracks).toHaveLength(1);
+            expect(
+                Buffer.byteLength(JSON.stringify(queue.snapshot()), "utf8"),
+            ).toBeLessThanOrEqual(128 * 1024);
+        },
+    );
 
     it("should_keep_distinct_occurrences_and_immutable_snapshots_when_the_same_track_is_added", () => {
         //given
@@ -91,7 +99,7 @@ describe("pure bounded playback queue", () => {
         //given
         const queue = setup();
 
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 150; i++) {
             add(queue, "item-" + i);
         }
 
@@ -102,6 +110,40 @@ describe("pure bounded playback queue", () => {
         //then
         expect(result).toMatchObject({ code: "QUEUE_FULL" });
         expect(queue.snapshot()).toBe(before);
+    });
+    it("should_allow_150_future_entries_in_addition_to_current_when_capacity_is_reached", () => {
+        //given
+        const queue = setup();
+
+        //when
+        for (let index = 0; index < 150; index++) {
+            expect(add(queue, "future-" + index).status).toBe("applied");
+        }
+
+        //then
+        expect(queue.snapshot().upcoming).toHaveLength(150);
+        expect(queue.snapshot().currentItemId).toBe("a");
+        expect(queue.snapshot().history).toHaveLength(0);
+        expect(
+            new Set(queue.snapshot().upcoming.map((item) => item.itemId)).size,
+        ).toBe(150);
+    });
+    it("should_allow_one_more_entry_when_item_is_removed_from_full_queue", () => {
+        //given
+        const queue = setup();
+
+        for (let index = 0; index < 150; index++) {
+            add(queue, "future-" + index);
+        }
+
+        //when
+        queue.remove("future-149", queue.snapshot().queueVersion);
+        const result = add(queue, "replacement");
+
+        //then
+        expect(result.status).toBe("applied");
+        expect(queue.snapshot().upcoming).toHaveLength(150);
+        expect(queue.snapshot().upcoming.at(-1)?.itemId).toBe("replacement");
     });
     it("should_move_only_the_named_future_item_when_positions_change", () => {
         //given
@@ -426,7 +468,7 @@ describe("pure bounded playback queue", () => {
             queue.complete("a");
             queue.playing("b");
 
-            for (let i = 0; i < 50; i++) {
+            for (let i = 0; i < 150; i++) {
                 add(queue, "full-" + i);
             }
 

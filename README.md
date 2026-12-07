@@ -225,9 +225,11 @@ The position bar is read-only. Use the add control to append occurrences, next/p
 A pointer drag previews placement; keyboard move uses arrows/Home/End, Enter to confirm, and Escape to cancel. The confirmed server order is shared across tabs.
 
 Tracks advance in one voice connection. Manual next/previous starts the selected track, including from pause; adding upcoming items preserves the current pause.
-Stop clears upcoming items; failure retains unplayed items for display. History is held in memory, with at most 50 upcoming and 20 prior occurrences.
+Stop clears upcoming items; failure retains unplayed items for display. History is held in memory, with at most 150 upcoming and 20 prior occurrences.
+The current track is separate from the 150 upcoming slots. A full queue rejects another item; removing an item makes room again.
+See [ADR-0023](docs/decisions/records/ADR-0023-queue-capacity-150.md) and the [queue test procedure](docs/testing/playback-queue-testing.md) (Russian).
+The [capacity acceptance](docs/testing/results/2026-12-07-queue-capacity-150-acceptance.md) records confirmation of successful project checks and expected manual queue behavior.
 Seeking, saved playlists, and a mini-player remain planned.
-The [queue acceptance procedure](docs/testing/playback-queue-testing.md) (Russian) defines the pending live scenarios.
 
 Current Google Chrome and Microsoft Edge are the primary browser targets.
 Closing the page or signing out preserves music.

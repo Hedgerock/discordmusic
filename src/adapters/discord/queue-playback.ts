@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Client } from "discord.js";
 
+import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     DiagnosticLog,
     FinishDiagnostic,
@@ -261,7 +262,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         if (
             !guild ||
             request.trackReferences.length < 1 ||
-            request.trackReferences.length > 51 ||
+            request.trackReferences.length > upcomingQueueLimit + 1 ||
             request.trackReferences.some(
                 (x) => x !== sessionTrack.trackReference,
             )

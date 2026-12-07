@@ -321,6 +321,44 @@ function analysisPool(
 }
 
 describe("one voice connection across queue item lifecycles", () => {
+    it("should_prepare_only_current_audio_when_150_future_entries_are_admitted", async () => {
+        //given
+        const app = setup(151);
+        const pending = app.execute();
+
+        onTestFinished(async () => {
+            app.controller.abort(new SessionStop());
+            await pending;
+        });
+
+        //when
+        await app.ready(0);
+        const playing = app.snapshots.at(-1)!;
+
+        app.controller.abort(new SessionStop());
+        const result = await pending;
+
+        //then
+        expect(playing.upcoming).toHaveLength(150);
+        expect(app.player.play).toHaveBeenCalledOnce();
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(transcodeMp3).toHaveBeenCalledOnce();
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+        expect(result.state).toBe("stopped");
+        expect(result.cleanupComplete).toBe(true);
+    });
+    it("should_reject_before_voice_connection_when_total_entries_exceed_151", async () => {
+        //given
+        const app = setup(152);
+
+        //when
+        const pending = app.execute();
+
+        //then
+        await expect(pending).rejects.toThrow("queue admission");
+        expect(joinVoiceChannel).not.toHaveBeenCalled();
+        expect(source.open).not.toHaveBeenCalled();
+    });
     it("should_record_aborted_startup_when_session_is_cancelled_before_playing", async () => {
         //given
         const records: Record<string, unknown>[] = [];

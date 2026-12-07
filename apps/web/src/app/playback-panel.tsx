@@ -21,6 +21,7 @@ import {
     setPlaybackPaused,
     startPlayback,
     stopPlayback,
+    upcomingQueueLimit,
 } from "@discordmusic/web/lib/playback";
 import type {
     BrowserPlayback,
@@ -803,7 +804,7 @@ export default function PlaybackPanel({
                                     "paused",
                                 ].includes(snapshot.state) ||
                                 !catalog ||
-                                snapshot.upcoming.length >= 50
+                                snapshot.upcoming.length >= upcomingQueueLimit
                             }
                             onClick={() => {
                                 void run("queue", {
