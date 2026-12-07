@@ -260,11 +260,14 @@ export async function startMusicBackend(
                                 playlistPreview: (
                                     url: string,
                                     signal: AbortSignal,
+                                    limit?: number,
                                 ) =>
                                     readPlaylistPreview(
                                         url,
                                         config.youtubeApiKey!,
                                         signal,
+                                        fetch,
+                                        limit,
                                     ),
                             }
                           : {}),

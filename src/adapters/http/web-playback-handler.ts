@@ -3,8 +3,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
     parsePlaylistSelection,
     PlaylistSelectionFailure,
+    selectionWindowLimit,
     selectPlaylistItems,
 } from "@discordmusic/adapters/catalog/playlist-selection.js";
+import {
+    isPlaylistWindowLimit,
+    playlistPageSize,
+} from "@discordmusic/adapters/catalog/youtube-playlist.js";
+import {
+    playlistPreviewLimitBytes,
+    playlistRequestLimitBytes,
+} from "@discordmusic/adapters/catalog/playlist-preview.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
 import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
@@ -40,6 +49,7 @@ export interface WebPlaybackOptions extends PlaybackStreamOptions {
     readonly playlistPreview?: (
         url: string,
         signal: AbortSignal,
+        limit?: number,
     ) => Promise<PlaylistPreview>;
     readonly commands: (
         signal: AbortSignal,
@@ -235,6 +245,7 @@ export class WebPlaybackRoutes {
         context: PlaybackHttpContext,
         signal: AbortSignal,
         before?: (snapshot: PlaybackSession) => void,
+        limit = playlistPageSize,
     ): Promise<PlaylistPreview> {
         if (!this.options?.playlistPreview) {
             throw new PlaybackFailure("PLAYLIST_PREVIEW_UNAVAILABLE", 503);
@@ -269,7 +280,11 @@ export class WebPlaybackRoutes {
             const current = await authorize();
 
             before?.(current);
-            const payload = await this.options.playlistPreview(url, signal);
+            const payload = await this.options.playlistPreview(
+                url,
+                signal,
+                limit,
+            );
 
             await authorize();
 
@@ -316,7 +331,11 @@ export class WebPlaybackRoutes {
             context.assertCurrent();
 
             if (
-                Object.keys(body).length !== 1 ||
+                Object.keys(body).some(
+                    (key) => !["url", "limit"].includes(key),
+                ) ||
+                (Object.hasOwn(body, "limit") &&
+                    !isPlaylistWindowLimit(body.limit)) ||
                 typeof body.url !== "string" ||
                 !body.url.trim() ||
                 body.url.length > 2048
@@ -324,15 +343,28 @@ export class WebPlaybackRoutes {
                 throw new PlaybackFailure("INVALID_REQUEST", 400);
             }
 
-            return this.loadPlaylist(body.url.trim(), guildId, context, signal);
+            return this.loadPlaylist(
+                body.url.trim(),
+                guildId,
+                context,
+                signal,
+                undefined,
+                (body.limit as number | undefined) ?? playlistPageSize,
+            );
         }, context.signal);
 
         context.assertCurrent();
+        const json = JSON.stringify(result);
+
+        if (Buffer.byteLength(json, "utf8") > playlistPreviewLimitBytes) {
+            throw new PlaybackFailure("PLAYLIST_RESPONSE_TOO_LARGE", 503);
+        }
+
         response
             .writeHead(200, {
                 "Content-Type": "application/json; charset=utf-8",
             })
-            .end(JSON.stringify(result));
+            .end(json);
     }
     private async startPlaylist(
         request: IncomingMessage,
@@ -354,7 +386,12 @@ export class WebPlaybackRoutes {
 
         const receipt = await context.invoke(async (signal) => {
             try {
-                const body = await playbackBody(request, signal);
+                const body = await playbackBody(
+                    request,
+                    signal,
+                    false,
+                    playlistRequestLimitBytes,
+                );
                 const fields = [
                     "url",
                     "items",
@@ -401,6 +438,8 @@ export class WebPlaybackRoutes {
                     guildId,
                     context,
                     signal,
+                    undefined,
+                    selectionWindowLimit(selected),
                 );
                 const batch = selectPlaylistItems(plan, selected);
 
@@ -468,7 +507,12 @@ export class WebPlaybackRoutes {
 
         const receipt = await context.invoke(async (signal) => {
             try {
-                const body = await playbackBody(request, signal);
+                const body = await playbackBody(
+                    request,
+                    signal,
+                    false,
+                    playlistRequestLimitBytes,
+                );
                 const fields = [
                     "url",
                     "items",
@@ -519,6 +563,7 @@ export class WebPlaybackRoutes {
                             );
                         }
                     },
+                    selectionWindowLimit(selected),
                 );
                 const batch = selectPlaylistItems(plan, selected);
 

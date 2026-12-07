@@ -16,13 +16,14 @@ import {
     playlistPlan,
     playlistSelection,
     playlistUrl,
+    playlistWindowPlan,
 } from "../support/playlist-plan.js";
 
 const plan: PlaylistPreview = {
-    schema: 1,
+    schema: 2,
     provider: "youtube",
     playlistId: "PLKoUDBO0HxQM",
-    limit: 5,
+    limit: 50,
     hasMore: false,
     items: [],
 };
@@ -35,7 +36,11 @@ const releaseSourceReads: (() => void)[] = [];
 
 async function setup(
     reader:
-        | ((url: string, signal: AbortSignal) => Promise<PlaylistPreview>)
+        | ((
+              url: string,
+              signal: AbortSignal,
+              limit?: number,
+          ) => Promise<PlaylistPreview>)
         | null = async () => plan,
 ) {
     const playback = createWebPlayback();
@@ -124,7 +129,11 @@ afterEach(async () => {
 
 async function batchFixture(
     reader:
-        | ((url: string, signal: AbortSignal) => Promise<PlaylistPreview>)
+        | ((
+              url: string,
+              signal: AbortSignal,
+              limit?: number,
+          ) => Promise<PlaylistPreview>)
         | null = async () => playlistPlan,
 ) {
     const fixture = await setup(reader);
@@ -1017,5 +1026,239 @@ describe("playlist launch final mutation boundary", () => {
             before,
         );
         expect(fixture.playback.runs).toHaveLength(1);
+    });
+});
+
+describe("bounded paginated playlist HTTP", () => {
+    it("should_read_three_explicit_windows_and_start_all_150_occurrences_within_shared_quota", async () => {
+        //given
+        const fixture = await setup(async (_url, _signal, limit = 50) =>
+            playlistWindowPlan(limit, limit, true),
+        );
+
+        fixture.playback.controls.autoPlaying = true;
+
+        //when
+        for (const limit of [50, 100, 150]) {
+            const response = await fixture.post({ url: playlistUrl, limit });
+
+            expect(response.status).toBe(200);
+            expect(await response.json()).toMatchObject({
+                schema: 2,
+                limit,
+                hasMore: true,
+            });
+        }
+
+        const before = fixture.playback.sessions.read(sessionRequest.guildId)!;
+        const body = {
+            requestId: randomUUID(),
+            expectedRuntimeId: before.runtimeId,
+            expectedRevision: before.revision,
+            voiceChannelId: sessionRequest.voiceChannelId,
+            url: playlistUrl,
+            items: playlistWindowPlan(150).items.map(
+                ({ position, videoId }) => ({ position, videoId }),
+            ),
+        };
+
+        expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(4096);
+        expect(Buffer.byteLength(JSON.stringify(body))).toBeLessThan(16 * 1024);
+        const response = await fetch(
+            fixture.origin +
+                `/api/guilds/${sessionRequest.guildId}/playback/playlist`,
+            {
+                method: "POST",
+                headers: fixture.headers,
+                body: JSON.stringify(body),
+            },
+        );
+        const receipt = (await response.json()) as { itemIds: string[] };
+        const current = fixture.playback.sessions.read(sessionRequest.guildId)!;
+
+        //then
+        expect(response.status).toBe(202);
+        expect(receipt.itemIds).toHaveLength(150);
+        expect(new Set(receipt.itemIds).size).toBe(150);
+        expect(receipt.itemIds).toEqual([
+            current.currentItemId,
+            ...current.upcoming.map((item) => item.itemId),
+        ]);
+        expect(current.upcoming).toHaveLength(149);
+        expect(current.queueVersion).toBe(1);
+        expect(fixture.read.mock.calls.map((args) => args[2])).toEqual([
+            50, 100, 150, 150,
+        ]);
+        expect(fixture.playback.runs).toHaveLength(1);
+    });
+    it("should_append_150_items_atomically_and_replay_once_when_full_selection_spans_three_pages", async () => {
+        //given
+        const fixture = await batchFixture(async (_url, _signal, limit = 50) =>
+            playlistWindowPlan(limit, limit),
+        );
+        const body = {
+            ...fixture.body,
+            items: playlistWindowPlan(150).items.map(
+                ({ position, videoId }) => ({ position, videoId }),
+            ),
+        };
+
+        //when
+        const first = await fixture.batch(body);
+        const receipt = (await first.json()) as {
+            itemIds: string[];
+            revision: number;
+        };
+        const repeated = await fixture.batch(body);
+        const current = fixture.playback.sessions.read(sessionRequest.guildId)!;
+
+        //then
+        expect(first.status).toBe(201);
+        expect(repeated.status).toBe(201);
+        expect(await repeated.json()).toEqual(receipt);
+        expect(current.upcoming).toHaveLength(150);
+        expect(current.queueVersion).toBe(fixture.current.queueVersion + 1);
+        expect(receipt.revision).toBe(fixture.current.revision + 1);
+        expect(fixture.read.mock.calls.map((args) => args[2])).toEqual([
+            150, 150,
+        ]);
+    });
+    it("should_reject_entire_batch_when_selected_position_on_last_page_changed", async () => {
+        //given
+        const source = playlistWindowPlan(150, 150);
+        const fixture = await batchFixture(async () => ({
+            ...source,
+            items: source.items.map((item) =>
+                item.position === 149
+                    ? { ...item, videoId: "different01" }
+                    : item,
+            ),
+        }));
+        const body = {
+            ...fixture.body,
+            items: source.items.map(({ position, videoId }) => ({
+                position,
+                videoId,
+            })),
+        };
+        const before = fixture.playback.sessions.read(sessionRequest.guildId)!;
+
+        //when
+        const response = await fixture.batch(body);
+
+        //then
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+            error: { code: "PLAYLIST_CHANGED" },
+        });
+        expect(fixture.playback.sessions.read(sessionRequest.guildId)).toEqual(
+            before,
+        );
+    });
+    it.each([null, 5, 0, 51, 151, "150", { page: 2 }])(
+        "should_reject_before_source_when_preview_window_is_invalid_%#",
+        async (limit) => {
+            //given
+            const fixture = await setup();
+
+            //when
+            const response = await fixture.post({ url: playlistUrl, limit });
+
+            //then
+            expect(response.status).toBe(400);
+            expect(fixture.read).not.toHaveBeenCalled();
+        },
+    );
+    it("should_reject_raw_provider_cursor_when_browser_requests_next_page", async () => {
+        //given
+        const fixture = await setup();
+
+        //when
+        const response = await fixture.post({
+            url: playlistUrl,
+            limit: 100,
+            pageToken: "untrusted-cursor",
+        });
+
+        //then
+        expect(response.status).toBe(400);
+        expect(fixture.read).not.toHaveBeenCalled();
+    });
+    it("should_preserve_old_4k_budget_for_preview_and_ordinary_commands_when_playlist_bodies_expand", async () => {
+        //given
+        const fixture = await setup();
+
+        //when
+        const preview = await fixture.post({
+            url: playlistUrl,
+            padding: "x".repeat(5000),
+        });
+        const normal = await fetch(
+            fixture.origin + `/api/guilds/${sessionRequest.guildId}/playback`,
+            {
+                method: "POST",
+                headers: fixture.headers,
+                body: JSON.stringify({
+                    ...sessionRequest,
+                    padding: "x".repeat(5000),
+                }),
+            },
+        );
+
+        //then
+        expect(preview.status).toBe(413);
+        expect(normal.status).toBe(413);
+        expect(fixture.read).not.toHaveBeenCalled();
+    });
+    it.each(["start", "append"])(
+        "should_reject_before_source_when_%s_body_exceeds_16k",
+        async (kind) => {
+            //given
+            const fixture = await playlistStartFixture();
+            const before = fixture.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            const path =
+                kind === "start"
+                    ? `/api/guilds/${sessionRequest.guildId}/playback/playlist`
+                    : `/api/guilds/${sessionRequest.guildId}/playback/${randomUUID()}/queue/playlist`;
+
+            //when
+            const response = await fetch(fixture.origin + path, {
+                method: "POST",
+                headers: fixture.headers,
+                body: JSON.stringify({
+                    ...fixture.body,
+                    padding: "x".repeat(16 * 1024),
+                }),
+            });
+
+            //then
+            expect(response.status).toBe(413);
+            expect(fixture.read).not.toHaveBeenCalled();
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId),
+            ).toEqual(before);
+        },
+    );
+    it("should_refuse_oversized_preview_before_serializing_success_response", async () => {
+        //given
+        const source = playlistWindowPlan(150, 150);
+        const fixture = await setup(async () => ({
+            ...source,
+            items: source.items.map((item) => ({
+                ...item,
+                title: "界".repeat(2048),
+            })),
+        }));
+
+        //when
+        const response = await fixture.post({ url: playlistUrl, limit: 150 });
+
+        //then
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+            error: { code: "PLAYLIST_RESPONSE_TOO_LARGE" },
+        });
     });
 });

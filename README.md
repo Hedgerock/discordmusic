@@ -13,7 +13,7 @@ Playback currently uses one approved Audius track: Purrple Cat — “Secret of 
 | Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                       |
 | Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending |
 | Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                       |
-| YouTube playlist preview, starting, and appending     | Accepted within the first five items and one reviewed mapping |
+| YouTube playlist preview, starting, and appending     | Accepted within bounded reading and one reviewed mapping      |
 | Spotify playlist links                                | Planned; source access and playback require verification      |
 | Search, saved playlists, seeking, and mini-window     | Planned                                                       |
 
@@ -104,7 +104,8 @@ Selected-item web appending is accepted separately below; complete playlist impo
 ## Preview a YouTube playlist
 
 The web player also provides a bounded YouTube playlist preview when the backend has `YOUTUBE_API_KEY` configured.
-The form shows the first five items, reviewed matches, unavailable entries, and whether more items exist.
+The form initially reads up to 50 items. **Load more** explicitly expands the prefix to 100 and then 150 items, with at most three provider pages.
+Reviewed matches, unavailable entries, source order, repeats, and the incomplete-list marker are preserved.
 Reading the preview does not start playback. Selected available items can be appended together to an active queue with the explicit add button.
 The server rechecks the playlist and access, preserves order and repeats, and rejects the whole batch if it cannot fit.
 See the [preview procedure](docs/testing/web-playlist-preview-testing.md) and [ADR-0022](docs/decisions/records/ADR-0022-web-playlist-preview.md) (Russian).
@@ -122,7 +123,16 @@ See the [start procedure](docs/testing/playlist-start-testing.md), [start API](d
 The [initial-start acceptance](docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md) records successful checks and build, complete audibility and cleanup, restart after stopping, preserved pause when appending, and rejection without Speak followed by recovery.
 The applied files match the reviewed implementation; no defects were reported.
 
-Only the visible first five items can be selected. Pagination, Spotify, and additional audio mappings remain pending.
+Selected loaded items can be started or appended as one batch, with at most 150 occurrences.
+An unchanged prefix preserves earlier choices; a changed prefix clears the selection for review. A failed or cancelled expansion keeps the earlier preview.
+Reaching the read budget keeps the list explicitly incomplete when more items exist.
+
+The web preview now uses schema 2; backend and frontend must be updated together. Playlist mutation bodies allow 16 KiB, while other commands retain 4 KiB. Preview responses are bounded to 512 KiB.
+See the [pagination contract](docs/contracts/playlist-pagination-api.md), [test procedure](docs/testing/playlist-pagination-testing.md), and [ADR-0026](docs/decisions/records/ADR-0026-bounded-playlist-pagination.md) (Russian).
+The [pagination acceptance](docs/testing/results/2026-12-07-playlist-pagination-acceptance.md) records successful checks and build and confirmation of the proposed manual scenarios: additional windows, explicit read limits, controls during loading, and restart of the short control playlist.
+The applied files match the reviewed implementation; no failed checks were reported.
+
+Spotify, additional audio mappings, and reading beyond three pages or 150 items remain pending.
 
 ## Development requirements
 

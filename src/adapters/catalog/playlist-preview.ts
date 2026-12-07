@@ -1,13 +1,16 @@
 import { mapApprovedYoutubeItem } from "@discordmusic/adapters/catalog/approved-youtube-mapping.js";
 import type { MappedPlaylistItem } from "@discordmusic/adapters/catalog/approved-youtube-mapping.js";
 import {
-    playlistProbeLimit,
-    readYoutubeProbe,
+    playlistPageSize,
+    readYoutubeWindow,
     youtubePlaylistId,
 } from "@discordmusic/adapters/catalog/youtube-playlist.js";
 
+export const playlistPreviewLimitBytes = 512 * 1024;
+export const playlistRequestLimitBytes = 16 * 1024;
+
 export interface PlaylistPreview {
-    readonly schema: 1;
+    readonly schema: 2;
     readonly provider: "youtube";
     readonly playlistId: string;
     readonly limit: number;
@@ -20,17 +23,24 @@ export async function readPlaylistPreview(
     apiKey: string,
     signal: AbortSignal,
     fetcher: typeof fetch = fetch,
+    limit = playlistPageSize,
 ): Promise<PlaylistPreview> {
     const playlistId = youtubePlaylistId(url);
-    const result = await readYoutubeProbe(playlistId, apiKey, signal, fetcher);
+    const result = await readYoutubeWindow(
+        playlistId,
+        apiKey,
+        signal,
+        fetcher,
+        limit,
+    );
 
     signal.throwIfAborted();
 
     return {
-        schema: 1,
+        schema: 2,
         provider: "youtube",
         playlistId,
-        limit: playlistProbeLimit,
+        limit,
         hasMore: result.hasMore,
         items: result.items.map(mapApprovedYoutubeItem),
     };

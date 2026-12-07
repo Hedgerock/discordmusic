@@ -273,6 +273,9 @@ main:has(.playback-card) {
     padding: 0;
     display: grid;
     gap: 12px;
+    max-height: min(32rem, 65vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 .playlist-preview-items li {
     display: grid;

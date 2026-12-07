@@ -7,10 +7,10 @@ export const playlistSelection = [
     { position: 2, videoId: "jE0zl_cQnQY" },
 ];
 export const playlistPlan: PlaylistPreview = {
-    schema: 1,
+    schema: 2,
     provider: "youtube",
     playlistId: "PLKoUDBO0HxQM",
-    limit: 5,
+    limit: 50,
     hasMore: false,
     items: [
         {
@@ -36,3 +36,22 @@ export const playlistPlan: PlaylistPreview = {
         },
     ],
 };
+
+export function playlistWindowPlan(
+    count: number,
+    limit = Math.max(50, Math.ceil(count / 50) * 50),
+    hasMore = false,
+): PlaylistPreview {
+    return {
+        ...playlistPlan,
+        limit,
+        hasMore,
+        items: Array.from({ length: count }, (_, position) => ({
+            position,
+            videoId: "jE0zl_cQnQY",
+            title: "Secret of the Forest",
+            status: "admitted" as const,
+            trackReference: "audius:B0aN9",
+        })),
+    };
+}

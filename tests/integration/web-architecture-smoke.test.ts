@@ -29,7 +29,11 @@ import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../support/browser-oauth.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 import { deferred } from "../support/session-fixture.js";
-import { playlistPlan, playlistUrl } from "../support/playlist-plan.js";
+import {
+    playlistPlan,
+    playlistUrl,
+    playlistWindowPlan,
+} from "../support/playlist-plan.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import {
     browserDirectory,
@@ -159,11 +163,7 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
-        await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
-                exact: true,
-            })
-            .waitFor();
+        await page.locator(".playlist-preview-items").waitFor();
 
         return page;
     }
@@ -398,6 +398,361 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByText("Воспроизведение остановлено", { exact: true })
             .waitFor();
     }, 25_000);
+    it("should_load_three_windows_and_start_150_items_when_more_is_explicitly_requested", async () => {
+        //given
+        const limits: number[] = [];
+        const page = await openInitialPlaylist(
+            async (_url, _signal, limit = 50) => {
+                limits.push(limit);
+
+                return playlistWindowPlan(limit, limit, true);
+            },
+        );
+
+        onTestFinished(() => page.close());
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .uncheck();
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 100. Проверенных соответствий: 100.", {
+                exact: true,
+            })
+            .waitFor();
+
+        //then
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+                .isChecked(),
+        ).toBe(false);
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 51:/ })
+                .isChecked(),
+        ).toBe(true);
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 150. Проверенных соответствий: 150.", {
+                exact: true,
+            })
+            .waitFor();
+
+        //then
+        expect(
+            await page
+                .getByRole("button", { name: "Загрузить ещё", exact: true })
+                .count(),
+        ).toBe(0);
+        expect(
+            await page
+                .getByText(
+                    "Достигнут предел чтения: 150 позиций или три страницы. Оставшиеся записи не загружены.",
+                    { exact: true },
+                )
+                .count(),
+        ).toBe(1);
+        expect(limits).toEqual([50, 100, 150]);
+        expect(
+            await page
+                .locator(".playlist-preview-items")
+                .evaluate((node) => node.scrollHeight > node.clientHeight),
+        ).toBe(true);
+        await mkdir(screenshotDirectory, { recursive: true });
+        await page.locator(".playlist-preview").screenshot({
+            path: join(screenshotDirectory, "playlist-pagination-desktop.png"),
+        });
+        await page.setViewportSize({ width: 360, height: 900 });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        await page.locator(".playlist-preview").screenshot({
+            path: join(screenshotDirectory, "playlist-pagination-mobile.png"),
+        });
+
+        //when
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .check();
+        await page
+            .getByRole("button", {
+                name: "Воспроизвести выбранные",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText("Запуск принят. Треков: 150.", { exact: true })
+            .waitFor();
+
+        //then
+        expect(limits).toEqual([50, 100, 150, 150]);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(149);
+        expect(auth!.playback.runs).toHaveLength(1);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+    }, 25_000);
+    it("should_keep_visuals_and_previous_selection_when_pagination_is_cancelled", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        const page = await openVisual({
+            playlistPreview: async (_url, _signal, limit = 50) =>
+                limit === 50 ? playlistWindowPlan(50, 50, true) : gate.promise,
+        });
+
+        onTestFinished(() => gate.resolve(playlistWindowPlan(100, 100, true)));
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+                exact: true,
+            })
+            .waitFor();
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .uncheck();
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Получаем список треков…", { exact: true })
+            .waitFor();
+        const draws = await visualDrawCount(page);
+
+        await waitForDraws(page, draws + 6);
+        expect(
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .isEnabled(),
+        ).toBe(true);
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .isDisabled(),
+        ).toBe(true);
+        await page
+            .getByRole("button", { name: "Отменить проверку", exact: true })
+            .click();
+        gate.resolve(playlistWindowPlan(100, 100, true));
+
+        //then
+        expect(
+            await page
+                .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(1);
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+                .isChecked(),
+        ).toBe(false);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("playing");
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(0);
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+    }, 25_000);
+    it("should_clear_entire_selection_when_previously_loaded_prefix_changes_on_more", async () => {
+        //given
+        const page = await openInitialPlaylist(
+            async (_url, _signal, limit = 50) => {
+                const plan = playlistWindowPlan(limit, limit, true);
+
+                return limit === 50
+                    ? plan
+                    : {
+                          ...plan,
+                          items: plan.items.map((item) =>
+                              item.position === 0
+                                  ? {
+                                        ...item,
+                                        title: "Changed recording title",
+                                    }
+                                  : item,
+                          ),
+                      };
+            },
+        );
+
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .uncheck();
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText(
+                "Плейлист изменился. Выбор сброшен; проверьте обновлённый список.",
+                { exact: true },
+            )
+            .waitFor();
+
+        //then
+        expect(
+            await page.getByRole("checkbox", { checked: true }).count(),
+        ).toBe(0);
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Воспроизвести выбранные",
+                    exact: true,
+                })
+                .isDisabled(),
+        ).toBe(true);
+        expect(
+            await page
+                .getByText("Позиций: 100. Проверенных соответствий: 100.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(1);
+        expect(auth!.playback.runs).toHaveLength(0);
+    }, 25_000);
+    it("should_keep_prefix_on_page_failure_and_show_completion_when_explicit_retry_succeeds", async () => {
+        //given
+        let attempts = 0;
+        const page = await openInitialPlaylist(
+            async (_url, _signal, limit = 50) => {
+                attempts++;
+
+                if (attempts === 2) {
+                    throw new Error("controlled next-page failure");
+                }
+
+                return playlistWindowPlan(
+                    limit === 50 ? 50 : 51,
+                    limit,
+                    limit === 50,
+                );
+            },
+        );
+
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .uncheck();
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Не удалось получить список треков. Повторите запрос.", {
+                exact: true,
+            })
+            .waitFor();
+
+        //then
+        expect(
+            await page
+                .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(1);
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+                .isChecked(),
+        ).toBe(false);
+
+        //when
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Плейлист прочитан полностью.", { exact: true })
+            .waitFor();
+
+        //then
+        expect(attempts).toBe(3);
+        expect(
+            await page
+                .getByText("Позиций: 51. Проверенных соответствий: 51.", {
+                    exact: true,
+                })
+                .count(),
+        ).toBe(1);
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+                .isChecked(),
+        ).toBe(false);
+        expect(
+            await page
+                .getByRole("button", { name: "Загрузить ещё", exact: true })
+                .count(),
+        ).toBe(0);
+        expect(auth!.playback.runs).toHaveLength(0);
+    }, 25_000);
+    it("should_ignore_late_extended_window_when_playlist_url_changes", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        const page = await openInitialPlaylist(
+            async (_url, _signal, limit = 50) =>
+                limit === 50 ? playlistWindowPlan(50, 50, true) : gate.promise,
+        );
+
+        onTestFinished(() => gate.resolve(playlistWindowPlan(100, 100, true)));
+        await page
+            .getByRole("button", { name: "Загрузить ещё", exact: true })
+            .click();
+        await page
+            .getByText("Получаем список треков…", { exact: true })
+            .waitFor();
+
+        //when
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill("https://www.youtube.com/playlist?list=PLanother12345");
+        gate.resolve(playlistWindowPlan(100, 100, true));
+
+        //then
+        expect(await page.locator(".playlist-preview-items").count()).toBe(0);
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Воспроизвести выбранные",
+                    exact: true,
+                })
+                .count(),
+        ).toBe(0);
+        expect(auth!.playback.runs).toHaveLength(0);
+    }, 25_000);
     async function openQueue(track = sessionTrack) {
         auth!.reset(track);
         auth!.playback.controls.autoPlaying = true;
@@ -579,10 +934,10 @@ describe("production web page through the actual HTTP adapter", () => {
         //given
         const title = "VeryLongArtistAndTrackName".repeat(16);
         const plan: PlaylistPreview = {
-            schema: 1,
+            schema: 2,
             provider: "youtube",
             playlistId: "PLKoUDBO0HxQM",
-            limit: 5,
+            limit: 50,
             hasMore: true,
             items: [
                 {
@@ -630,10 +985,9 @@ describe("production web page through the actual HTTP adapter", () => {
         ).toEqual([`1. ${title}`, "2. Another song", "3. Repeated song"]);
         expect(
             await page
-                .getByText(
-                    "Показаны только первые 5 позиций. Список неполный.",
-                    { exact: true },
-                )
+                .getByText("Прочитано позиций: 3. Список неполный.", {
+                    exact: true,
+                })
                 .count(),
         ).toBe(1);
         expect(
@@ -677,10 +1031,10 @@ describe("production web page through the actual HTTP adapter", () => {
 
         onTestFinished(() =>
             gate.resolve({
-                schema: 1,
+                schema: 2,
                 provider: "youtube",
                 playlistId: "PLKoUDBO0HxQM",
-                limit: 5,
+                limit: 50,
                 hasMore: false,
                 items: [],
             }),
@@ -708,10 +1062,10 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Отменить проверку", exact: true })
             .click();
         gate.resolve({
-            schema: 1,
+            schema: 2,
             provider: "youtube",
             playlistId: "PLKoUDBO0HxQM",
-            limit: 5,
+            limit: 50,
             hasMore: false,
             items: [],
         });
@@ -991,6 +1345,7 @@ describe("production web page through the actual HTTP adapter", () => {
             playlistPreview?: (
                 url: string,
                 signal: AbortSignal,
+                limit?: number,
             ) => Promise<PlaylistPreview>;
         } = {},
         track = sessionTrack,

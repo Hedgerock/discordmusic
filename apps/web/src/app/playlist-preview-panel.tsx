@@ -3,9 +3,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import {
+    playlistPageSize,
     playlistPreviewError,
     PlaylistPreviewFailure,
+    playlistPreviewLimit,
     readPlaylistPreview,
+    samePlaylistPrefix,
     unavailableReasons,
 } from "@discordmusic/web/lib/playlist-preview";
 import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview";
@@ -83,8 +86,22 @@ export default function PlaylistPreviewPanel({
         active.current = null;
         setLoading(false);
     };
-    const preview = async () => {
+    const preview = async (extend = false) => {
         if (activeImport.current) {
+            return;
+        }
+
+        const previous = extend ? result : null;
+        const limit = previous
+            ? Math.min(previous.limit + playlistPageSize, playlistPreviewLimit)
+            : playlistPageSize;
+
+        if (
+            extend &&
+            (!previous ||
+                !previous.hasMore ||
+                previous.limit >= playlistPreviewLimit)
+        ) {
             return;
         }
 
@@ -92,8 +109,12 @@ export default function PlaylistPreviewPanel({
         const controller = new AbortController();
 
         active.current = controller;
-        setResult(null);
-        setChosen([]);
+
+        if (!previous) {
+            setResult(null);
+            setChosen([]);
+        }
+
         setMessage("");
         setImportMessage("");
         setLoading(true);
@@ -104,15 +125,31 @@ export default function PlaylistPreviewPanel({
                 url.trim(),
                 csrfToken,
                 controller.signal,
+                limit,
             );
 
             if (active.current === controller && !controller.signal.aborted) {
                 setResult(next);
-                setChosen(
-                    next.items
-                        .filter((item) => item.status === "admitted")
-                        .map((item) => item.position),
-                );
+
+                if (previous && !samePlaylistPrefix(previous, next)) {
+                    setChosen([]);
+                    setMessage(
+                        "Плейлист изменился. Выбор сброшен; проверьте обновлённый список.",
+                    );
+                } else {
+                    const added = next.items
+                        .filter(
+                            (item) =>
+                                item.status === "admitted" &&
+                                (!previous ||
+                                    item.position >= previous.items.length),
+                        )
+                        .map((item) => item.position);
+
+                    setChosen((current) =>
+                        previous ? [...current, ...added] : added,
+                    );
+                }
             }
         } catch (cause: unknown) {
             if (active.current !== controller || controller.signal.aborted) {
@@ -152,6 +189,7 @@ export default function PlaylistPreviewPanel({
     const append = async () => {
         if (
             !result ||
+            loading ||
             !playback ||
             (!canAppend && !canStart) ||
             !online ||
@@ -347,8 +385,26 @@ export default function PlaylistPreviewPanel({
                 <>
                     {result.hasMore && (
                         <p>
-                            Показаны только первые {result.limit} позиций.
-                            Список неполный.
+                            Прочитано позиций: {result.items.length}. Список
+                            неполный.
+                        </p>
+                    )}
+                    {!result.hasMore && <p>Плейлист прочитан полностью.</p>}
+                    {result.hasMore && result.limit < playlistPreviewLimit && (
+                        <button
+                            type="button"
+                            disabled={loading || importing}
+                            onClick={() => {
+                                void preview(true);
+                            }}
+                        >
+                            Загрузить ещё
+                        </button>
+                    )}
+                    {result.hasMore && result.limit >= playlistPreviewLimit && (
+                        <p>
+                            Достигнут предел чтения: 150 позиций или три
+                            страницы. Оставшиеся записи не загружены.
                         </p>
                     )}
                     {!result.items.length && (
@@ -365,6 +421,7 @@ export default function PlaylistPreviewPanel({
                                         checked={chosen.includes(item.position)}
                                         disabled={
                                             importing ||
+                                            loading ||
                                             item.status !== "admitted"
                                         }
                                         onChange={(event) => {
@@ -428,6 +485,7 @@ export default function PlaylistPreviewPanel({
                         disabled={
                             (!canAppend && !canStart) ||
                             !online ||
+                            loading ||
                             importing ||
                             !chosen.length ||
                             chosen.length > remaining

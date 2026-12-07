@@ -12,10 +12,10 @@ const response = (body: unknown) =>
         headers: { "Content-Type": "application/json" },
     });
 const preview = {
-    schema: 1,
+    schema: 2,
     provider: "youtube",
     playlistId: "PLKoUDBO0HxQM",
-    limit: 5,
+    limit: 50,
     hasMore: false,
     items: [
         {
@@ -85,7 +85,7 @@ describe("bounded playlist web preview", () => {
         );
 
         //then
-        expect(result).toMatchObject({ limit: 5, hasMore: true });
+        expect(result).toMatchObject({ limit: 50, hasMore: true });
         expect(
             result.items.map((item) => [item.position, item.status]),
         ).toEqual([
@@ -175,7 +175,7 @@ describe("bounded playlist web preview", () => {
     it.each([
         null,
         { ...preview, provider: "spotify" },
-        { ...preview, schema: 2 },
+        { ...preview, schema: 1 },
         { ...preview, items: Array(6).fill(preview.items[0]) },
         {
             ...preview,
@@ -227,7 +227,7 @@ describe("bounded playlist web preview", () => {
                 credentials: "same-origin",
                 redirect: "error",
                 cache: "no-store",
-                body: JSON.stringify({ url }),
+                body: JSON.stringify({ url, limit: 50 }),
                 headers: {
                     "Content-Type": "application/json",
                     "X-CSRF-Token": "csrf-private",

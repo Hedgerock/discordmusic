@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
-import { playlistProbeLimit } from "@discordmusic/adapters/catalog/youtube-playlist.js";
+import {
+    playlistPageSize,
+    playlistPreviewLimit,
+} from "@discordmusic/adapters/catalog/youtube-playlist.js";
 
 export interface SelectedPlaylistItem {
     readonly position: number;
@@ -24,7 +27,7 @@ export function parsePlaylistSelection(
     if (
         !Array.isArray(value) ||
         !value.length ||
-        value.length > playlistProbeLimit ||
+        value.length > playlistPreviewLimit ||
         value.some(
             (item: unknown) =>
                 !item ||
@@ -35,6 +38,8 @@ export function parsePlaylistSelection(
                     (item as SelectedPlaylistItem).position,
                 ) ||
                 (item as SelectedPlaylistItem).position < 0 ||
+                (item as SelectedPlaylistItem).position >=
+                    playlistPreviewLimit ||
                 typeof (item as SelectedPlaylistItem).videoId !== "string" ||
                 !/^[\w-]{11}$/.test((item as SelectedPlaylistItem).videoId),
         ) ||
@@ -94,4 +99,12 @@ export function selectPlaylistItems(
             .digest("hex"),
         trackReferences: Object.freeze(references),
     };
+}
+
+export function selectionWindowLimit(
+    selection: readonly SelectedPlaylistItem[],
+): number {
+    const maximum = Math.max(...selection.map((item) => item.position));
+
+    return Math.ceil((maximum + 1) / playlistPageSize) * playlistPageSize;
 }

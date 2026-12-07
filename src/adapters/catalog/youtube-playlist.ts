@@ -6,6 +6,10 @@ import {
 } from "@discordmusic/adapters/catalog/probe-http.js";
 
 export const playlistProbeLimit = 5;
+export const playlistPageSize = 50;
+export const playlistPreviewLimit = 150;
+export const isPlaylistWindowLimit = (value: unknown): value is number =>
+    value === 50 || value === 100 || value === 150;
 
 export interface YoutubeProbeItem {
     readonly position: number;
@@ -89,31 +93,57 @@ export function youtubePlaylistId(value: string): string {
     return id;
 }
 
-export async function readYoutubeProbe(
+async function readYoutubePage(
     playlistId: string,
     apiKey: string,
     signal: AbortSignal,
     fetcher: typeof fetch,
-): Promise<{ items: readonly YoutubeProbeItem[]; hasMore: boolean }> {
+    maximum: number,
+    pageToken?: string,
+): Promise<{
+    items: readonly YoutubeProbeItem[];
+    nextPageToken: string | null;
+}> {
     const url = new URL("https://www.googleapis.com/youtube/v3/playlistItems");
 
     url.search = new URLSearchParams({
         part: "snippet,contentDetails",
         playlistId,
-        maxResults: String(playlistProbeLimit),
+        maxResults: String(maximum),
+        ...(pageToken ? { pageToken } : {}),
         key: apiKey,
         fields: "nextPageToken,items(snippet(position,title),contentDetails(videoId))",
     }).toString();
     const data = record(await probeJson(url, "YOUTUBE", signal, fetcher));
 
-    if (!Array.isArray(data.items) || data.items.length > playlistProbeLimit) {
+    if (!Array.isArray(data.items) || data.items.length > maximum) {
+        throw new PlaylistProbeFailure("INVALID_RESPONSE");
+    }
+
+    if (
+        data.nextPageToken !== undefined &&
+        (typeof data.nextPageToken !== "string" ||
+            data.nextPageToken.length > 2048)
+    ) {
+        throw new PlaylistProbeFailure("INVALID_RESPONSE");
+    }
+
+    const nextPageToken =
+        typeof data.nextPageToken === "string" && data.nextPageToken
+            ? data.nextPageToken
+            : null;
+
+    if (nextPageToken && !data.items.length) {
         throw new PlaylistProbeFailure("INVALID_RESPONSE");
     }
 
     const entries = data.items.map((value) => {
         const entry = record(value);
         const snippet = record(entry.snippet);
-        const details = record(entry.contentDetails);
+        const details =
+            entry.contentDetails === undefined
+                ? {}
+                : record(entry.contentDetails);
         const videoId = details.videoId;
 
         if (
@@ -198,8 +228,79 @@ export async function readYoutubeProbe(
                 durationSeconds: video?.durationSeconds ?? null,
             };
         }),
-        hasMore:
-            typeof data.nextPageToken === "string" &&
-            Boolean(data.nextPageToken),
+        nextPageToken,
     };
+}
+
+export async function readYoutubeProbe(
+    playlistId: string,
+    apiKey: string,
+    signal: AbortSignal,
+    fetcher: typeof fetch,
+): Promise<{ items: readonly YoutubeProbeItem[]; hasMore: boolean }> {
+    const page = await readYoutubePage(
+        playlistId,
+        apiKey,
+        signal,
+        fetcher,
+        playlistProbeLimit,
+    );
+
+    return { items: page.items, hasMore: page.nextPageToken !== null };
+}
+export async function readYoutubeWindow(
+    playlistId: string,
+    apiKey: string,
+    signal: AbortSignal,
+    fetcher: typeof fetch,
+    limit = playlistPageSize,
+): Promise<{ items: readonly YoutubeProbeItem[]; hasMore: boolean }> {
+    if (!isPlaylistWindowLimit(limit)) {
+        throw new PlaylistProbeFailure("INVALID_REQUEST");
+    }
+
+    const items: YoutubeProbeItem[] = [];
+    const visited = new Set<string>();
+    let token: string | undefined;
+
+    for (let page = 0; page < limit / playlistPageSize; page++) {
+        if (signal.aborted) {
+            throw new PlaylistProbeFailure("CANCELLED");
+        }
+
+        if (token) {
+            visited.add(token);
+        }
+
+        const next = await readYoutubePage(
+            playlistId,
+            apiKey,
+            signal,
+            fetcher,
+            playlistPageSize,
+            token,
+        );
+
+        if (signal.aborted) {
+            throw new PlaylistProbeFailure("CANCELLED");
+        }
+
+        if (
+            next.items.some(
+                (item, index) => item.position !== items.length + index,
+            ) ||
+            (next.nextPageToken && visited.has(next.nextPageToken))
+        ) {
+            throw new PlaylistProbeFailure("INVALID_RESPONSE");
+        }
+
+        items.push(...next.items);
+        token = next.nextPageToken ?? undefined;
+
+        if (!token) {
+            break;
+        }
+    }
+
+    return { items, hasMore: Boolean(token) };
 }

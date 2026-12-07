@@ -6,6 +6,7 @@ export function playbackBody(
     request: IncomingMessage,
     signal: AbortSignal,
     allowEmpty = false,
+    maximumBytes = 4096,
 ): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
@@ -27,7 +28,7 @@ export function playbackBody(
         const data = (chunk: Buffer) => {
             size += chunk.length;
 
-            if (size > 4096) {
+            if (size > maximumBytes) {
                 stop(new AuthFailure("PAYLOAD_TOO_LARGE", 413));
             } else {
                 chunks.push(chunk);
