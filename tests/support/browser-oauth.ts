@@ -17,6 +17,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
     let playback: ReturnType<typeof createWebPlayback> | undefined;
     let visualClock: ReturnType<typeof setInterval> | undefined;
     const controls = {
+        avatarUrl: undefined as string | undefined,
+        guildIconUrl: undefined as string | undefined,
         member: true,
         voiceAccess: true,
         decline: false,
@@ -70,7 +72,13 @@ export async function createBrowserOAuth(publicOrigin: string) {
             }
 
             return {
-                user: { id: request.actorId, displayName: "Test listener" },
+                user: {
+                    id: request.actorId,
+                    displayName: "Test listener",
+                    ...(controls.avatarUrl
+                        ? { avatarUrl: controls.avatarUrl }
+                        : {}),
+                },
                 accessToken: "oauth-private-browser-access",
                 expiresAt: Date.now() + 3_600_000,
             };
@@ -156,6 +164,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
             }, 100);
         }
 
+        controls.avatarUrl = undefined;
+        controls.guildIconUrl = undefined;
         controls.member = true;
         controls.voiceAccess = true;
         controls.decline = false;
@@ -193,7 +203,15 @@ export async function createBrowserOAuth(publicOrigin: string) {
                     return {
                         status: "available",
                         guilds: controls.member
-                            ? [{ id: request.guildId, name: "Test guild" }]
+                            ? [
+                                  {
+                                      id: request.guildId,
+                                      name: "Test guild",
+                                      ...(controls.guildIconUrl
+                                          ? { iconUrl: controls.guildIconUrl }
+                                          : {}),
+                                  },
+                              ]
                             : [],
                     };
                 },

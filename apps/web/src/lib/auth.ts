@@ -1,11 +1,16 @@
 export interface BrowserSession {
-    readonly user: { readonly id: string; readonly displayName: string };
+    readonly user: {
+        readonly id: string;
+        readonly displayName: string;
+        readonly avatarUrl?: string;
+    };
     readonly csrfToken: string;
     readonly expiresAt: number;
 }
 export interface BrowserGuild {
     readonly id: string;
     readonly name: string;
+    readonly iconUrl?: string;
 }
 export interface BrowserChannel extends BrowserGuild {
     readonly isCurrent: boolean;
@@ -146,7 +151,16 @@ export async function readSession(
     }
 
     return {
-        user: { id: value.user.id, displayName: value.user.displayName },
+        user: {
+            id: value.user.id,
+            displayName: value.user.displayName,
+            ...(typeof value.user.avatarUrl === "string" &&
+            new RegExp(
+                `^https://cdn\\.discordapp\\.com/avatars/${value.user.id}/(?:a_)?[a-f0-9]{32}\\.png\\?size=64$`,
+            ).test(value.user.avatarUrl)
+                ? { avatarUrl: value.user.avatarUrl }
+                : {}),
+        },
         csrfToken: value.csrfToken,
         expiresAt: value.expiresAt,
     };
@@ -165,7 +179,16 @@ export async function readGuilds(
         throw new ApiFailure(503, "INVALID_RESPONSE");
     }
 
-    return value.guilds.map(({ id, name }: BrowserGuild) => ({ id, name }));
+    return value.guilds.map(({ id, name, iconUrl }: BrowserGuild) => ({
+        id,
+        name,
+        ...(typeof iconUrl === "string" &&
+        new RegExp(
+            `^https://cdn\\.discordapp\\.com/icons/${id}/(?:a_)?[a-f0-9]{32}\\.png\\?size=64$`,
+        ).test(iconUrl)
+            ? { iconUrl }
+            : {}),
+    }));
 }
 export async function readChannels(
     guildId: string,

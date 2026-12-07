@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
+import ActionButton from "@discordmusic/web/app/action-button";
 import PlaylistPreviewPanel from "@discordmusic/web/app/playlist-preview-panel";
 import VisualizationPanel from "@discordmusic/web/app/visualization-panel";
 import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
@@ -635,7 +637,7 @@ export default function PlaybackPanel({
 
     return (
         <section className="playback-card" aria-labelledby="playback-heading">
-            <h3 id="playback-heading">
+            <h3 id="playback-heading" className="sr-only">
                 {snapshot &&
                 ["completed", "stopped", "failed"].includes(snapshot.state)
                     ? "Последний трек"
@@ -644,22 +646,36 @@ export default function PlaybackPanel({
             <div className="playback-layout">
                 <div className="player-deck">
                     <VisualizationPanel feed={features} />
-                    {selected && (
-                        <>
-                            <p className="track-title">{selected.title}</p>
-                            <p className="track-artist">{selected.artist}</p>
-                            <details className="track-attribution">
-                                <summary>Источник и атрибуция</summary>
-                                <p>{selected.attribution}</p>
-                            </details>
-                        </>
-                    )}
-                    {catalogFailed && (
-                        <p>
-                            Каталог временно недоступен. Обновите доступ, чтобы
-                            попробовать снова.
-                        </p>
-                    )}
+                    <div className="track-summary">
+                        {selected && (
+                            <>
+                                <p
+                                    className="track-title"
+                                    title={selected.title}
+                                >
+                                    {selected.title}
+                                </p>
+                                <p
+                                    className="track-artist"
+                                    title={selected.artist}
+                                >
+                                    {selected.artist}
+                                </p>
+                                <details className="track-attribution">
+                                    <summary>Источник и атрибуция</summary>
+                                    <p>Название: {selected.title}</p>
+                                    <p>Исполнитель: {selected.artist}</p>
+                                    <p>{selected.attribution}</p>
+                                </details>
+                            </>
+                        )}
+                        {catalogFailed && (
+                            <p>
+                                Каталог временно недоступен. Обновите доступ,
+                                чтобы попробовать снова.
+                            </p>
+                        )}
+                    </div>
                     <div
                         className="playback-status"
                         role="status"
@@ -680,8 +696,8 @@ export default function PlaybackPanel({
                         )}
                         {snapshot?.cleanupComplete === false && (
                             <p>
-                                Новый запуск заблокирован до проверки очистки и
-                                перезапуска backend.
+                                Предыдущий сеанс не удалось завершить. Новый
+                                запуск временно недоступен.
                             </p>
                         )}
                     </div>
@@ -718,11 +734,11 @@ export default function PlaybackPanel({
                                     )}
                                 </span>
                             </p>
-                            <p className="clock-note">
-                                {confirmed
-                                    ? "Последняя подтверждённая позиция бота"
-                                    : "Позиция не подтверждена"}
-                            </p>
+                            {!confirmed && (
+                                <p className="clock-note">
+                                    Позиция не подтверждена
+                                </p>
+                            )}
                         </div>
                     )}
                     {!channelId && (
@@ -731,9 +747,9 @@ export default function PlaybackPanel({
                         </p>
                     )}
                     <div className="playback-actions">
-                        <button
+                        <TooltipButton
                             className="player-button"
-                            aria-label="Предыдущий трек"
+                            label="Предыдущий трек"
                             disabled={
                                 !confirmed ||
                                 pending ||
@@ -748,17 +764,11 @@ export default function PlaybackPanel({
                             }}
                         >
                             <ControlIcon kind="previous" />
-                            <span
-                                className="control-tooltip"
-                                aria-hidden="true"
-                            >
-                                Предыдущий
-                            </span>
-                        </button>
+                        </TooltipButton>
 
-                        <button
+                        <TooltipButton
                             className="player-button"
-                            aria-label="Включить трек"
+                            label="Включить трек"
                             disabled={
                                 !confirmed ||
                                 pending ||
@@ -772,16 +782,10 @@ export default function PlaybackPanel({
                             }}
                         >
                             <ControlIcon kind="play" />
-                            <span
-                                className="control-tooltip"
-                                aria-hidden="true"
-                            >
-                                Включить трек
-                            </span>
-                        </button>
-                        <button
+                        </TooltipButton>
+                        <TooltipButton
                             className="player-button"
-                            aria-label={
+                            label={
                                 snapshot?.state === "paused"
                                     ? "Продолжить"
                                     : "Пауза"
@@ -807,18 +811,10 @@ export default function PlaybackPanel({
                                         : "pause"
                                 }
                             />
-                            <span
-                                className="control-tooltip"
-                                aria-hidden="true"
-                            >
-                                {snapshot?.state === "paused"
-                                    ? "Продолжить"
-                                    : "Пауза"}
-                            </span>
-                        </button>
-                        <button
+                        </TooltipButton>
+                        <TooltipButton
                             className="player-button"
-                            aria-label="Следующий трек"
+                            label="Следующий трек"
                             disabled={
                                 !confirmed ||
                                 pending ||
@@ -833,16 +829,10 @@ export default function PlaybackPanel({
                             }}
                         >
                             <ControlIcon kind="next" />
-                            <span
-                                className="control-tooltip"
-                                aria-hidden="true"
-                            >
-                                Следующий
-                            </span>
-                        </button>
-                        <button
+                        </TooltipButton>
+                        <TooltipButton
                             className="player-button"
-                            aria-label="Остановить"
+                            label="Остановить"
                             disabled={
                                 !confirmed ||
                                 pending ||
@@ -854,77 +844,87 @@ export default function PlaybackPanel({
                             }}
                         >
                             <ControlIcon kind="stop" />
-                            <span
-                                className="control-tooltip"
-                                aria-hidden="true"
-                            >
-                                Остановить
-                            </span>
-                        </button>
+                        </TooltipButton>
                     </div>
 
-                    {snapshot && snapshot.upcoming.length > 0 && (
-                        <p className="clock-note">
-                            Остановка очищает следующие треки.
-                        </p>
-                    )}
-                </div>
-                <aside className="player-queue" aria-label="Очередь и история">
-                    <div className="queue-add">
-                        <button
-                            className="player-button"
-                            aria-label="Добавить в очередь"
-                            disabled={
-                                !confirmed ||
-                                pending ||
-                                !snapshot ||
-                                ![
-                                    "starting",
-                                    "transitioning",
-                                    "playing",
-                                    "paused",
-                                ].includes(snapshot.state) ||
-                                !catalog ||
-                                snapshot.upcoming.length >= upcomingQueueLimit
-                            }
-                            onClick={() => {
-                                void run("queue", {
-                                    action: "add",
-                                    trackReference: catalog!.trackReference,
-                                });
-                            }}
-                        >
-                            <ControlIcon kind="add" />
-                            <span>Добавить в очередь</span>
-                        </button>
-                        {!busy && <p>Сначала включите трек.</p>}
+                    <div
+                        className="playback-feedback"
+                        role="status"
+                        aria-live="polite"
+                    >
+                        {message && (
+                            <p className="account-message">{message}</p>
+                        )}
+                        {snapshot && snapshot.upcoming.length > 0 && (
+                            <p className="clock-note">
+                                Остановка очищает следующие треки.
+                            </p>
+                        )}
                     </div>
-                    {snapshot && (
-                        <QueuePanel
-                            snapshot={snapshot}
-                            online={connection !== "offline"}
-                            disabled={!confirmed || pending}
-                            onCommand={(operation) => run("queue", operation)}
-                        />
-                    )}
-                </aside>
+                </div>
+                <div className="player-rail">
+                    <aside
+                        className="player-queue"
+                        aria-label="Очередь и история"
+                    >
+                        <div className="queue-add">
+                            <div className="section-heading">
+                                <h3>Очередь</h3>
+                                <ActionButton
+                                    label="Добавить в очередь"
+                                    kind="add"
+                                    className="queue-add-action"
+                                    disabled={
+                                        !confirmed ||
+                                        pending ||
+                                        !snapshot ||
+                                        ![
+                                            "starting",
+                                            "transitioning",
+                                            "playing",
+                                            "paused",
+                                        ].includes(snapshot.state) ||
+                                        !catalog ||
+                                        snapshot.upcoming.length >=
+                                            upcomingQueueLimit
+                                    }
+                                    onClick={() => {
+                                        void run("queue", {
+                                            action: "add",
+                                            trackReference:
+                                                catalog!.trackReference,
+                                        });
+                                    }}
+                                />
+                            </div>
+                            <p className="queue-start-hint">
+                                {!busy ? "Сначала включите трек." : ""}
+                            </p>
+                        </div>
+                        {snapshot && (
+                            <QueuePanel
+                                snapshot={snapshot}
+                                online={connection !== "offline"}
+                                disabled={!confirmed || pending}
+                                onCommand={(operation) =>
+                                    run("queue", operation)
+                                }
+                            />
+                        )}
+                    </aside>
+                    <PlaylistPreviewPanel
+                        key={`${guildId}:${channelId}:${session.csrfToken}`}
+                        guildId={guildId}
+                        csrfToken={session.csrfToken}
+                        playback={snapshot}
+                        online={confirmed && !pending}
+                        channelId={channelId}
+                        onStartResult={reconcilePlaylistStart}
+                        onQueueResult={reconcileBatch}
+                        onAuthRequired={onAuthRequired}
+                    />
+                </div>
             </div>
-            {message && (
-                <p className="account-message" aria-live="polite">
-                    {message}
-                </p>
-            )}
-            <PlaylistPreviewPanel
-                key={`${guildId}:${channelId}:${session.csrfToken}`}
-                guildId={guildId}
-                csrfToken={session.csrfToken}
-                playback={snapshot}
-                online={confirmed && !pending}
-                channelId={channelId}
-                onStartResult={reconcilePlaylistStart}
-                onQueueResult={reconcileBatch}
-                onAuthRequired={onAuthRequired}
-            />
         </section>
     );
 }

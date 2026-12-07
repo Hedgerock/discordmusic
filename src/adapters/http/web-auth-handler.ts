@@ -564,10 +564,13 @@ export class WebAuthRoutes {
             payload =
                 "guilds" in result
                     ? {
-                          guilds: result.guilds.map(({ id, name }) => ({
-                              id,
-                              name,
-                          })),
+                          guilds: result.guilds.map(
+                              ({ id, name, iconUrl }) => ({
+                                  id,
+                                  name,
+                                  ...(iconUrl ? { iconUrl } : {}),
+                              }),
+                          ),
                       }
                     : {
                           channels: result.channels.map(

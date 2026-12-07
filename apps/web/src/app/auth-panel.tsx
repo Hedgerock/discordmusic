@@ -15,6 +15,9 @@ import type {
     BrowserGuild,
     BrowserSession,
 } from "@discordmusic/web/lib/auth";
+import ActionButton from "@discordmusic/web/app/action-button";
+import AccountAvatar from "@discordmusic/web/app/account-avatar";
+import RoomPicker from "@discordmusic/web/app/room-picker";
 import PlaybackPanel from "@discordmusic/web/app/playback-panel";
 
 const sessionCheckWarning =
@@ -170,6 +173,8 @@ export default function AuthPanel() {
                                 current.session.user.id === session.user.id &&
                                 current.session.user.displayName ===
                                     session.user.displayName &&
+                                current.session.user.avatarUrl ===
+                                    session.user.avatarUrl &&
                                 current.session.expiresAt === session.expiresAt
                               ? current
                               : { kind: "authenticated", session },
@@ -421,171 +426,148 @@ export default function AuthPanel() {
 
     return (
         <section
-            className="connection-card auth-card"
+            className="auth-card workspace"
+            data-auth={view.kind}
             aria-labelledby="account-heading"
         >
-            <h2 id="account-heading">Ваш Discord</h2>
-            {message && (
-                <p className="account-message" aria-live="polite">
-                    {message}
-                </p>
-            )}
-            {view.kind === "loading" && (
-                <p aria-live="polite">Проверяем вход…</p>
-            )}
-            {view.kind === "unavailable" && (
-                <>
-                    <p>Вход временно недоступен. Попробуйте позже.</p>
-                    {accessError && <p>{accessError}</p>}
-                    <button onClick={() => setRefresh((value) => value + 1)}>
-                        Повторить проверку входа
-                    </button>
-                </>
-            )}
-            {view.kind === "anonymous" && (
-                <>
-                    <p>
-                        Войдите, чтобы увидеть доступные серверы и голосовые
-                        каналы.
-                    </p>
-                    <a className="account-link" href="/auth/discord">
-                        Войти через Discord <span aria-hidden="true">↗</span>
-                    </a>
-                </>
-            )}
-            {(view.kind === "authenticated" || view.kind === "ending") && (
-                <>
-                    <p className="account-name">
-                        {view.session.user.displayName}
-                    </p>
-                    {guildsState === "loading" ? (
-                        <p aria-live="polite">Получаем доступные серверы…</p>
-                    ) : guildsState === "failed" ? (
-                        <div aria-live="polite">
-                            <p>
-                                Не удалось обновить доступ. Попробуйте ещё раз.
-                            </p>
-                            {accessError && <p>{accessError}</p>}
-                        </div>
-                    ) : guilds.length === 0 ? (
-                        <p>Доступных серверов пока нет.</p>
-                    ) : (
+            <aside className="room-panel" aria-label="Комната Discord">
+                <div className="room-panel-heading">
+                    <span className="section-kicker">ПРОСЛУШИВАНИЕ</span>
+                    <h2 id="account-heading">Ваша комната</h2>
+                </div>
+                {(view.kind === "authenticated" || view.kind === "ending") && (
+                    <div className="account-profile">
+                        <AccountAvatar
+                            name={view.session.user.displayName}
+                            url={view.session.user.avatarUrl}
+                        />
+                        <p
+                            className="account-name"
+                            title={view.session.user.displayName}
+                        >
+                            {view.session.user.displayName}
+                        </p>
+                    </div>
+                )}
+                <div
+                    className="account-feedback"
+                    role="status"
+                    aria-live="polite"
+                    aria-atomic="true"
+                >
+                    {message && <p className="account-message">{message}</p>}
+                    {view.kind === "loading" && <p>Проверяем вход…</p>}
+                    {view.kind === "unavailable" && (
                         <>
-                            <label className="account-label" htmlFor="guild">
-                                Сервер
-                            </label>
-                            <select
-                                id="guild"
-                                value={guildId}
-                                disabled={view.kind === "ending"}
-                                onChange={(event) =>
-                                    setGuildId(event.target.value)
-                                }
-                            >
-                                <option value="">Выберите сервер</option>
-                                {guilds.map((guild) => (
-                                    <option key={guild.id} value={guild.id}>
-                                        {guild.name}
-                                    </option>
-                                ))}
-                            </select>
-                            {channelsState === "loading" && (
-                                <p aria-live="polite">
-                                    Получаем голосовые каналы…
-                                </p>
-                            )}
-                            {channelsState === "failed" && (
-                                <div aria-live="polite">
-                                    <p>
-                                        Не удалось получить каналы. Обновите
-                                        доступ.
-                                    </p>
-                                    {channelsError && <p>{channelsError}</p>}
-                                    <button
-                                        disabled={
-                                            view.kind === "ending" ||
-                                            validatedRefresh !== refresh
-                                        }
-                                        onClick={() =>
-                                            setChannelReload(
-                                                (value) => value + 1,
-                                            )
-                                        }
-                                    >
-                                        Повторить загрузку каналов
-                                    </button>
-                                </div>
-                            )}
-                            {channelsState === "ready" &&
-                                (channels.length === 0 ? (
-                                    <p>Доступных голосовых каналов нет.</p>
-                                ) : (
-                                    <>
-                                        <label
-                                            className="account-label"
-                                            htmlFor="channel"
-                                        >
-                                            Голосовой канал
-                                        </label>
-                                        <select
-                                            id="channel"
-                                            value={channelId}
-                                            disabled={view.kind === "ending"}
-                                            onChange={(event) =>
-                                                setChannelId(event.target.value)
-                                            }
-                                        >
-                                            <option value="">
-                                                Выберите канал
-                                            </option>
-                                            {channels.map((channel) => (
-                                                <option
-                                                    key={channel.id}
-                                                    value={channel.id}
-                                                >
-                                                    {channel.name}
-                                                    {channel.isCurrent
-                                                        ? " (вы здесь)"
-                                                        : ""}
-                                                </option>
-                                            ))}
-                                        </select>
-                                        <p>
-                                            После смены канала в Discord
-                                            обновите доступ.
-                                        </p>
-                                    </>
-                                ))}
+                            <p>Вход временно недоступен. Попробуйте позже.</p>
+                            {accessError && <p>{accessError}</p>}
                         </>
                     )}
-                    {view.kind === "authenticated" && guildId && (
-                        <PlaybackPanel
-                            key={`${view.session.csrfToken}:${guildId}`}
-                            session={view.session}
-                            guildId={guildId}
-                            channelId={
-                                channelsState === "ready" ? channelId : ""
-                            }
-                            onAuthRequired={() =>
-                                setRefresh((value) => value + 1)
-                            }
+                    {view.kind === "anonymous" && (
+                        <p>
+                            Войдите, чтобы увидеть доступные серверы и голосовые
+                            каналы.
+                        </p>
+                    )}
+                </div>
+                {view.kind === "authenticated" || view.kind === "ending" ? (
+                    <RoomPicker
+                        guilds={guilds}
+                        channels={channels}
+                        guildId={guildId}
+                        channelId={channelId}
+                        guildsState={guildsState}
+                        channelsState={channelsState}
+                        accessError={accessError}
+                        channelsError={channelsError}
+                        disabled={view.kind === "ending"}
+                        retryDisabled={
+                            view.kind === "ending" ||
+                            validatedRefresh !== refresh
+                        }
+                        onGuild={setGuildId}
+                        onChannel={setChannelId}
+                        onRetry={() => setChannelReload((value) => value + 1)}
+                    />
+                ) : (
+                    <div className="room-access-placeholder" />
+                )}
+                <div
+                    className="account-controls"
+                    aria-label="Действия аккаунта"
+                >
+                    {(view.kind === "authenticated" ||
+                        view.kind === "ending") && (
+                        <>
+                            <ActionButton
+                                label="Обновить доступ"
+                                kind="refresh"
+                                disabled={view.kind === "ending"}
+                                onClick={() => setRefresh((value) => value + 1)}
+                            />
+                            <ActionButton
+                                label={
+                                    view.kind === "ending"
+                                        ? "Выходим…"
+                                        : "Выйти"
+                                }
+                                kind="logout"
+                                disabled={view.kind === "ending"}
+                                onClick={() => {
+                                    void leave();
+                                }}
+                            />
+                        </>
+                    )}
+                    {view.kind === "unavailable" && (
+                        <ActionButton
+                            label="Повторить проверку входа"
+                            kind="refresh"
+                            onClick={() => setRefresh((value) => value + 1)}
                         />
                     )}
-                    <button
-                        disabled={view.kind === "ending"}
-                        onClick={() => setRefresh((value) => value + 1)}
-                    >
-                        Обновить доступ
-                    </button>
-                    <button
-                        disabled={view.kind === "ending"}
-                        onClick={() => {
-                            void leave();
-                        }}
-                    >
-                        {view.kind === "ending" ? "Выходим…" : "Выйти"}
-                    </button>
-                </>
+                    {view.kind === "anonymous" && (
+                        <a className="account-link" href="/auth/discord">
+                            Войти через Discord{" "}
+                            <span aria-hidden="true">↗</span>
+                        </a>
+                    )}
+                </div>
+            </aside>
+            {view.kind === "authenticated" && guildId ? (
+                <PlaybackPanel
+                    key={`${view.session.csrfToken}:${guildId}`}
+                    session={view.session}
+                    guildId={guildId}
+                    channelId={channelsState === "ready" ? channelId : ""}
+                    onAuthRequired={() => setRefresh((value) => value + 1)}
+                />
+            ) : (
+                <section
+                    className="workspace-welcome"
+                    aria-labelledby="welcome-heading"
+                >
+                    <div className="welcome-record" aria-hidden="true">
+                        <div />
+                        <span>♫</span>
+                    </div>
+                    <span className="section-kicker">DISCORD MUSIC</span>
+                    <h2 id="welcome-heading">
+                        {view.kind === "authenticated"
+                            ? "Выберите свою комнату"
+                            : "Любимые треки. Хорошая компания."}
+                    </h2>
+                    <p>
+                        {view.kind === "authenticated"
+                            ? "Выберите сервер и голосовой канал. Здесь появятся плеер и общая очередь."
+                            : "Войдите через Discord, соберите очередь и слушайте музыку вместе. Звук играет в вашем голосовом канале."}
+                    </p>
+                    <div className="welcome-features">
+                        <span>Общая очередь</span>
+                        <span>Живая визуализация</span>
+                        <span>Ваш голосовой канал</span>
+                    </div>
+                </section>
             )}
         </section>
     );

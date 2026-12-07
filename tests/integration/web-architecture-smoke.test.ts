@@ -16,6 +16,7 @@ import {
     vi,
 } from "vitest";
 
+import { selectChannel, selectGuild } from "../support/room-navigation.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import {
     installVisualMetrics,
@@ -151,12 +152,8 @@ describe("production web page through the actual HTTP adapter", () => {
         onTestFinished(() => page.close());
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
@@ -419,7 +416,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Загрузить ещё", exact: true })
             .click();
         await page
-            .getByText("Позиций: 100. Проверенных соответствий: 100.", {
+            .getByText("Позиций: 100. Доступно: 100.", {
                 exact: true,
             })
             .waitFor();
@@ -441,7 +438,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Загрузить ещё", exact: true })
             .click();
         await page
-            .getByText("Позиций: 150. Проверенных соответствий: 150.", {
+            .getByText("Позиций: 150. Доступно: 150.", {
                 exact: true,
             })
             .waitFor();
@@ -463,7 +460,7 @@ describe("production web page through the actual HTTP adapter", () => {
         expect(limits).toEqual([50, 100, 150]);
         expect(
             await page
-                .locator(".playlist-preview-items")
+                .locator(".playlist-result-area")
                 .evaluate((node) => node.scrollHeight > node.clientHeight),
         ).toBe(true);
         await mkdir(screenshotDirectory, { recursive: true });
@@ -523,7 +520,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+            .getByText("Позиций: 50. Доступно: 50.", {
                 exact: true,
             })
             .waitFor();
@@ -562,7 +559,7 @@ describe("production web page through the actual HTTP adapter", () => {
         //then
         expect(
             await page
-                .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+                .getByText("Позиций: 50. Доступно: 50.", {
                     exact: true,
                 })
                 .count(),
@@ -636,7 +633,7 @@ describe("production web page through the actual HTTP adapter", () => {
         ).toBe(true);
         expect(
             await page
-                .getByText("Позиций: 100. Проверенных соответствий: 100.", {
+                .getByText("Позиций: 100. Доступно: 100.", {
                     exact: true,
                 })
                 .count(),
@@ -679,7 +676,7 @@ describe("production web page through the actual HTTP adapter", () => {
         //then
         expect(
             await page
-                .getByText("Позиций: 50. Проверенных соответствий: 50.", {
+                .getByText("Позиций: 50. Доступно: 50.", {
                     exact: true,
                 })
                 .count(),
@@ -702,7 +699,7 @@ describe("production web page through the actual HTTP adapter", () => {
         expect(attempts).toBe(3);
         expect(
             await page
-                .getByText("Позиций: 51. Проверенных соответствий: 51.", {
+                .getByText("Позиций: 51. Доступно: 51.", {
                     exact: true,
                 })
                 .count(),
@@ -749,8 +746,8 @@ describe("production web page through the actual HTTP adapter", () => {
                     name: "Воспроизвести выбранные",
                     exact: true,
                 })
-                .count(),
-        ).toBe(0);
+                .isDisabled(),
+        ).toBe(true);
         expect(auth!.playback.runs).toHaveLength(0);
     }, 25_000);
     async function openQueue(track = sessionTrack) {
@@ -760,12 +757,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
             .click();
@@ -795,12 +788,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         //when
         await page.reload();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByRole("heading", { name: "Далее (150/150)", exact: true })
             .waitFor();
@@ -876,9 +865,7 @@ describe("production web page through the actual HTTP adapter", () => {
         );
         //when
         await page.reload();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
+        await selectGuild(page, sessionRequest.guildId);
         await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
         await vi.waitFor(() =>
             expect(
@@ -974,7 +961,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+            .getByText("Позиций: 3. Доступно: 2.", {
                 exact: true,
             })
             .waitFor();
@@ -1095,7 +1082,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+            .getByText("Позиций: 3. Доступно: 2.", {
                 exact: true,
             })
             .waitFor();
@@ -1181,7 +1168,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+            .getByText("Позиций: 3. Доступно: 2.", {
                 exact: true,
             })
             .waitFor();
@@ -1228,7 +1215,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+            .getByText("Позиций: 3. Доступно: 2.", {
                 exact: true,
             })
             .waitFor();
@@ -1278,7 +1265,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
-            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+            .getByText("Позиций: 3. Доступно: 2.", {
                 exact: true,
             })
             .waitFor();
@@ -1382,12 +1369,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(address);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
             .click();
@@ -1402,6 +1385,656 @@ describe("production web page through the actual HTTP adapter", () => {
 
         return page;
     }
+    describe("room workspace presentation", () => {
+        it("should_keep_room_and_player_independent_when_service_status_is_refreshed", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 1440, height: 1000 });
+            const subscriptions: string[] = [];
+
+            page.on("request", (request) => {
+                if (new URL(request.url()).pathname.endsWith("/events")) {
+                    subscriptions.push(request.url());
+                }
+            });
+            const room = await page.locator(".room-panel").boundingBox();
+            const player = await page.locator(".playback-card").boundingBox();
+            const source = await page
+                .locator(".playlist-preview")
+                .boundingBox();
+            const deck = await page.locator(".playback-layout").boundingBox();
+
+            expect(room!.x + room!.width).toBeLessThan(player!.x);
+            const queue = await page.locator(".player-queue").boundingBox();
+
+            expect(source!.y).toBeGreaterThanOrEqual(queue!.y + queue!.height);
+            expect(source!.x).toBeGreaterThan(deck!.x);
+            await waitForDraws(page, 12);
+            const draws = await visualDrawCount(page);
+            const starts = auth!.playback.controls.starts;
+
+            //when
+            await page.getByRole("button", { name: "Проверить снова" }).click();
+            await page
+                .getByRole("status")
+                .getByText("Сервис готов", { exact: true })
+                .waitFor();
+            await waitForDraws(page, draws + 6);
+
+            //then
+            expect(auth!.playback.controls.starts).toBe(starts);
+            expect(subscriptions).toEqual([]);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.screenshot({
+                path: join(screenshotDirectory, "workspace-player-desktop.png"),
+                fullPage: true,
+            });
+            await page.setViewportSize({ width: 360, height: 900 });
+            const geometry = await page.evaluate(() => ({
+                width: document.documentElement.scrollWidth,
+                offenders: [...document.querySelectorAll("body *")]
+                    .map((element) => ({
+                        tag: element.tagName,
+                        className: element.className,
+                        right: element.getBoundingClientRect().right,
+                        position: getComputedStyle(element).position,
+                    }))
+                    .filter((element) => element.right > innerWidth + 0.5)
+                    .slice(0, 12),
+            }));
+
+            await page.screenshot({
+                path: join(screenshotDirectory, "workspace-player-mobile.png"),
+                fullPage: true,
+            });
+            expect(
+                geometry.width,
+                JSON.stringify(geometry),
+            ).toBeLessThanOrEqual(360);
+            expect(
+                await page.evaluate(
+                    () => document.documentElement.scrollWidth <= innerWidth,
+                ),
+            ).toBe(true);
+            await page.screenshot({
+                path: join(screenshotDirectory, "workspace-player-mobile.png"),
+                fullPage: true,
+            });
+        }, 25000);
+
+        it("should_present_login_without_playback_controls_when_no_discord_session_exists", async () => {
+            //given
+            await context.clearCookies();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+
+            //when
+            await page.goto(origin);
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .waitFor();
+
+            //then
+            expect(await page.locator(".workspace-welcome").isVisible()).toBe(
+                true,
+            );
+            expect(await page.locator(".playback-card").count()).toBe(0);
+            expect(await page.locator("canvas").count()).toBe(0);
+            await page.setViewportSize({ width: 1440, height: 1000 });
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "workspace-welcome-desktop.png",
+                ),
+                fullPage: true,
+            });
+            await page.setViewportSize({ width: 360, height: 900 });
+            expect(
+                await page.evaluate(
+                    () => document.documentElement.scrollWidth <= innerWidth,
+                ),
+            ).toBe(true);
+            await page.screenshot({
+                path: join(screenshotDirectory, "workspace-welcome-mobile.png"),
+                fullPage: true,
+            });
+        }, 15000);
+    });
+
+    describe("stable player workspace", () => {
+        async function geometry(page: import("playwright").Page) {
+            return page.evaluate(() =>
+                Object.fromEntries(
+                    [
+                        ".topbar",
+                        ".app-footer",
+                        ".room-panel",
+                        ".player-deck",
+                        ".playback-actions",
+                        ".player-queue",
+                        ".playlist-preview",
+                    ].map((selector) => {
+                        const box = document
+                            .querySelector(selector)!
+                            .getBoundingClientRect();
+
+                        return [
+                            selector,
+                            {
+                                x: box.x,
+                                y: box.y,
+                                width: box.width,
+                                height: box.height,
+                            },
+                        ];
+                    }),
+                ),
+            );
+        }
+
+        it("should_keep_player_geometry_and_stream_when_room_tree_and_command_notices_change", async () => {
+            //given
+            const page = await openVisual();
+            const before = await geometry(page);
+            const starts = auth!.playback.controls.starts;
+            const reads = auth!.controls.guildReads;
+            const subscriptions: string[] = [];
+
+            page.on("request", (request) => {
+                if (new URL(request.url()).pathname.endsWith("/events")) {
+                    subscriptions.push(request.url());
+                }
+            });
+            await waitForDraws(page, 12);
+            const draws = await visualDrawCount(page);
+            const node = page.locator(
+                `[data-guild-id="${sessionRequest.guildId}"]`,
+            );
+
+            //when
+            await node.click();
+            expect(await node.getAttribute("aria-expanded")).toBe("false");
+            expect(await geometry(page)).toEqual(before);
+            await node.click();
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page.locator(".queue-row").first().waitFor();
+            await waitForDraws(page, draws + 6);
+
+            //then
+            expect(await geometry(page)).toEqual(before);
+            expect(auth!.playback.controls.starts).toBe(starts);
+            expect(auth!.controls.guildReads).toBe(reads);
+            expect(subscriptions).toEqual([]);
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.screenshot({
+                path: join(screenshotDirectory, "stable-workspace-desktop.png"),
+            });
+        }, 25000);
+
+        it("should_keep_controls_stationary_when_playlist_loading_results_and_failure_replace_notices", async () => {
+            //given
+            const pending = deferred<PlaylistPreview>();
+            let failed = false;
+            const page = await openVisual({
+                playlistPreview: () =>
+                    failed
+                        ? Promise.reject(
+                              new Error("fixture source unavailable"),
+                          )
+                        : pending.promise,
+            });
+            const before = await geometry(page);
+
+            //when
+            await page
+                .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+                .fill(playlistUrl);
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+            await page
+                .getByText("Получаем список треков…", { exact: true })
+                .waitFor();
+            expect(await geometry(page)).toEqual(before);
+            pending.resolve(playlistPlan);
+            await page.getByRole("checkbox").first().waitFor();
+            expect(await geometry(page)).toEqual(before);
+            failed = true;
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+            await page
+                .getByText("Получаем список треков…", { exact: true })
+                .waitFor({ state: "hidden" });
+
+            //then
+            expect(await geometry(page)).toEqual(before);
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+
+        it("should_keep_header_and_footer_visible_when_narrow_main_content_scrolls", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 390, height: 844 });
+            const chrome = () =>
+                page.evaluate(() =>
+                    [".topbar", ".app-footer"].map((selector) => {
+                        const box = document
+                            .querySelector(selector)!
+                            .getBoundingClientRect();
+
+                        return {
+                            top: box.top,
+                            bottom: box.bottom,
+                            height: box.height,
+                        };
+                    }),
+                );
+            const before = await chrome();
+
+            //when
+            await page.locator(".player-deck").scrollIntoViewIfNeeded();
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "stable-workspace-mobile-player.png",
+                ),
+            });
+            await page.locator("main").evaluate((element) => {
+                element.scrollTop = element.scrollHeight;
+            });
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "stable-workspace-mobile-import.png",
+                ),
+            });
+
+            //then
+            expect(await chrome()).toEqual(before);
+            expect(before[0]!.top).toBe(0);
+            expect(before[1]!.bottom).toBe(844);
+            expect(
+                await page.evaluate(() => ({
+                    outerScroll: scrollY,
+                    width: document.documentElement.scrollWidth,
+                    mainScroll: document.querySelector("main")!.scrollTop,
+                })),
+            ).toMatchObject({ outerScroll: 0, width: 390 });
+            expect(
+                await page
+                    .locator("main")
+                    .evaluate((element) => element.scrollTop),
+            ).toBeGreaterThan(0);
+        }, 25000);
+
+        it("should_keep_tooltips_inside_viewport_when_visual_and_player_controls_touch_each_corner", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 390, height: 844 });
+            const starts = auth!.playback.controls.starts;
+            const corners = [
+                { top: "0", left: "0" },
+                { top: "0", right: "0" },
+                { bottom: "0", left: "0" },
+                { bottom: "0", right: "0" },
+            ];
+
+            //when & then
+            for (const name of [
+                "Цвет визуализации",
+                "Пауза",
+                "Обновить доступ",
+            ]) {
+                const button = page.getByRole("button", { name, exact: true });
+
+                for (const corner of corners) {
+                    await button.evaluate((element, edge) => {
+                        element.style.cssText =
+                            "position: fixed; z-index: 100; transform: none";
+                        Object.assign(element.style, edge);
+                    }, corner);
+                    await button.hover();
+                    const tip = page.getByRole("tooltip", {
+                        name,
+                        exact: true,
+                    });
+
+                    await tip.waitFor();
+                    const bounds = await tip.boundingBox();
+
+                    expect(bounds!.x).toBeGreaterThanOrEqual(8);
+                    expect(bounds!.y).toBeGreaterThanOrEqual(8);
+                    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(382);
+                    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(836);
+                    expect(
+                        await tip.evaluate((element) => ({
+                            host: element.parentElement?.tagName,
+                            pointer: getComputedStyle(element).pointerEvents,
+                        })),
+                    ).toEqual({ host: "BODY", pointer: "none" });
+                    await button.focus();
+                    await tip.waitFor();
+                    await button.press("Escape");
+                    await tip.waitFor({ state: "hidden" });
+                    await page.mouse.move(195, 422);
+                    await button.evaluate((element) => element.blur());
+                }
+
+                await button.evaluate((element) =>
+                    element.removeAttribute("style"),
+                );
+            }
+
+            expect(auth!.playback.controls.starts).toBe(starts);
+            const draws = await visualDrawCount(page);
+
+            await waitForDraws(page, draws + 3);
+        }, 30000);
+
+        it("should_remeasure_and_dismiss_tooltip_when_focus_hover_scroll_and_resize_change", async () => {
+            //given
+            const page = await openVisual();
+            const button = page.getByRole("button", {
+                name: "Цвет визуализации",
+                exact: true,
+            });
+            const tip = page.getByRole("tooltip", {
+                name: "Цвет визуализации",
+                exact: true,
+            });
+            const before = await geometry(page);
+
+            //when
+            await button.focus();
+            await tip.waitFor();
+            await button.hover();
+            await tip.waitFor();
+
+            //then
+            expect(await geometry(page)).toEqual(before);
+            await page.setViewportSize({ width: 390, height: 844 });
+            await tip.waitFor({ state: "hidden", timeout: 3000 });
+            await page.mouse.move(0, 0);
+            await button.hover();
+            await tip.waitFor({ timeout: 3000 });
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "bounded-visualization-tooltip.png",
+                ),
+            });
+            const scroll = await page.locator("main").evaluate((element) => {
+                const before = element.scrollTop;
+
+                element.scrollTop = before > 0 ? 0 : 100;
+
+                return { before, after: element.scrollTop };
+            });
+
+            expect(scroll.after).not.toBe(scroll.before);
+            await tip.waitFor({ state: "hidden", timeout: 3000 });
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+
+        it.each([200, 404])(
+            "should_hold_room_geometry_and_access_when_guild_icon_response_is_%i",
+            async (status) => {
+                //given
+                auth!.reset();
+                const iconUrl = `https://cdn.discordapp.com/icons/${sessionRequest.guildId}/${"b".repeat(32)}.png?size=64`;
+
+                auth!.controls.guildIconUrl = iconUrl;
+                const isolated = await browser.newContext({
+                    viewport: { width: 1440, height: 900 },
+                });
+                const image = deferred<void>();
+                const requests: string[] = [];
+
+                onTestFinished(async () => {
+                    image.resolve();
+                    await isolated.close();
+                });
+                await isolated.route("**/*", async (route) => {
+                    const url = route.request().url();
+
+                    if (url === iconUrl) {
+                        requests.push(url);
+                        await image.promise;
+                        await route.fulfill({
+                            status,
+                            contentType:
+                                status === 200 ? "image/svg+xml" : "text/plain",
+                            body:
+                                status === 200
+                                    ? '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"><rect width="28" height="28" rx="6" fill="#7ac486"/></svg>'
+                                    : "Not found",
+                        });
+                    } else if (new URL(url).hostname === "127.0.0.1") {
+                        await route.continue();
+                    } else {
+                        await route.abort();
+
+                        throw new Error(
+                            "Unexpected external guild image test request",
+                        );
+                    }
+                });
+                const page = await isolated.newPage();
+
+                await page.goto(origin);
+                await page
+                    .getByRole("link", { name: "Войти через Discord" })
+                    .click();
+                const guild = page.getByRole("button", {
+                    name: "Сервер: Test guild",
+                    exact: true,
+                });
+
+                await guild.waitFor();
+                const before = await guild.boundingBox();
+
+                //when
+                await vi.waitFor(() => expect(requests).toEqual([iconUrl]));
+                image.resolve();
+
+                if (status === 200) {
+                    await vi.waitFor(async () =>
+                        expect(
+                            await guild
+                                .locator("img")
+                                .evaluate(
+                                    (element) =>
+                                        (element as HTMLImageElement)
+                                            .naturalWidth,
+                                ),
+                        ).toBeGreaterThan(0),
+                    );
+                } else {
+                    await vi.waitFor(async () =>
+                        expect(await guild.locator("img").count()).toBe(0),
+                    );
+                    expect(await guild.locator(".guild-icon").innerText()).toBe(
+                        "TE",
+                    );
+                }
+
+                //then
+                expect(await guild.boundingBox()).toEqual(before);
+                await selectGuild(page, sessionRequest.guildId);
+                await selectChannel(page, sessionRequest.voiceChannelId);
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Включить трек",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true);
+                await mkdir(screenshotDirectory, { recursive: true });
+                await page.screenshot({
+                    path: join(screenshotDirectory, `guild-icon-${status}.png`),
+                });
+            },
+            25000,
+        );
+
+        it("should_show_noninteractive_tooltip_on_keyboard_focus_without_changing_playback", async () => {
+            //given
+            const page = await openVisual();
+            const before = await geometry(page);
+            const button = page.getByRole("button", {
+                name: "Обновить доступ",
+                exact: true,
+            });
+
+            //when
+            await button.focus();
+            const tooltip = page.getByRole("tooltip", {
+                name: "Обновить доступ",
+                exact: true,
+            });
+
+            await tooltip.waitFor();
+
+            //then
+            expect(
+                await tooltip.evaluate(
+                    (element) => getComputedStyle(element).pointerEvents,
+                ),
+            ).toBe("none");
+            const box = await tooltip.boundingBox();
+
+            expect(box!.x).toBeGreaterThanOrEqual(0);
+            expect(box!.y).toBeGreaterThanOrEqual(0);
+            expect(box!.x + box!.width).toBeLessThanOrEqual(1440);
+            expect(await geometry(page)).toEqual(before);
+            await button.press("Escape");
+            await tooltip.waitFor({ state: "hidden" });
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+        }, 25000);
+
+        it.each([200, 404])(
+            "should_hold_profile_geometry_when_avatar_response_is_%i",
+            async (status) => {
+                //given
+                auth!.reset();
+                const avatarUrl = `https://cdn.discordapp.com/avatars/${sessionRequest.actorId}/${"a".repeat(32)}.png?size=64`;
+
+                auth!.controls.avatarUrl = avatarUrl;
+                const isolated = await browser.newContext({
+                    viewport: { width: 1440, height: 900 },
+                });
+                const image = deferred<void>();
+                const requests: string[] = [];
+
+                onTestFinished(async () => {
+                    image.resolve();
+                    await isolated.close();
+                });
+                await isolated.route("**/*", async (route) => {
+                    const url = route.request().url();
+
+                    if (url === avatarUrl) {
+                        requests.push(url);
+                        await image.promise;
+                        await route.fulfill({
+                            status,
+                            contentType:
+                                status === 200 ? "image/svg+xml" : "text/plain",
+                            body:
+                                status === 404
+                                    ? "Not found"
+                                    : '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="24" fill="green"/></svg>',
+                        });
+                    } else if (new URL(url).hostname === "127.0.0.1") {
+                        await route.continue();
+                    } else {
+                        await route.abort();
+
+                        throw new Error(
+                            "Unexpected external avatar test request",
+                        );
+                    }
+                });
+                const page = await isolated.newPage();
+
+                await page.goto(origin);
+                await page
+                    .getByRole("link", { name: "Войти через Discord" })
+                    .click();
+                await page
+                    .getByText("Test listener", { exact: true })
+                    .waitFor();
+                const before = await page
+                    .locator(".account-profile")
+                    .boundingBox();
+
+                //when
+                await vi.waitFor(() => expect(requests).toEqual([avatarUrl]));
+                image.resolve();
+
+                if (status === 200) {
+                    await vi.waitFor(async () =>
+                        expect(
+                            await page
+                                .locator(".account-avatar img")
+                                .evaluate(
+                                    (element) =>
+                                        (element as HTMLImageElement)
+                                            .naturalWidth,
+                                ),
+                        ).toBeGreaterThan(0),
+                    );
+                } else {
+                    await vi.waitFor(async () =>
+                        expect(
+                            await page.locator(".account-avatar img").count(),
+                        ).toBe(0),
+                    );
+                }
+
+                //then
+                expect(
+                    await page.locator(".account-profile").boundingBox(),
+                ).toEqual(before);
+                expect(
+                    await page
+                        .getByText("Test listener", { exact: true })
+                        .isVisible(),
+                ).toBe(true);
+            },
+            20000,
+        );
+    });
+
     async function confirmedVisualSession() {
         const page = await openVisual();
 
@@ -2371,12 +3004,8 @@ describe("production web page through the actual HTTP adapter", () => {
                 auth!.playback.sessions.read(sessionRequest.guildId)?.state,
             ).toBe("playing");
             await page.reload();
-            await page
-                .getByLabel("Сервер", { exact: true })
-                .selectOption(sessionRequest.guildId);
-            await page
-                .getByLabel("Голосовой канал", { exact: true })
-                .selectOption(sessionRequest.voiceChannelId);
+            await selectGuild(page, sessionRequest.guildId);
+            await selectChannel(page, sessionRequest.voiceChannelId);
             await page
                 .getByRole("button", { name: "Обычный плеер", exact: true })
                 .waitFor();
@@ -3137,7 +3766,9 @@ describe("production web page through the actual HTTP adapter", () => {
         //then
         await page.getByLabel("Голосовой канал", { exact: true }).waitFor();
         expect(
-            await page.getByLabel("Сервер", { exact: true }).inputValue(),
+            await page
+                .getByLabel("Сервер", { exact: true })
+                .getAttribute("data-selected-guild"),
         ).toBe(sessionRequest.guildId);
         expect(auth!.controls.guildReads).toBe(initial + 1);
         expect(auth!.playback.controls.starts).toBe(1);
@@ -3373,7 +4004,9 @@ describe("production web page through the actual HTTP adapter", () => {
         await vi.waitFor(() => expect(catalogs).toBe(1));
         await first.getByLabel("Сервер", { exact: true }).waitFor();
         expect(
-            await first.getByLabel("Сервер", { exact: true }).inputValue(),
+            await first
+                .getByLabel("Сервер", { exact: true })
+                .getAttribute("data-selected-guild"),
         ).toBe("");
         await first.close();
         await second.close();
@@ -3387,12 +4020,8 @@ describe("production web page through the actual HTTP adapter", () => {
         const second = await context.newPage();
 
         await second.goto(origin);
-        await second
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await second
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(second, sessionRequest.guildId);
+        await selectChannel(second, sessionRequest.voiceChannelId);
         await vi.waitFor(async () =>
             expect(
                 await second
@@ -3566,12 +4195,8 @@ describe("production web page through the actual HTTP adapter", () => {
         const second = await context.newPage();
 
         await second.goto(origin);
-        await second
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await second
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(second, sessionRequest.guildId);
+        await selectChannel(second, sessionRequest.voiceChannelId);
         await second
             .getByText("Трек воспроизводится", { exact: true })
             .waitFor();
@@ -3656,12 +4281,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await first.goto(origin);
         await first.getByRole("link", { name: "Войти через Discord" }).click();
-        await first
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await first
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(first, sessionRequest.guildId);
+        await selectChannel(first, sessionRequest.voiceChannelId);
         //when
         await first
             .getByRole("button", { name: "Включить трек", exact: true })
@@ -3672,12 +4293,8 @@ describe("production web page through the actual HTTP adapter", () => {
         const second = await context.newPage();
 
         await second.goto(origin);
-        await second
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await second
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(second, sessionRequest.guildId);
+        await selectChannel(second, sessionRequest.voiceChannelId);
         await second
             .getByText("Готовим трек к воспроизведению…", { exact: true })
             .waitFor();
@@ -3709,12 +4326,8 @@ describe("production web page through the actual HTTP adapter", () => {
             .waitFor();
         auth!.playback.controls.positionMs = 50_000;
         await second.reload();
-        await second
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await second
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(second, sessionRequest.guildId);
+        await selectChannel(second, sessionRequest.voiceChannelId);
         await second
             .getByText("Воспроизведение на паузе", { exact: true })
             .waitFor();
@@ -3787,12 +4400,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         const play = page.getByRole("button", {
             name: "Включить трек",
             exact: true,
@@ -3850,12 +4459,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
             .click();
@@ -3894,12 +4499,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         let commands = 0;
 
         await page.route(
@@ -3950,12 +4551,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         //when
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
@@ -3981,7 +4578,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .click();
         await page
             .getByText(
-                "Новый запуск заблокирован до проверки очистки и перезапуска backend.",
+                "Предыдущий сеанс не удалось завершить. Новый запуск временно недоступен.",
                 {
                     exact: true,
                 },
@@ -4002,12 +4599,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         await page.goto(origin);
         await page.getByRole("link", { name: "Войти через Discord" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
             .click();
@@ -4171,12 +4764,8 @@ describe("production web page through the actual HTTP adapter", () => {
         //when
         await page.getByRole("link", { name: "Войти через Discord" }).click();
         await page.getByText("Test listener", { exact: true }).waitFor();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
-        await page
-            .getByLabel("Голосовой канал", { exact: true })
-            .selectOption(sessionRequest.voiceChannelId);
+        await selectGuild(page, sessionRequest.guildId);
+        await selectChannel(page, sessionRequest.voiceChannelId);
         //then
         expect(page.url()).toBe(`${origin}/`);
         expect(await page.evaluate(() => document.cookie)).not.toContain(
@@ -4190,7 +4779,7 @@ describe("production web page through the actual HTTP adapter", () => {
         expect(
             await page
                 .getByLabel("Голосовой канал", { exact: true })
-                .inputValue(),
+                .getAttribute("data-selected-channel"),
         ).toBe(sessionRequest.voiceChannelId);
         await mkdir(screenshotDirectory, { recursive: true });
         await page.screenshot({
@@ -4210,9 +4799,7 @@ describe("production web page through the actual HTTP adapter", () => {
         await page.setViewportSize({ width: 1440, height: 1000 });
         auth!.controls.voiceAccess = false;
         await page.getByRole("button", { name: "Обновить доступ" }).click();
-        await page
-            .getByLabel("Сервер", { exact: true })
-            .selectOption(sessionRequest.guildId);
+        await selectGuild(page, sessionRequest.guildId);
         await page
             .getByText("Доступных голосовых каналов нет.", { exact: true })
             .waitFor();

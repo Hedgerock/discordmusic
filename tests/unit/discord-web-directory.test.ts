@@ -23,6 +23,7 @@ function setup() {
         id: request.guildId,
         name: "Configured guild",
         available: true,
+        icon: null as string | null,
         members: { fetch: vi.fn().mockResolvedValue({ id: request.actorId }) },
         channels: { fetch: vi.fn() },
         voiceStates: { cache: new Collection<string, VoiceState>() },
@@ -80,6 +81,59 @@ describe("fresh Discord web directory", () => {
             force: true,
         });
     });
+    it.each(["a".repeat(32), `a_${"b".repeat(32)}`])(
+        "should_include_fixed_guild_icon_when_discord_hash_is_valid: %s",
+        async (hash) => {
+            //given
+            const context = setup();
+
+            context.guild.icon = hash;
+            //when
+            const result = await context.directory.listGuilds(request.actorId, [
+                request.guildId,
+            ]);
+
+            //then
+            expect(result).toEqual({
+                status: "available",
+                guilds: [
+                    {
+                        id: request.guildId,
+                        name: "Configured guild",
+                        iconUrl: `https://cdn.discordapp.com/icons/${request.guildId}/${hash}.png?size=64`,
+                    },
+                ],
+            });
+            expect(context.guild.members.fetch).toHaveBeenCalledOnce();
+        },
+    );
+    it.each([
+        null,
+        "",
+        "not-a-hash",
+        "a".repeat(31),
+        "a".repeat(33),
+        "https://other.test/icon.png",
+        "../private",
+    ])(
+        "should_keep_guild_without_icon_when_discord_hash_is_absent_or_invalid: %s",
+        async (hash) => {
+            //given
+            const context = setup();
+
+            context.guild.icon = hash;
+            //when
+            const result = await context.directory.listGuilds(request.actorId, [
+                request.guildId,
+            ]);
+
+            //then
+            expect(result).toEqual({
+                status: "available",
+                guilds: [{ id: request.guildId, name: "Configured guild" }],
+            });
+        },
+    );
     it("should_hide_guild_when_user_is_no_longer_a_member", async () => {
         //given
         const context = setup();

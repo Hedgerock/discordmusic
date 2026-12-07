@@ -25,6 +25,66 @@ const json = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
 
 describe("Discord OAuth HTTP boundary", () => {
+    it.each(["a".repeat(32), "a_" + "b".repeat(32)])(
+        "should_derive_public_avatar_when_hash_is_valid: %s",
+        async (avatar) => {
+            //given
+            const request = vi
+                .fn<typeof fetch>()
+                .mockResolvedValueOnce(json(token))
+                .mockResolvedValueOnce(json({ ...user, avatar }));
+            const provider = new DiscordOAuth(config, request, () => 1000);
+
+            //when
+            const result = await provider.exchange(
+                "code",
+                "verifier",
+                new AbortController().signal,
+            );
+
+            //then
+            expect(result.user).toEqual({
+                id: user.id,
+                displayName: "Listener",
+                avatarUrl: `https://cdn.discordapp.com/avatars/${user.id}/${avatar}.png?size=64`,
+            });
+            expect(result.user).not.toHaveProperty("email");
+        },
+    );
+
+    it.each([
+        null,
+        undefined,
+        "",
+        "https://evil.test/image",
+        "../file",
+        "A".repeat(32),
+        "a".repeat(32) + "?token=private",
+    ])(
+        "should_keep_identity_without_avatar_when_optional_hash_is_absent_or_invalid: %s",
+        async (avatar) => {
+            //given
+            const request = vi
+                .fn<typeof fetch>()
+                .mockResolvedValueOnce(json(token))
+                .mockResolvedValueOnce(json({ ...user, avatar }));
+            const provider = new DiscordOAuth(config, request, () => 1000);
+
+            //when
+            const result = await provider.exchange(
+                "code",
+                "verifier",
+                new AbortController().signal,
+            );
+
+            //then
+            expect(result.user).toEqual({
+                id: user.id,
+                displayName: "Listener",
+            });
+        },
+    );
+
     afterEach(() => vi.useRealTimers());
     it("should_request_only_required_scopes_and_s256_when_authorization_url_is_created", () => {
         //given

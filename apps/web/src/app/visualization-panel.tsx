@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import type { VisualizationFeed } from "@discordmusic/web/lib/visualization";
 import { VisualizationLoop } from "@discordmusic/web/lib/visualization-loop";
 import type { VisualNotice } from "@discordmusic/web/lib/visualization-loop";
@@ -216,40 +217,31 @@ export default function VisualizationPanel({
                     role="group"
                     aria-label="Вид визуализации"
                 >
-                    <button
+                    <TooltipButton
                         className="player-button"
-                        aria-label="Туннель"
+                        label="Туннель"
                         aria-pressed={settings.view === "tunnel"}
                         onClick={() => choose("tunnel")}
                     >
                         <ViewIcon kind="tunnel" />
-                        <span className="control-tooltip" aria-hidden="true">
-                            Туннель
-                        </span>
-                    </button>
-                    <button
+                    </TooltipButton>
+                    <TooltipButton
                         className="player-button"
-                        aria-label="Обычный плеер"
+                        label="Обычный плеер"
                         aria-pressed={settings.view === "ordinary"}
                         onClick={() => choose("ordinary")}
                     >
                         <ViewIcon kind="ordinary" />
-                        <span className="control-tooltip" aria-hidden="true">
-                            Обычный плеер
-                        </span>
-                    </button>
-                    <button
+                    </TooltipButton>
+                    <TooltipButton
                         className="player-button"
-                        aria-label="Цвет визуализации"
+                        label="Цвет визуализации"
                         aria-expanded={expanded}
                         aria-controls={settingsId}
                         onClick={() => setExpanded(!expanded)}
                     >
                         <ViewIcon kind="color" />
-                        <span className="control-tooltip" aria-hidden="true">
-                            Цвет визуализации
-                        </span>
-                    </button>
+                    </TooltipButton>
                 </div>
             </div>
             <fieldset

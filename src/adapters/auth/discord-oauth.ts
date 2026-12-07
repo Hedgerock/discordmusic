@@ -195,7 +195,16 @@ export class DiscordOAuth implements OAuthProvider {
         checkAbort(signal);
 
         return {
-            user: { id: user.id, displayName },
+            user: {
+                id: user.id,
+                displayName,
+                ...(typeof user.avatar === "string" &&
+                /^(?:a_)?[a-f0-9]{32}$/.test(user.avatar)
+                    ? {
+                          avatarUrl: `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`,
+                      }
+                    : {}),
+            },
             accessToken: token.access_token,
             expiresAt,
         };

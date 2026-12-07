@@ -4,11 +4,19 @@
 
 ### Added
 
+- Discord server icons appear in the room picker using a bounded public CDN URL and fixed-size initials fallback. Server access checks and OAuth scopes are unchanged.
+
+- A separate pinned YouTube source probe inspects one public video or up to 25 radio entries and decodes a short seed sample without starting Discord. Metadata output excludes media URLs and credentials; cancellation, output budgets, and child cleanup are bounded. The live pilot passed for one video and a 25-entry radio slice, with five seconds of seed audio decoded in each run. Production YouTube playback remains pending queue integration and full-track Discord acceptance; audio for the other radio entries is unverified.
+
 - Separate serial web and offline audio profiling commands record warmup-based repeated measurements, raw windows, environment fingerprints, and explicit metric scopes. Web profiles cover both views, three widths, queue updates, resize, and pause; audio profiles separate Node.js, analysis worker, and FFmpeg counters without changing playback settings.
 
 - Opt-in correlated startup and HTTP/SSE diagnostics measure preparation stages, first input and Opus readiness, and cleanup. Browser attempt IDs pass through the existing proxy; records distinguish cancellation and stream closure without logging private headers, media URLs, or response bodies.
 
 ### Changed
+
+- Recorded successful functional acceptance of the player workspace, playlist adding, and queue regression checks. Detailed release browser compatibility and production YouTube integration retain separate acceptance steps.
+
+- The player workspace keeps the header and footer visible, uses an expandable server/channel list, and places playlist import below the queue. Reserved feedback regions prevent loading and command responses from shifting controls. SVG actions expose keyboard-accessible tooltips without intercepting the pointer. A fixed-size Discord avatar falls back to initials. Existing audio behavior and renderer budgets are preserved; Spotify remains deferred.
 
 - Code formatting now uses four spaces, double quotes, LF, and an 80-column guide, with enforced control blocks, statement spacing, and React hook separation. Source imports use `@discordmusic/*` and `@discordmusic/web/*`; server builds rewrite aliases for native Node.js execution. Import sorting preserves local order, comments, side-effect barriers, and reexports.
 - Added `lint:fix`, `style:fix`, and `style:check`; the main check retains style, type, build, and behavioral coverage.
@@ -16,6 +24,11 @@
 - Selecting the next or previous track from pause now starts the selected track after preparation. Successful navigation cancels the old pause deadline; rejected navigation and future-queue editing retain pause.
 
 ### Fixed
+
+- Visualization, playback, and action tooltips now share measured viewport-aware placement outside clipped panels. Hover, focus, Escape, scrolling, and resizing preserve pointer-transparent behavior.
+- Room-tree guide lines now connect server and channel branches; compact return arrows replace reset crosses without changing selection semantics.
+
+- The YouTube source probe now uses supported `--no-update` and validates common extractor options without a URL before metadata access. Early version output no longer serves as option validation; usage failures receive `SOURCE_ARGUMENTS_FAILED` without exposing provider stderr.
 
 - Discord readiness now handles shard re-identification as well as resumed sessions and keeps admission closed while another shard is recovering. Cancelled playback still requires an explicit new start; invalidated sessions retain their restart requirement.
 - Opt-in diagnostics expose readiness inputs and gateway transitions and split FFmpeg setup, resource creation, and the play gate. Parent cancellation before playback is classified as an aborted startup.

@@ -5,6 +5,10 @@ import type { AddressInfo } from "node:net";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
 import { it } from "vitest";
 
+import {
+    selectChannel,
+    selectGuild,
+} from "../tests/support/room-navigation.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../tests/support/browser-oauth.js";
 import {
@@ -270,12 +274,8 @@ it("records_serial_production_web_profiles_after_warmup", async () => {
                 await page
                     .getByRole("link", { name: "Войти через Discord" })
                     .click();
-                await page
-                    .getByLabel("Сервер", { exact: true })
-                    .selectOption(sessionRequest.guildId);
-                await page
-                    .getByLabel("Голосовой канал", { exact: true })
-                    .selectOption(sessionRequest.voiceChannelId);
+                await selectGuild(page, sessionRequest.guildId);
+                await selectChannel(page, sessionRequest.voiceChannelId);
                 await page
                     .getByRole("button", { name: "Включить трек", exact: true })
                     .click();

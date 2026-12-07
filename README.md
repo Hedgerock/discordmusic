@@ -30,8 +30,19 @@ See the [renderer architecture](docs/architecture/visualization-client.md), [liv
 
 ## First release target
 
-The first release focuses on the existing web player, playlist links from YouTube and Spotify, and shared control by participants in the same Discord voice channel.
-Bounded YouTube preview and selected-item appending are implemented; Spotify integration remains planned.
+The immediate release now prioritizes YouTube video links, a bounded radio queue, and a presentable web player. Spotify work is deferred.
+The room workspace now keeps the header and footer visible, uses an expandable room picker, and places playlist import below the queue. Reserved feedback areas keep loading and command messages from shifting the player. SVG actions include pointer-transparent keyboard-accessible tooltips, and the profile shows a fixed-size avatar with an initials fallback.
+The web audio catalog still contains one reviewed Audius recording; arbitrary YouTube playback is not yet connected to the web queue.
+
+`youtube:probe` separately checks a pinned YouTube extractor, public radio metadata, and a short decoded seed sample. It does not start Discord or verify a complete track.
+
+The [live source pilot](docs/testing/results/2026-12-07-youtube-source-live-acceptance.md) passed for one video and a bounded 25-entry radio slice; both runs decoded five seconds of the seed and exited with code 0. Audio for the remaining entries, full-track playback, and web-queue integration remain unverified.
+
+The workspace includes fixed-size server icons, connected room-tree branches, and shared tooltips that stay inside the visible viewport. [Functional acceptance](docs/testing/results/2026-12-07-player-workspace-acceptance.md) records successful reported control checks, playlist adding, queue behavior, tests, and builds. A detailed browser/version matrix remains part of pre-release compatibility checks.
+See the [source probe procedure](docs/testing/youtube-source-probe-testing.md) and [ADR-0027](docs/decisions/records/ADR-0027-youtube-source-pilot-and-player-workspace.md) (Russian) for setup and acceptance steps.
+
+The first release focuses on the existing web player, YouTube links, and shared control by participants in the same Discord voice channel.
+Bounded YouTube preview and selected-item appending are implemented; Spotify integration is deferred.
 The current audio source remains the single approved Audius track.
 
 Source feasibility comes first: reading playlist metadata does not provide an audio stream for Discord.

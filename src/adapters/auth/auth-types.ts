@@ -16,7 +16,11 @@ export class AuthFailure extends Error {
     }
 }
 export interface OAuthIdentity {
-    readonly user: { readonly id: string; readonly displayName: string };
+    readonly user: {
+        readonly id: string;
+        readonly displayName: string;
+        readonly avatarUrl?: string;
+    };
     readonly accessToken: string;
     readonly expiresAt: number;
 }

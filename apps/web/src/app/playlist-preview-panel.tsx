@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 
+import ActionButton from "@discordmusic/web/app/action-button";
+
 import {
     playlistPageSize,
     playlistPreviewError,
@@ -316,11 +318,9 @@ export default function PlaylistPreviewPanel({
             className="playlist-preview"
             aria-label="Предпросмотр плейлиста"
         >
-            <h3>Плейлист по ссылке</h3>
-            <p>
-                Выберите доступные записи: запустите плейлист или добавьте их в
-                текущую очередь.
-            </p>
+            <div className="section-heading">
+                <h3>Плейлист по ссылке</h3>
+            </div>
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -328,180 +328,193 @@ export default function PlaylistPreviewPanel({
                 }}
             >
                 <label htmlFor={inputId}>Ссылка на плейлист YouTube</label>
-                <input
-                    id={inputId}
-                    type="url"
-                    required
-                    maxLength={2048}
-                    value={url}
-                    disabled={importing}
-                    placeholder="https://www.youtube.com/playlist?list=…"
-                    onChange={(event) => {
-                        cancel();
-                        setUrl(event.target.value);
-                        setResult(null);
-                        setChosen([]);
-                        setMessage("");
-                        setImportMessage("");
-                    }}
-                />
-                <div className="playlist-preview-actions">
-                    <button
+                <div className="playlist-input-row">
+                    <input
+                        id={inputId}
+                        type="url"
+                        required
+                        maxLength={2048}
+                        value={url}
+                        disabled={importing}
+                        placeholder="https://www.youtube.com/playlist?list=…"
+                        onChange={(event) => {
+                            cancel();
+                            setUrl(event.target.value);
+                            setResult(null);
+                            setChosen([]);
+                            setMessage("");
+                            setImportMessage("");
+                        }}
+                    />
+                    <ActionButton
+                        label="Показать треки"
+                        kind="search"
                         type="submit"
                         disabled={loading || importing || !url.trim()}
-                    >
-                        Показать треки
-                    </button>
-                    {loading && (
-                        <button
-                            type="button"
-                            onClick={() => {
-                                cancel();
-                                setMessage("Проверка отменена.");
-                            }}
-                        >
-                            Отменить проверку
-                        </button>
-                    )}
+                    />
+                    <ActionButton
+                        label="Отменить проверку"
+                        kind="cancel"
+                        disabled={!loading}
+                        onClick={() => {
+                            cancel();
+                            setMessage("Проверка отменена.");
+                        }}
+                    />
                 </div>
             </form>
-            <div role="status" aria-live="polite">
+            <div className="playlist-feedback" role="status" aria-live="polite">
                 {loading && <p>Получаем список треков…</p>}
                 {message && <p>{message}</p>}
-                {result && (
+                {importMessage && <p>{importMessage}</p>}
+                {chosen.length > remaining ? (
                     <p>
-                        Позиций: {result.items.length}. Проверенных
-                        соответствий:{" "}
-                        {
-                            result.items.filter(
-                                (item) => item.status === "admitted",
-                            ).length
-                        }
-                        .
+                        Выбранный пакет не помещается. Уменьшите выбор;
+                        частичное добавление не выполняется.
+                    </p>
+                ) : !canAppend && !canStart && result ? (
+                    <p>
+                        Дождитесь подтверждённого завершения текущего сеанса и
+                        выберите голосовой канал.
+                    </p>
+                ) : null}
+            </div>
+            <div className="playlist-result-area">
+                {result ? (
+                    <>
+                        <div className="playlist-result-summary">
+                            <p>
+                                Позиций: {result.items.length}. Доступно:{" "}
+                                {
+                                    result.items.filter(
+                                        (item) => item.status === "admitted",
+                                    ).length
+                                }
+                                .
+                            </p>
+                            {result.hasMore ? (
+                                <p>
+                                    Прочитано позиций: {result.items.length}.
+                                    Список неполный.
+                                </p>
+                            ) : (
+                                <p>Плейлист прочитан полностью.</p>
+                            )}
+                            {result.hasMore &&
+                                result.limit < playlistPreviewLimit && (
+                                    <ActionButton
+                                        label="Загрузить ещё"
+                                        kind="more"
+                                        disabled={loading || importing}
+                                        onClick={() => {
+                                            void preview(true);
+                                        }}
+                                    />
+                                )}
+                        </div>
+                        {result.hasMore &&
+                            result.limit >= playlistPreviewLimit && (
+                                <p>
+                                    Достигнут предел чтения: 150 позиций или три
+                                    страницы. Оставшиеся записи не загружены.
+                                </p>
+                            )}
+                        {!result.items.length && (
+                            <p>
+                                В плейлисте нет доступных для просмотра позиций.
+                            </p>
+                        )}
+                        <ol className="playlist-preview-items">
+                            {result.items.map((item, index) => (
+                                <li key={`${item.position}:${index}`}>
+                                    <label className="playlist-preview-choice">
+                                        <input
+                                            type="checkbox"
+                                            aria-label={`Выбрать позицию ${item.position + 1}: ${item.title}`}
+                                            aria-describedby={`${inputId}-reason-${index}`}
+                                            checked={chosen.includes(
+                                                item.position,
+                                            )}
+                                            disabled={
+                                                importing ||
+                                                loading ||
+                                                item.status !== "admitted"
+                                            }
+                                            onChange={(event) => {
+                                                const checked =
+                                                    event.target.checked;
+
+                                                setChosen((current) =>
+                                                    checked
+                                                        ? [
+                                                              ...new Set([
+                                                                  ...current,
+                                                                  item.position,
+                                                              ]),
+                                                          ]
+                                                        : current.filter(
+                                                              (position) =>
+                                                                  position !==
+                                                                  item.position,
+                                                          ),
+                                                );
+                                                setImportMessage("");
+                                            }}
+                                        />
+                                        <span
+                                            className="playlist-preview-title"
+                                            title={item.title}
+                                        >
+                                            {item.position + 1}. {item.title}
+                                        </span>
+                                    </label>
+                                    <span id={`${inputId}-reason-${index}`}>
+                                        {item.status === "admitted"
+                                            ? "Есть проверенная запись в аудиокаталоге"
+                                            : unavailableReasons[item.code]}
+                                    </span>
+                                </li>
+                            ))}
+                        </ol>
+                        <details className="playlist-import-help">
+                            <summary>Условия добавления</summary>
+                            <p>
+                                В пакет попадут только выбранные показанные
+                                позиции. Доступность аудио дополнительно
+                                проверяется при воспроизведении.
+                            </p>
+                        </details>
+                    </>
+                ) : (
+                    <p className="playlist-empty">
+                        Добавьте ссылку на плейлист, чтобы выбрать треки.
                     </p>
                 )}
             </div>
-            {result && (
-                <>
-                    {result.hasMore && (
-                        <p>
-                            Прочитано позиций: {result.items.length}. Список
-                            неполный.
-                        </p>
-                    )}
-                    {!result.hasMore && <p>Плейлист прочитан полностью.</p>}
-                    {result.hasMore && result.limit < playlistPreviewLimit && (
-                        <button
-                            type="button"
-                            disabled={loading || importing}
-                            onClick={() => {
-                                void preview(true);
-                            }}
-                        >
-                            Загрузить ещё
-                        </button>
-                    )}
-                    {result.hasMore && result.limit >= playlistPreviewLimit && (
-                        <p>
-                            Достигнут предел чтения: 150 позиций или три
-                            страницы. Оставшиеся записи не загружены.
-                        </p>
-                    )}
-                    {!result.items.length && (
-                        <p>В плейлисте нет доступных для просмотра позиций.</p>
-                    )}
-                    <ol className="playlist-preview-items">
-                        {result.items.map((item, index) => (
-                            <li key={`${item.position}:${index}`}>
-                                <label className="playlist-preview-choice">
-                                    <input
-                                        type="checkbox"
-                                        aria-label={`Выбрать позицию ${item.position + 1}: ${item.title}`}
-                                        aria-describedby={`${inputId}-reason-${index}`}
-                                        checked={chosen.includes(item.position)}
-                                        disabled={
-                                            importing ||
-                                            loading ||
-                                            item.status !== "admitted"
-                                        }
-                                        onChange={(event) => {
-                                            const checked =
-                                                event.target.checked;
-
-                                            setChosen((current) =>
-                                                checked
-                                                    ? [
-                                                          ...new Set([
-                                                              ...current,
-                                                              item.position,
-                                                          ]),
-                                                      ]
-                                                    : current.filter(
-                                                          (position) =>
-                                                              position !==
-                                                              item.position,
-                                                      ),
-                                            );
-                                            setImportMessage("");
-                                        }}
-                                    />
-                                    <span
-                                        className="playlist-preview-title"
-                                        title={item.title}
-                                    >
-                                        {item.position + 1}. {item.title}
-                                    </span>
-                                </label>
-                                <span id={`${inputId}-reason-${index}`}>
-                                    {item.status === "admitted"
-                                        ? "Есть проверенная запись в аудиокаталоге"
-                                        : unavailableReasons[item.code]}
-                                </span>
-                            </li>
-                        ))}
-                    </ol>
-                    <p>
-                        В пакет попадут только выбранные показанные позиции.
-                        Доступность аудио дополнительно проверяется при
-                        воспроизведении.
-                    </p>
-                    <p>
-                        Выбрано: {chosen.length}. Свободных мест: {remaining}.
-                    </p>
-                    {!canAppend && !canStart && (
-                        <p>
-                            Дождитесь подтверждённого завершения текущего сеанса
-                            и выберите голосовой канал.
-                        </p>
-                    )}
-                    {chosen.length > remaining && (
-                        <p>
-                            Выбранный пакет не помещается. Уменьшите выбор;
-                            частичное добавление не выполняется.
-                        </p>
-                    )}
-                    <button
-                        type="button"
-                        disabled={
-                            (!canAppend && !canStart) ||
-                            !online ||
-                            loading ||
-                            importing ||
-                            !chosen.length ||
-                            chosen.length > remaining
-                        }
-                        onClick={() => {
-                            void append();
-                        }}
-                    >
-                        {canAppend
+            <div className="playlist-import-bar">
+                <p>
+                    Выбрано: {chosen.length}. Свободных мест: {remaining}.
+                </p>
+                <ActionButton
+                    label={
+                        canAppend
                             ? "Добавить выбранные в очередь"
-                            : "Воспроизвести выбранные"}
-                    </button>
-                </>
-            )}
-            <div role="status" aria-live="polite">
-                {importMessage && <p>{importMessage}</p>}
+                            : "Воспроизвести выбранные"
+                    }
+                    kind={canAppend ? "add" : "play"}
+                    disabled={
+                        !result ||
+                        (!canAppend && !canStart) ||
+                        !online ||
+                        loading ||
+                        importing ||
+                        !chosen.length ||
+                        chosen.length > remaining
+                    }
+                    onClick={() => {
+                        void append();
+                    }}
+                />
             </div>
         </section>
     );

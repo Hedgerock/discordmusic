@@ -152,6 +152,59 @@ describe("browser authentication response boundary", () => {
             code: "INVALID_RESPONSE",
         });
     });
+    it("should_preserve_avatar_when_session_uses_fixed_discord_cdn_path", async () => {
+        //given
+        const avatarUrl = `https://cdn.discordapp.com/avatars/${id}/${"a".repeat(32)}.png?size=64`;
+
+        vi.stubGlobal(
+            "fetch",
+            vi.fn().mockResolvedValue(
+                response({
+                    user: { id, displayName: "Listener", avatarUrl },
+                    csrfToken: csrf,
+                    expiresAt: 3600000,
+                }),
+            ),
+        );
+
+        //when
+        const session = await readSession(new AbortController().signal);
+
+        //then
+        expect(session?.user.avatarUrl).toBe(avatarUrl);
+    });
+
+    it.each([
+        "https://evil.test/avatar.png",
+        `http://cdn.discordapp.com/avatars/${id}/${"a".repeat(32)}.png?size=64`,
+        `https://cdn.discordapp.com/avatars/123456789012345678/${"a".repeat(32)}.png?size=64`,
+        `https://cdn.discordapp.com/avatars/${id}/${"a".repeat(32)}.png?size=64&token=private`,
+        "https://user:secret@cdn.discordapp.com/avatar.png",
+        "javascript:alert(1)",
+        `https://cdn.discordapp.com/avatars/${id}/${"a".repeat(32)}.svg?size=64`,
+    ])(
+        "should_ignore_optional_avatar_when_url_is_not_a_public_profile_image: %s",
+        async (avatarUrl) => {
+            //given
+            vi.stubGlobal(
+                "fetch",
+                vi.fn().mockResolvedValue(
+                    response({
+                        user: { id, displayName: "Listener", avatarUrl },
+                        csrfToken: csrf,
+                        expiresAt: 3600000,
+                    }),
+                ),
+            );
+
+            //when
+            const session = await readSession(new AbortController().signal);
+
+            //then
+            expect(session?.user).toEqual({ id, displayName: "Listener" });
+        },
+    );
+
     it("should_select_public_fields_when_session_response_contains_additional_data", async () => {
         //given
         const request = vi.fn<typeof fetch>().mockResolvedValue(
@@ -245,6 +298,62 @@ describe("browser authentication response boundary", () => {
         //then
         expect(result).toEqual([{ id, name: "Guild" }]);
     });
+    it.each(["a".repeat(32), `a_${"b".repeat(32)}`])(
+        "should_preserve_guild_icon_when_url_matches_returned_guild: %s",
+        async (hash) => {
+            //given
+            const iconUrl = `https://cdn.discordapp.com/icons/${id}/${hash}.png?size=64`;
+
+            vi.stubGlobal(
+                "fetch",
+                vi.fn().mockResolvedValue(
+                    response({
+                        guilds: [
+                            {
+                                id,
+                                name: "Guild",
+                                iconUrl,
+                                private: "secret",
+                            },
+                        ],
+                    }),
+                ),
+            );
+            //when
+            const result = await readGuilds(new AbortController().signal);
+
+            //then
+            expect(result).toEqual([{ id, name: "Guild", iconUrl }]);
+        },
+    );
+    it.each([
+        "https://other.test/icon.png",
+        `http://cdn.discordapp.com/icons/${id}/${"a".repeat(32)}.png?size=64`,
+        `https://cdn.discordapp.com/icons/123456789012345678/${"a".repeat(32)}.png?size=64`,
+        `https://cdn.discordapp.com/icons/${id}/${"a".repeat(32)}.png?size=64&token=secret`,
+        `https://cdn.discordapp.com/icons/${id}/${"a".repeat(32)}.svg?size=64`,
+        "https://user:secret@cdn.discordapp.com/icon.png",
+        null,
+        42,
+    ])(
+        "should_keep_guild_without_image_when_optional_icon_url_is_invalid: %s",
+        async (iconUrl) => {
+            //given
+            vi.stubGlobal(
+                "fetch",
+                vi
+                    .fn()
+                    .mockResolvedValue(
+                        response({ guilds: [{ id, name: "Guild", iconUrl }] }),
+                    ),
+            );
+            //when
+            const result = await readGuilds(new AbortController().signal);
+
+            //then
+            expect(result).toEqual([{ id, name: "Guild" }]);
+        },
+    );
     it("should_accept_unicode_guild_name_when_it_has_one_hundred_characters", async () => {
         //given
         const name = "🎵".repeat(100);

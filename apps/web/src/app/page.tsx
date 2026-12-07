@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { readHealth } from "@discordmusic/web/lib/health";
 import type { HealthStatus } from "@discordmusic/web/lib/health";
+import ActionButton from "@discordmusic/web/app/action-button";
 import AuthPanel from "@discordmusic/web/app/auth-panel";
 
 type ConnectionState = HealthStatus | "loading" | "failed";
@@ -63,25 +64,13 @@ export default function HomePage() {
                     <span className="brand-mark" aria-hidden="true">
                         ♫
                     </span>
-                    <span>
+                    <span className="brand-name">
                         discord<span className="brand-light">music</span>
                     </span>
                 </a>
-                <span className="version">Ранняя версия</span>
-            </header>
-            <main>
-                <div className="eyebrow">
-                    <span aria-hidden="true" /> В одном ритме
-                </div>
-                <h1>
-                    Слушайте.
-                    <br />
-                    <span>Вместе.</span>
+                <h1 className="sr-only">
+                    Discord Music — музыка для вашей комнаты
                 </h1>
-                <p className="intro">
-                    Ваше пространство для совместного прослушивания музыки в
-                    Discord.
-                </p>
                 <section
                     className="connection-card"
                     aria-labelledby="connection-heading"
@@ -107,23 +96,22 @@ export default function HomePage() {
                             <p>{descriptions[connection]}</p>
                         </div>
                     </div>
-                    <button
+                    <ActionButton
+                        label="Проверить снова"
+                        kind="refresh"
+                        className="service-refresh"
                         disabled={connection === "loading"}
                         onClick={() => {
                             setConnection("loading");
                             setAttempt((value) => value + 1);
                         }}
-                    >
-                        Проверить снова <span aria-hidden="true">↗</span>
-                    </button>
+                    />
                 </section>
+            </header>
+            <main aria-label="Музыкальная комната">
                 <AuthPanel />
-                <p className="coming-next">
-                    Войдите и выберите сервер, чтобы управлять музыкой в
-                    Discord.
-                </p>
             </main>
-            <footer>
+            <footer className="app-footer">
                 <span>Музыка объединяет.</span>
                 <span>Звук остаётся в Discord.</span>
             </footer>

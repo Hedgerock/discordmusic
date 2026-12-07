@@ -38,3 +38,6 @@ Thumbs.db
 
 # Reproducible local performance measurements
 /profiles/results/
+
+# Local pinned YouTube source probe
+/tools/yt-dlp/

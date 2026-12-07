@@ -2,6 +2,7 @@ import { ChannelType, PermissionFlagsBits } from "discord.js";
 import type { Client } from "discord.js";
 
 import type {
+    AvailableGuild,
     GuildDirectoryResult,
     VoiceDirectoryResult,
 } from "@discordmusic/core/model/user-directory.js";
@@ -35,7 +36,7 @@ export class DiscordWebDirectory implements UserDirectoryPort {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        const available: { id: string; name: string }[] = [];
+        const available: AvailableGuild[] = [];
 
         for (const id of guildIds) {
             const guild = this.client.guilds.cache.get(id);
@@ -59,7 +60,16 @@ export class DiscordWebDirectory implements UserDirectoryPort {
             }
 
             if (guild.available) {
-                available.push({ id, name: guild.name });
+                available.push({
+                    id,
+                    name: guild.name,
+                    ...(typeof guild.icon === "string" &&
+                    /^(?:a_)?[a-f0-9]{32}$/.test(guild.icon)
+                        ? {
+                              iconUrl: `https://cdn.discordapp.com/icons/${id}/${guild.icon}.png?size=64`,
+                          }
+                        : {}),
+                });
             }
         }
 

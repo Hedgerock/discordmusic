@@ -1,6 +1,7 @@
 export interface AvailableGuild {
     readonly id: string;
     readonly name: string;
+    readonly iconUrl?: string;
 }
 export interface AvailableVoiceChannel extends AvailableGuild {
     readonly isCurrent: boolean;
