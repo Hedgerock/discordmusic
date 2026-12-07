@@ -9,15 +9,32 @@ import {
     unavailableReasons,
 } from "@discordmusic/web/lib/playlist-preview";
 import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview";
+import {
+    addPlaylistItems,
+    PlaybackApiFailure,
+    playbackError,
+    upcomingQueueLimit,
+} from "@discordmusic/web/lib/playback";
+import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
 
 export default function PlaylistPreviewPanel({
     guildId,
     csrfToken,
     onAuthRequired,
+    playback,
+    online,
+    onQueueResult,
 }: {
     readonly guildId: string;
     readonly csrfToken: string;
     readonly onAuthRequired: () => void;
+    readonly playback: BrowserPlayback | null;
+    readonly online: boolean;
+    readonly onQueueResult: (
+        origin: BrowserPlayback,
+        revision: number | null,
+        signal: AbortSignal,
+    ) => Promise<boolean>;
 }) {
     const inputId = useId();
 
@@ -29,12 +46,22 @@ export default function PlaylistPreviewPanel({
 
     const [loading, setLoading] = useState(false);
 
+    const [chosen, setChosen] = useState<readonly number[]>([]);
+
+    const [importing, setImporting] = useState(false);
+
+    const [importMessage, setImportMessage] = useState("");
+
     const active = useRef<AbortController | null>(null);
+
+    const activeImport = useRef<AbortController | null>(null);
 
     useEffect(
         () => () => {
             active.current?.abort();
             active.current = null;
+            activeImport.current?.abort();
+            activeImport.current = null;
         },
         [],
     );
@@ -45,12 +72,18 @@ export default function PlaylistPreviewPanel({
         setLoading(false);
     };
     const preview = async () => {
+        if (activeImport.current) {
+            return;
+        }
+
         cancel();
         const controller = new AbortController();
 
         active.current = controller;
         setResult(null);
+        setChosen([]);
         setMessage("");
+        setImportMessage("");
         setLoading(true);
 
         try {
@@ -63,6 +96,11 @@ export default function PlaylistPreviewPanel({
 
             if (active.current === controller && !controller.signal.aborted) {
                 setResult(next);
+                setChosen(
+                    next.items
+                        .filter((item) => item.status === "admitted")
+                        .map((item) => item.position),
+                );
             }
         } catch (cause: unknown) {
             if (active.current !== controller || controller.signal.aborted) {
@@ -84,6 +122,115 @@ export default function PlaylistPreviewPanel({
             }
         }
     };
+    const canAppend =
+        playback?.sessionId &&
+        ["starting", "transitioning", "playing", "paused"].includes(
+            playback.state,
+        );
+    const remaining = upcomingQueueLimit - (playback?.upcoming.length ?? 0);
+    const append = async () => {
+        if (
+            !result ||
+            !playback ||
+            !canAppend ||
+            !online ||
+            !chosen.length ||
+            chosen.length > remaining ||
+            activeImport.current
+        ) {
+            return;
+        }
+
+        const origin = playback;
+        const items = result.items.flatMap((item) =>
+            chosen.includes(item.position) &&
+            item.status === "admitted" &&
+            item.videoId
+                ? [{ position: item.position, videoId: item.videoId }]
+                : [],
+        );
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25_000);
+
+        activeImport.current = controller;
+        setImporting(true);
+        setImportMessage("Проверяем выбранные позиции и добавляем пакет…");
+
+        try {
+            const receipt = await addPlaylistItems(
+                origin,
+                url.trim(),
+                items,
+                csrfToken,
+                controller.signal,
+            );
+
+            if (activeImport.current !== controller) {
+                return;
+            }
+
+            setChosen([]);
+            const confirmed = await onQueueResult(
+                origin,
+                receipt.revision,
+                controller.signal,
+            ).catch(() => false);
+
+            if (activeImport.current === controller) {
+                setImportMessage(
+                    confirmed
+                        ? `Добавлено в очередь: ${receipt.itemIds.length}.`
+                        : "Пакет принят. Сеанс изменился или состояние ещё не подтверждено; проверьте очередь.",
+                );
+            }
+        } catch (cause: unknown) {
+            if (activeImport.current !== controller) {
+                return;
+            }
+
+            if (cause instanceof PlaybackApiFailure && cause.status === 401) {
+                onAuthRequired();
+
+                return;
+            }
+
+            const uncertain =
+                !(cause instanceof PlaybackApiFailure) ||
+                [
+                    "INVALID_RESPONSE",
+                    "REQUEST_FAILED",
+                    "AUTH_UNAVAILABLE",
+                ].includes(cause.code);
+
+            if (uncertain) {
+                setChosen([]);
+            }
+
+            setImportMessage(
+                uncertain
+                    ? "Ответ добавления не получен. Исход проверяется по очереди; повторная отправка не выполняется."
+                    : playbackError((cause as PlaybackApiFailure).code),
+            );
+            const recovered = await onQueueResult(
+                origin,
+                null,
+                controller.signal,
+            ).catch(() => false);
+
+            if (uncertain && recovered && activeImport.current === controller) {
+                setImportMessage(
+                    "Состояние очереди обновлено. Проверьте список: повторная команда не отправлялась.",
+                );
+            }
+        } finally {
+            clearTimeout(timer);
+
+            if (activeImport.current === controller) {
+                activeImport.current = null;
+                setImporting(false);
+            }
+        }
+    };
 
     return (
         <section
@@ -91,7 +238,7 @@ export default function PlaylistPreviewPanel({
             aria-label="Предпросмотр плейлиста"
         >
             <h3>Плейлист по ссылке</h3>
-            <p>Просмотр списка YouTube. Треки пока не добавляются в очередь.</p>
+            <p>Выберите доступные записи и добавьте их в текущую очередь.</p>
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -105,16 +252,22 @@ export default function PlaylistPreviewPanel({
                     required
                     maxLength={2048}
                     value={url}
+                    disabled={importing}
                     placeholder="https://www.youtube.com/playlist?list=…"
                     onChange={(event) => {
                         cancel();
                         setUrl(event.target.value);
                         setResult(null);
+                        setChosen([]);
                         setMessage("");
+                        setImportMessage("");
                     }}
                 />
                 <div className="playlist-preview-actions">
-                    <button type="submit" disabled={loading || !url.trim()}>
+                    <button
+                        type="submit"
+                        disabled={loading || importing || !url.trim()}
+                    >
                         Показать треки
                     </button>
                     {loading && (
@@ -160,13 +313,45 @@ export default function PlaylistPreviewPanel({
                     <ol className="playlist-preview-items">
                         {result.items.map((item, index) => (
                             <li key={`${item.position}:${index}`}>
-                                <span
-                                    className="playlist-preview-title"
-                                    title={item.title}
-                                >
-                                    {item.position + 1}. {item.title}
-                                </span>
-                                <span>
+                                <label className="playlist-preview-choice">
+                                    <input
+                                        type="checkbox"
+                                        aria-label={`Выбрать позицию ${item.position + 1}: ${item.title}`}
+                                        aria-describedby={`${inputId}-reason-${index}`}
+                                        checked={chosen.includes(item.position)}
+                                        disabled={
+                                            importing ||
+                                            item.status !== "admitted"
+                                        }
+                                        onChange={(event) => {
+                                            const checked =
+                                                event.target.checked;
+
+                                            setChosen((current) =>
+                                                checked
+                                                    ? [
+                                                          ...new Set([
+                                                              ...current,
+                                                              item.position,
+                                                          ]),
+                                                      ]
+                                                    : current.filter(
+                                                          (position) =>
+                                                              position !==
+                                                              item.position,
+                                                      ),
+                                            );
+                                            setImportMessage("");
+                                        }}
+                                    />
+                                    <span
+                                        className="playlist-preview-title"
+                                        title={item.title}
+                                    >
+                                        {item.position + 1}. {item.title}
+                                    </span>
+                                </label>
+                                <span id={`${inputId}-reason-${index}`}>
                                     {item.status === "admitted"
                                         ? "Есть проверенная запись в аудиокаталоге"
                                         : unavailableReasons[item.code]}
@@ -175,11 +360,45 @@ export default function PlaylistPreviewPanel({
                         ))}
                     </ol>
                     <p>
+                        В пакет попадут только выбранные показанные позиции.
                         Доступность аудио дополнительно проверяется при
                         воспроизведении.
                     </p>
+                    <p>
+                        Выбрано: {chosen.length}. Свободных мест: {remaining}.
+                    </p>
+                    {!canAppend && (
+                        <p>
+                            Сначала включите трек, чтобы появилась активная
+                            очередь.
+                        </p>
+                    )}
+                    {chosen.length > remaining && (
+                        <p>
+                            Выбранный пакет не помещается. Уменьшите выбор;
+                            частичное добавление не выполняется.
+                        </p>
+                    )}
+                    <button
+                        type="button"
+                        disabled={
+                            !canAppend ||
+                            !online ||
+                            importing ||
+                            !chosen.length ||
+                            chosen.length > remaining
+                        }
+                        onClick={() => {
+                            void append();
+                        }}
+                    >
+                        Добавить выбранные в очередь
+                    </button>
                 </>
             )}
+            <div role="status" aria-live="polite">
+                {importMessage && <p>{importMessage}</p>}
+            </div>
         </section>
     );
 }

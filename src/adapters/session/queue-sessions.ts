@@ -412,11 +412,13 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         const parameters =
             request.action === "add"
                 ? [request.trackReference]
-                : request.action === "remove"
-                  ? [request.itemId]
-                  : request.action === "move"
-                    ? [request.itemId, request.beforeItemId]
-                    : [request.currentItemId, request.expectedControlVersion];
+                : request.action === "addMany"
+                  ? [request.batchKey, ...request.trackReferences]
+                  : request.action === "remove"
+                    ? [request.itemId]
+                    : request.action === "move"
+                      ? [request.itemId, request.beforeItemId]
+                      : [request.currentItemId, request.expectedControlVersion];
         const fingerprint = JSON.stringify([
             request.action,
             request.sessionId,
@@ -437,8 +439,22 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
         let mutation: QueueMutation;
         let itemId: string | undefined;
+        let itemIds: readonly string[] | undefined;
 
         switch (request.action) {
+            case "addMany": {
+                const items = request.trackReferences.map((trackReference) => ({
+                    itemId: this.id(),
+                    trackReference,
+                }));
+
+                mutation = entry.queue.addMany(
+                    items,
+                    request.expectedQueueVersion,
+                );
+                itemIds = Object.freeze(items.map((item) => item.itemId));
+                break;
+            }
             case "add":
                 itemId = this.id();
                 mutation = entry.queue.add(
@@ -478,6 +494,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             sessionId: request.sessionId,
             revision: mutation.snapshot.revision,
             ...(itemId ? { itemId } : {}),
+            ...(itemIds ? { itemIds } : {}),
         });
         const result: QueueCommandResult = Object.freeze({
             status: "applied",

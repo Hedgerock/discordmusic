@@ -153,16 +153,19 @@ export default function PlaybackPanel({
         };
         let reading: AbortController | undefined;
         let retry: ReturnType<typeof setTimeout> | undefined;
-        let confirmation: (() => void) | undefined;
+        const confirmations = new Set<() => void>();
+        const checkConfirmations = () => {
+            for (const check of [...confirmations]) {
+                check();
+            }
+        };
 
         confirmQueue.current = (origin, revision, signal) =>
             new Promise<boolean>((resolve) => {
                 const ticket = generation;
                 const events = source;
                 const finish = (confirmed: boolean) => {
-                    if (confirmation === check) {
-                        confirmation = undefined;
-                    }
+                    confirmations.delete(check);
 
                     signal.removeEventListener("abort", check);
                     resolve(confirmed);
@@ -188,7 +191,7 @@ export default function PlaybackPanel({
                     }
                 };
 
-                confirmation = check;
+                confirmations.add(check);
                 signal.addEventListener("abort", check, { once: true });
                 check();
             });
@@ -234,7 +237,7 @@ export default function PlaybackPanel({
             clearTimeout(retry);
             closeSource(reason);
             features.disconnect();
-            confirmation?.();
+            checkConfirmations();
             setConnection("offline");
             retry = setTimeout(() => {
                 void connect("retry");
@@ -248,7 +251,7 @@ export default function PlaybackPanel({
             closeSource(
                 reason === "command_recovery" ? "resync" : "superseded",
             );
-            confirmation?.();
+            checkConfirmations();
             reading?.abort("superseded");
             reading = new AbortController();
             const controller = reading;
@@ -322,7 +325,7 @@ export default function PlaybackPanel({
                             );
                             setSnapshot(latest.current);
                             features.bind(latest.current!, true);
-                            confirmation?.();
+                            checkConfirmations();
                             setConnection("live");
                             setMessage((current) =>
                                 current === uncertain ? recovered : current,
@@ -402,7 +405,7 @@ export default function PlaybackPanel({
 
         return () => {
             active = false;
-            confirmation?.();
+            checkConfirmations();
             features.disconnect();
             mounted.current = false;
             generation++;
@@ -543,6 +546,49 @@ export default function PlaybackPanel({
         }
 
         return accepted;
+    };
+    const reconcileBatch = async (
+        origin: BrowserPlayback,
+        revision: number | null,
+        signal: AbortSignal,
+    ): Promise<boolean> => {
+        const same = () =>
+            mounted.current &&
+            latest.current?.guildId === origin.guildId &&
+            latest.current.runtimeId === origin.runtimeId &&
+            latest.current.sessionId === origin.sessionId;
+
+        if (!same()) {
+            return false;
+        }
+
+        if (
+            revision !== null &&
+            !signal.aborted &&
+            (await confirmQueue.current(origin, revision, signal))
+        ) {
+            return (
+                same() &&
+                ["starting", "transitioning", "playing", "paused"].includes(
+                    latest.current!.state,
+                )
+            );
+        }
+
+        if (!same()) {
+            return false;
+        }
+
+        await synchronize.current();
+
+        return (
+            same() &&
+            (revision === null ||
+                (latest.current!.revision >= revision &&
+                    ["starting", "transitioning", "playing", "paused"].includes(
+                        latest.current!.state,
+                    )))
+        );
     };
     const busy =
         snapshot !== null &&
@@ -837,6 +883,9 @@ export default function PlaybackPanel({
                 key={`${guildId}:${channelId}:${session.csrfToken}`}
                 guildId={guildId}
                 csrfToken={session.csrfToken}
+                playback={snapshot}
+                online={confirmed && !pending}
+                onQueueResult={reconcileBatch}
                 onAuthRequired={onAuthRequired}
             />
         </section>

@@ -248,7 +248,7 @@ main:has(.playback-card) {
     display: grid;
     gap: 10px;
 }
-.playlist-preview input {
+.playlist-preview input[type="url"] {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -286,6 +286,17 @@ main:has(.playback-card) {
 .playlist-preview-title {
     font-weight: 600;
     min-width: 0;
+}
+.playlist-preview-choice {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+}
+.playlist-preview-choice input {
+    flex: 0 0 auto;
+    margin-top: 3px;
+    accent-color: #b9f2b7;
 }
 .visualization {
     min-width: 0;

@@ -193,21 +193,39 @@ export class PlaybackQueue {
         itemId: string,
         version: number,
     ): QueueMutation {
+        return this.addMany([{ itemId, trackReference }], version);
+    }
+    addMany(items: readonly QueueItem[], version: number): QueueMutation {
         const denied = this.queueCheck(version);
 
         if (denied) {
             return denied;
         }
 
-        if (!this.catalog.has(trackReference)) {
-            return rejected("TRACK_NOT_ALLOWED");
-        }
-
-        if (!this.fresh(itemId)) {
+        if (
+            !Array.isArray(items) ||
+            !items.length ||
+            items.length > upcomingQueueLimit
+        ) {
             return rejected("INVALID_REQUEST");
         }
 
-        if (this.value.upcoming.length >= upcomingQueueLimit) {
+        if (items.some((item) => !item || typeof item !== "object")) {
+            return rejected("INVALID_REQUEST");
+        }
+
+        if (items.some((item) => !this.catalog.has(item.trackReference))) {
+            return rejected("TRACK_NOT_ALLOWED");
+        }
+
+        if (
+            items.some((item) => !this.fresh(item.itemId)) ||
+            new Set(items.map((item) => item.itemId)).size !== items.length
+        ) {
+            return rejected("INVALID_REQUEST");
+        }
+
+        if (this.value.upcoming.length + items.length > upcomingQueueLimit) {
             return rejected("QUEUE_FULL");
         }
 
@@ -215,7 +233,9 @@ export class PlaybackQueue {
             {
                 upcoming: Object.freeze([
                     ...this.value.upcoming,
-                    Object.freeze({ itemId, trackReference }),
+                    ...items.map(({ itemId, trackReference }) =>
+                        Object.freeze({ itemId, trackReference }),
+                    ),
                 ]),
             },
             true,

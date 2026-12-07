@@ -29,6 +29,7 @@ import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../support/browser-oauth.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 import { deferred } from "../support/session-fixture.js";
+import { playlistPlan, playlistUrl } from "../support/playlist-plan.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import {
     browserDirectory,
@@ -459,6 +460,267 @@ describe("production web page through the actual HTTP adapter", () => {
         await vi.waitFor(() =>
             expect(reader.mock.calls[0]![1].aborted).toBe(true),
         );
+    }, 25_000);
+    it("should_append_playlist_batch_without_new_subscription_when_source_read_finishes", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        let reads = 0;
+        const page = await openVisual({
+            playlistPreview: async () =>
+                ++reads === 1 ? playlistPlan : gate.promise,
+        });
+
+        onTestFinished(() => gate.resolve(playlistPlan));
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+        expect(
+            await page
+                .getByRole("checkbox", { name: /^Выбрать позицию 2:/ })
+                .isDisabled(),
+        ).toBe(true);
+        let newSubscriptions = 0;
+
+        page.on("request", (request) => {
+            if (new URL(request.url()).pathname.endsWith("/events")) {
+                newSubscriptions++;
+            }
+        });
+
+        //when
+        await page
+            .getByRole("button", {
+                name: "Добавить выбранные в очередь",
+                exact: true,
+            })
+            .click();
+        await vi.waitFor(() => expect(reads).toBe(2));
+        const draws = await visualDrawCount(page);
+
+        await waitForDraws(page, draws + 6);
+        gate.resolve(playlistPlan);
+        await page
+            .getByText("Добавлено в очередь: 2.", { exact: true })
+            .waitFor();
+        await page
+            .getByRole("heading", { name: "Далее (2/150)", exact: true })
+            .waitFor();
+
+        //then
+        expect(newSubscriptions).toBe(0);
+        expect(auth!.playback.runs).toHaveLength(1);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("playing");
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .isDisabled(),
+        ).toBe(true);
+    }, 25_000);
+    it("should_add_selected_playlist_batch_subset_and_keep_pause_when_one_slot_remains", async () => {
+        //given
+        const page = await openVisual({
+            playlistPreview: async () => playlistPlan,
+        });
+
+        await page.getByRole("button", { name: "Пауза", exact: true }).click();
+        await page
+            .getByText("Воспроизведение на паузе", { exact: true })
+            .waitFor();
+        const state = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        for (let index = 0; index < 149; index++) {
+            auth!.playback.sessions.mutateQueue({
+                ...sessionRequest,
+                sessionId: state.sessionId!,
+                action: "add",
+                requestId: `seed-batch-${index}`,
+                expectedQueueVersion: auth!.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!.queueVersion,
+                trackReference: sessionTrack.trackReference,
+            });
+        }
+
+        await page
+            .getByRole("heading", { name: "Далее (149/150)", exact: true })
+            .waitFor();
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+        const button = page.getByRole("button", {
+            name: "Добавить выбранные в очередь",
+            exact: true,
+        });
+
+        expect(await button.isDisabled()).toBe(true);
+
+        //when
+        await page
+            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
+            .uncheck();
+        await button.click();
+        await page
+            .getByText("Добавлено в очередь: 1.", { exact: true })
+            .waitFor();
+        await page
+            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .waitFor();
+
+        //then
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("paused");
+        expect(auth!.playback.controls.resumes).toBe(0);
+        expect(auth!.playback.runs).toHaveLength(1);
+    }, 25_000);
+    it("should_leave_queue_stopped_when_stop_arrives_during_playlist_batch_read", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+        let reads = 0;
+        const page = await openVisual({
+            playlistPreview: async () =>
+                ++reads === 1 ? playlistPlan : gate.promise,
+        });
+
+        onTestFinished(() => gate.resolve(playlistPlan));
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+        await page
+            .getByRole("button", {
+                name: "Добавить выбранные в очередь",
+                exact: true,
+            })
+            .click();
+        await vi.waitFor(() => expect(reads).toBe(2));
+
+        //when
+        await page
+            .getByRole("button", { name: "Остановить", exact: true })
+            .click();
+        await page
+            .getByText("Воспроизведение остановлено", { exact: true })
+            .waitFor();
+        gate.resolve(playlistPlan);
+        await vi.waitFor(async () =>
+            expect(
+                await page
+                    .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+                    .isEnabled(),
+            ).toBe(true),
+        );
+
+        //then
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(0);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("stopped");
+        expect(auth!.playback.runs).toHaveLength(1);
+    }, 25_000);
+    it("should_recover_without_replay_when_applied_playlist_batch_response_is_lost", async () => {
+        //given
+        const page = await openVisual({
+            playlistPreview: async () => playlistPlan,
+        });
+
+        await page
+            .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+            .fill(playlistUrl);
+        await page
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
+        await page
+            .getByText("Позиций: 3. Проверенных соответствий: 2.", {
+                exact: true,
+            })
+            .waitFor();
+        let commands = 0;
+
+        page.on("request", (request) => {
+            if (new URL(request.url()).pathname.endsWith("/queue/playlist")) {
+                commands++;
+            }
+        });
+        await page.evaluate(() => {
+            const original = window.fetch;
+
+            window.fetch = async (input, options) => {
+                const response = await original(input, options);
+
+                if (
+                    typeof input === "string" &&
+                    input.endsWith("/queue/playlist")
+                ) {
+                    await response.arrayBuffer();
+
+                    throw new TypeError("simulated batch response loss");
+                }
+
+                return response;
+            };
+        });
+
+        //when
+        await page
+            .getByRole("button", {
+                name: "Добавить выбранные в очередь",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByText(
+                "Состояние очереди обновлено. Проверьте список: повторная команда не отправлялась.",
+                { exact: true },
+            )
+            .waitFor();
+        await page
+            .getByRole("heading", { name: "Далее (2/150)", exact: true })
+            .waitFor();
+
+        //then
+        expect(commands).toBe(1);
+        expect(
+            auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(2);
+        expect(
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .isDisabled(),
+        ).toBe(true);
     }, 25_000);
     async function openVisual(
         options: Parameters<typeof installVisualMetrics>[1] & {

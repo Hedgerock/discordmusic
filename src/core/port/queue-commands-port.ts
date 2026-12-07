@@ -6,6 +6,11 @@ import type {
 
 export type QueueAction =
     | { readonly action: "add"; readonly trackReference: string }
+    | {
+          readonly action: "addMany";
+          readonly trackReferences: readonly string[];
+          readonly batchKey: string;
+      }
     | { readonly action: "remove"; readonly itemId: string }
     | {
           readonly action: "move";
@@ -28,6 +33,7 @@ export interface QueueReceipt {
     readonly sessionId: string;
     readonly revision: number;
     readonly itemId?: string;
+    readonly itemIds?: readonly string[];
 }
 export type QueueCommandResult =
     | { readonly status: "applied"; readonly receipt: QueueReceipt }

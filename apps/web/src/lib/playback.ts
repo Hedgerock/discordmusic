@@ -575,6 +575,64 @@ export type QueueOperation =
           readonly expectedQueueVersion: number;
       }
     | { readonly action: "next" | "previous" };
+export interface PlaylistSelection {
+    readonly position: number;
+    readonly videoId: string;
+}
+export interface PlaylistBatchReceipt {
+    readonly revision: number;
+    readonly itemIds: readonly string[];
+}
+export async function addPlaylistItems(
+    snapshot: BrowserPlayback,
+    url: string,
+    items: readonly PlaylistSelection[],
+    csrfToken: string,
+    signal: AbortSignal,
+): Promise<PlaylistBatchReceipt> {
+    const requestId = crypto.randomUUID();
+    const response = await request(
+        `/api/guilds/${snapshot.guildId}/playback/${snapshot.sessionId}/queue/playlist`,
+        signal,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken,
+            },
+            body: JSON.stringify({
+                requestId,
+                expectedQueueVersion: snapshot.queueVersion,
+                url,
+                items,
+            }),
+        },
+    );
+    const value: unknown = await response.json();
+
+    signal.throwIfAborted();
+
+    if (
+        response.status !== 201 ||
+        !object(value) ||
+        value.requestId !== requestId ||
+        value.sessionId !== snapshot.sessionId ||
+        !Number.isSafeInteger(value.revision) ||
+        (value.revision as number) <= snapshot.revision ||
+        !Array.isArray(value.itemIds) ||
+        value.itemIds.length !== items.length ||
+        !value.itemIds.length ||
+        !value.itemIds.every(uuid) ||
+        new Set(value.itemIds).size !== value.itemIds.length
+    ) {
+        throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return {
+        revision: value.revision as number,
+        itemIds: Object.freeze([...value.itemIds] as string[]),
+    };
+}
 export async function changeQueue(
     snapshot: BrowserPlayback,
     operation: QueueOperation,
@@ -646,6 +704,16 @@ export const playbackError = (code: string): string =>
         STALE_QUEUE: "Очередь уже изменилась. Состояние будет обновлено.",
         STALE_ITEM: "Текущий трек уже сменился. Состояние будет обновлено.",
         QUEUE_FULL: `Очередь заполнена: не более ${upcomingQueueLimit} следующих треков.`,
+        PLAYLIST_CHANGED:
+            "Плейлист изменился. Обновите предпросмотр и выберите позиции заново.",
+        PLAYLIST_ITEM_UNAVAILABLE:
+            "Одна из выбранных записей больше не доступна для добавления. Обновите предпросмотр.",
+        PLAYLIST_PREVIEW_UNAVAILABLE:
+            "Добавление плейлистов временно недоступно.",
+        PLAYLIST_SOURCE_UNAVAILABLE:
+            "Не удалось перепроверить плейлист YouTube. Пакет не добавлен.",
+        PLAYLIST_PREVIEW_BUSY:
+            "Предыдущая проверка списка ещё выполняется. Повторите запрос позже.",
         NO_NEXT_TRACK: "Следующего трека нет.",
         NO_PREVIOUS_TRACK: "Предыдущего трека нет.",
         TEXT_ACCESS_REVOKED: "Не хватает текстовых прав для следующего трека.",

@@ -4,6 +4,7 @@
 
 Документ определяет реализованный веб-путь [ADR-0011](../decisions/records/ADR-0011-playback-queue-and-history.md).
 Пределы расширены по [ADR-0023](../decisions/records/ADR-0023-queue-capacity-150.md): 150 следующих треков и снимок до 128 КиБ.
+Выбранные позиции предпросмотра добавляются атомарно по [отдельному контракту пакета](playlist-batch-api.md) и [ADR-0024](../decisions/records/ADR-0024-atomic-playlist-append.md).
 Frontend и backend обновляются совместно: снимок, часы и тела pause/resume теперь содержат ID вхождения.
 Основа входа, доступа, старта и остановки сохраняется из [первого контракта](web-playback-api.md); настоящий документ определяет его расширения и актуальную форму музыкального состояния.
 Устройство описано в [архитектуре очереди](../architecture/queue-playback.md), ручная приёмка — в [процедуре](../testing/playback-queue-testing.md).

@@ -21,6 +21,117 @@ const add = (queue: PlaybackQueue, id: string) =>
     queue.add(sessionTrack.trackReference, id, queue.snapshot().queueVersion);
 
 describe("pure bounded playback queue", () => {
+    it("should_append_batch_once_and_preserve_pause_when_all_items_fit", () => {
+        //given
+        const queue = setup();
+
+        queue.playing("a");
+        queue.setPaused("a", queue.snapshot().controlVersion, true);
+        const before = queue.snapshot();
+        const items = [
+            { itemId: "batch-1", trackReference: sessionTrack.trackReference },
+            { itemId: "batch-2", trackReference: sessionTrack.trackReference },
+        ];
+
+        //when
+        const result = queue.addMany(items, before.queueVersion);
+
+        items[0]!.itemId = "changed-after-call";
+
+        //then
+        expect(result.status).toBe("applied");
+        expect(queue.snapshot().revision).toBe(before.revision + 1);
+        expect(queue.snapshot().queueVersion).toBe(before.queueVersion + 1);
+        expect(queue.snapshot().controlVersion).toBe(before.controlVersion);
+        expect(queue.snapshot().state).toBe("paused");
+        expect(queue.snapshot().pauseRequested).toBe(true);
+        expect(queue.snapshot().upcoming.map((item) => item.itemId)).toEqual([
+            "batch-1",
+            "batch-2",
+        ]);
+        expect(Object.isFrozen(queue.snapshot().upcoming[0])).toBe(true);
+    });
+    it("should_reject_whole_batch_when_only_one_slot_remains", () => {
+        //given
+        const queue = setup();
+
+        for (let index = 0; index < 149; index++) {
+            add(queue, `existing-${index}`);
+        }
+
+        const before = queue.snapshot();
+
+        //when
+        const result = queue.addMany(
+            [
+                {
+                    itemId: "first-new",
+                    trackReference: sessionTrack.trackReference,
+                },
+                {
+                    itemId: "second-new",
+                    trackReference: sessionTrack.trackReference,
+                },
+            ],
+            before.queueVersion,
+        );
+
+        //then
+        expect(result).toMatchObject({ code: "QUEUE_FULL" });
+        expect(queue.snapshot()).toBe(before);
+    });
+    it.each(["duplicate", "current", "unknown", "stale"])(
+        "should_reject_without_prefix_when_batch_is_%s",
+        (condition) => {
+            //given
+            const queue = setup();
+            const before = queue.snapshot();
+            const items = [
+                { itemId: "new", trackReference: sessionTrack.trackReference },
+                {
+                    itemId:
+                        condition === "current"
+                            ? "a"
+                            : condition === "duplicate"
+                              ? "new"
+                              : "other",
+                    trackReference:
+                        condition === "unknown"
+                            ? "audius:unapproved"
+                            : sessionTrack.trackReference,
+                },
+            ];
+
+            //when
+            const result = queue.addMany(
+                items,
+                before.queueVersion + Number(condition === "stale"),
+            );
+
+            //then
+            expect(result.status).toBe("rejected");
+            expect(queue.snapshot()).toBe(before);
+        },
+    );
+    it("should_fill_150_slots_in_one_revision_when_empty_future_queue_accepts_batch", () => {
+        //given
+        const queue = setup();
+        const before = queue.snapshot();
+
+        //when
+        const result = queue.addMany(
+            Array.from({ length: 150 }, (_, index) => ({
+                itemId: `batch-${index}`,
+                trackReference: sessionTrack.trackReference,
+            })),
+            before.queueVersion,
+        );
+
+        //then
+        expect(result.status).toBe("applied");
+        expect(queue.snapshot().upcoming).toHaveLength(150);
+        expect(queue.snapshot().queueVersion).toBe(before.queueVersion + 1);
+    });
     it.each(["unicode", "escaped"])(
         "should_fit_full_snapshot_when_queue_history_and_metadata_reach_limits_with_%s",
         (encoding) => {

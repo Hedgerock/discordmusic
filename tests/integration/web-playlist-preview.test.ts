@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -10,6 +11,11 @@ import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";
+import {
+    playlistPlan,
+    playlistSelection,
+    playlistUrl,
+} from "../support/playlist-plan.js";
 
 const plan: PlaylistPreview = {
     schema: 1,
@@ -24,6 +30,7 @@ const opened: {
     routes: WebAuthRoutes;
     playback: ReturnType<typeof createWebPlayback>;
 }[] = [];
+const releaseSourceReads: (() => void)[] = [];
 
 async function setup(
     reader:
@@ -100,6 +107,10 @@ async function setup(
 }
 
 afterEach(async () => {
+    for (const release of releaseSourceReads.splice(0)) {
+        release();
+    }
+
     for (const entry of opened.splice(0)) {
         await entry.routes.close();
         await entry.playback.sessions.close();
@@ -108,6 +119,373 @@ afterEach(async () => {
             entry.server.close((error) => (error ? reject(error) : resolve())),
         );
     }
+});
+
+async function batchFixture(
+    reader:
+        | ((url: string, signal: AbortSignal) => Promise<PlaylistPreview>)
+        | null = async () => playlistPlan,
+) {
+    const fixture = await setup(reader);
+
+    fixture.playback.controls.autoPlaying = true;
+    fixture.playback.sessions.start(sessionRequest);
+    await vi.waitFor(() =>
+        expect(
+            fixture.playback.sessions.read(sessionRequest.guildId)!.state,
+        ).toBe("playing"),
+    );
+    const current = fixture.playback.sessions.read(sessionRequest.guildId)!;
+    const path = `/api/guilds/${sessionRequest.guildId}/playback/${current.sessionId}/queue/playlist`;
+    const body = {
+        requestId: randomUUID(),
+        expectedQueueVersion: current.queueVersion,
+        url: playlistUrl,
+        items: playlistSelection,
+    };
+    const post = (
+        input: unknown = body,
+        headers: Record<string, string> = {},
+    ) =>
+        fetch(fixture.origin + path, {
+            method: "POST",
+            headers: { ...fixture.headers, ...headers },
+            body: JSON.stringify(input),
+        });
+
+    return { ...fixture, batchPath: path, body, batch: post, current };
+}
+
+describe("atomic playlist batch through authenticated HTTP", () => {
+    it("should_append_distinct_occurrences_once_when_same_batch_is_replayed", async () => {
+        //given
+        const fixture = await batchFixture();
+
+        //when
+        const first = await fixture.batch();
+        const receipt = (await first.json()) as {
+            itemIds: string[];
+            revision: number;
+        };
+        const repeated = await fixture.batch();
+        const snapshot = fixture.playback.sessions.read(
+            sessionRequest.guildId,
+        )!;
+
+        //then
+        expect(first.status).toBe(201);
+        expect(repeated.status).toBe(201);
+        expect(await repeated.json()).toEqual(receipt);
+        expect(receipt.itemIds).toHaveLength(2);
+        expect(new Set(receipt.itemIds).size).toBe(2);
+        expect(snapshot.upcoming.map((item) => item.itemId)).toEqual(
+            receipt.itemIds,
+        );
+        expect(snapshot.queueVersion).toBe(fixture.current.queueVersion + 1);
+        expect(snapshot.revision).toBe(fixture.current.revision + 1);
+        expect(fixture.playback.runs).toHaveLength(1);
+        expect(fixture.read).toHaveBeenCalledTimes(2);
+    });
+    it("should_reject_changed_body_when_request_id_was_already_applied", async () => {
+        //given
+        const fixture = await batchFixture();
+
+        expect((await fixture.batch()).status).toBe(201);
+        const before = fixture.playback.sessions.read(sessionRequest.guildId);
+
+        //when
+        const response = await fixture.batch({
+            ...fixture.body,
+            items: [playlistSelection[0]],
+        });
+
+        //then
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+            error: { code: "REQUEST_CONFLICT" },
+        });
+        expect(fixture.playback.sessions.read(sessionRequest.guildId)).toBe(
+            before,
+        );
+    });
+    it.each([
+        [{ Cookie: "" }, 401],
+        [{ Origin: "https://other.example" }, 403],
+        [{ "X-CSRF-Token": "wrong" }, 403],
+    ])(
+        "should_avoid_source_when_batch_auth_is_invalid_%#",
+        async (headers, status) => {
+            //given
+            const fixture = await batchFixture();
+
+            //when
+            const response = await fixture.batch(undefined, headers);
+
+            //then
+            expect(response.status).toBe(status);
+            expect(fixture.read).not.toHaveBeenCalled();
+            expect(
+                fixture.playback.sessions.read(sessionRequest.guildId)!
+                    .upcoming,
+            ).toHaveLength(0);
+        },
+    );
+    it.each(["extra", "empty", "duplicate", "bad-id", "bad-version"])(
+        "should_avoid_source_when_batch_body_is_%s",
+        async (condition) => {
+            //given
+            const fixture = await batchFixture();
+            const input =
+                condition === "extra"
+                    ? { ...fixture.body, trackReferences: ["untrusted"] }
+                    : condition === "empty"
+                      ? { ...fixture.body, items: [] }
+                      : condition === "duplicate"
+                        ? {
+                              ...fixture.body,
+                              items: [
+                                  playlistSelection[0],
+                                  playlistSelection[0],
+                              ],
+                          }
+                        : condition === "bad-id"
+                          ? { ...fixture.body, requestId: "bad" }
+                          : { ...fixture.body, expectedQueueVersion: -1 };
+
+            //when
+            const response = await fixture.batch(input);
+
+            //then
+            expect(response.status).toBe(400);
+            expect(fixture.read).not.toHaveBeenCalled();
+        },
+    );
+    it("should_reject_whole_packet_when_only_one_slot_remains", async () => {
+        //given
+        const fixture = await batchFixture();
+
+        for (let index = 0; index < 149; index++) {
+            fixture.playback.sessions.mutateQueue({
+                ...sessionRequest,
+                sessionId: fixture.current.sessionId!,
+                requestId: `seed-${index}`,
+                action: "add",
+                trackReference: sessionRequest.trackReference,
+                expectedQueueVersion: fixture.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!.queueVersion,
+            });
+        }
+
+        const before = fixture.playback.sessions.read(sessionRequest.guildId)!;
+
+        //when
+        const response = await fixture.batch({
+            ...fixture.body,
+            expectedQueueVersion: before.queueVersion,
+        });
+
+        //then
+        expect(response.status).toBe(409);
+        expect(await response.json()).toMatchObject({
+            error: { code: "QUEUE_FULL" },
+        });
+        expect(fixture.playback.sessions.read(sessionRequest.guildId)).toBe(
+            before,
+        );
+    });
+    it("should_append_selected_subset_when_it_fits_last_slot", async () => {
+        //given
+        const fixture = await batchFixture();
+
+        for (let index = 0; index < 149; index++) {
+            fixture.playback.sessions.mutateQueue({
+                ...sessionRequest,
+                sessionId: fixture.current.sessionId!,
+                requestId: `seed-${index}`,
+                action: "add",
+                trackReference: sessionRequest.trackReference,
+                expectedQueueVersion: fixture.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!.queueVersion,
+            });
+        }
+
+        //when
+        const response = await fixture.batch({
+            ...fixture.body,
+            expectedQueueVersion: fixture.playback.sessions.read(
+                sessionRequest.guildId,
+            )!.queueVersion,
+            items: [playlistSelection[1]],
+        });
+
+        //then
+        expect(response.status).toBe(201);
+        expect(
+            fixture.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(150);
+    });
+    it.each(["changed", "unavailable"])(
+        "should_append_nothing_when_fresh_selection_is_%s",
+        async (condition) => {
+            //given
+            const plan = {
+                ...playlistPlan,
+                items: playlistPlan.items.map((item) =>
+                    item.position === 2
+                        ? condition === "changed"
+                            ? { ...item, videoId: "different01" }
+                            : {
+                                  position: item.position,
+                                  videoId: item.videoId,
+                                  title: item.title,
+                                  status: "unavailable" as const,
+                                  code: "MAPPED_DURATION_CHANGED" as const,
+                              }
+                        : item,
+                ),
+            };
+            const fixture = await batchFixture(async () => plan);
+            const before = fixture.playback.sessions.read(
+                sessionRequest.guildId,
+            );
+
+            //when
+            const response = await fixture.batch();
+
+            //then
+            expect(response.status).toBe(409);
+            expect(await response.json()).toMatchObject({
+                error: {
+                    code:
+                        condition === "changed"
+                            ? "PLAYLIST_CHANGED"
+                            : "PLAYLIST_ITEM_UNAVAILABLE",
+                },
+            });
+            expect(fixture.playback.sessions.read(sessionRequest.guildId)).toBe(
+                before,
+            );
+        },
+    );
+    it.each(["queue", "stop", "access", "voice", "logout"])(
+        "should_reject_after_source_wait_when_context_changes_by_%s",
+        async (condition) => {
+            //given
+            const gate = deferred<PlaylistPreview>();
+
+            releaseSourceReads.push(() => gate.resolve(playlistPlan));
+            const fixture = await batchFixture(async () => gate.promise);
+            const pending = fixture.batch();
+
+            await vi.waitFor(() => expect(fixture.read).toHaveBeenCalledOnce());
+
+            if (condition === "queue") {
+                fixture.playback.sessions.mutateQueue({
+                    ...sessionRequest,
+                    sessionId: fixture.current.sessionId!,
+                    action: "add",
+                    requestId: "other",
+                    expectedQueueVersion: fixture.current.queueVersion,
+                    trackReference: sessionRequest.trackReference,
+                });
+            } else if (condition === "stop") {
+                fixture.playback.sessions.stop(
+                    sessionRequest.guildId,
+                    fixture.current.sessionId!,
+                );
+                await vi.waitFor(() =>
+                    expect(
+                        fixture.playback.sessions.read(sessionRequest.guildId)!
+                            .state,
+                    ).toBe("stopped"),
+                );
+            } else if (condition === "access") {
+                fixture.playback.controls.read = false;
+            } else if (condition === "voice") {
+                fixture.playback.controls.control = false;
+            } else {
+                fixture.store.logout(fixture.session.session);
+            }
+
+            const before = fixture.playback.sessions.read(
+                sessionRequest.guildId,
+            );
+
+            //when
+            gate.resolve(playlistPlan);
+            const response = await pending;
+
+            //then
+            expect(response.status).toBe(
+                condition === "logout"
+                    ? 401
+                    : condition === "access" || condition === "voice"
+                      ? 403
+                      : 409,
+            );
+            expect(fixture.playback.sessions.read(sessionRequest.guildId)).toBe(
+                before,
+            );
+        },
+    );
+    it("should_keep_pause_when_control_changes_during_source_wait", async () => {
+        //given
+        const gate = deferred<PlaylistPreview>();
+
+        releaseSourceReads.push(() => gate.resolve(playlistPlan));
+        const fixture = await batchFixture(async () => gate.promise);
+        const pending = fixture.batch();
+
+        await vi.waitFor(() => expect(fixture.read).toHaveBeenCalledOnce());
+        const paused = fixture.playback.sessions.setPaused({
+            ...sessionRequest,
+            sessionId: fixture.current.sessionId!,
+            currentItemId: fixture.current.currentItemId!,
+            expectedControlVersion: fixture.current.controlVersion,
+            paused: true,
+        });
+
+        expect(paused.status).toBe("applied");
+
+        //when
+        gate.resolve(playlistPlan);
+        const response = await pending;
+
+        //then
+        expect(response.status).toBe(201);
+        expect(
+            fixture.playback.sessions.read(sessionRequest.guildId),
+        ).toMatchObject({
+            state: "paused",
+            pauseRequested: true,
+            upcoming: expect.arrayContaining([
+                expect.objectContaining({
+                    trackReference: sessionRequest.trackReference,
+                }),
+            ]),
+        });
+    });
+    it("should_append_nothing_when_source_is_unavailable", async () => {
+        //given
+        const fixture = await batchFixture(async () => {
+            throw new PlaylistProbeFailure("YOUTUBE_HTTP_403");
+        });
+        const before = fixture.playback.sessions.read(sessionRequest.guildId);
+
+        //when
+        const response = await fixture.batch();
+
+        //then
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({
+            error: { code: "PLAYLIST_SOURCE_UNAVAILABLE" },
+        });
+        expect(fixture.playback.sessions.read(sessionRequest.guildId)).toBe(
+            before,
+        );
+    });
 });
 
 describe("playlist preview through authenticated HTTP", () => {

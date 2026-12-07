@@ -7,14 +7,15 @@ A Discord bot project for shared music listening in voice channels on public and
 The primary interface is a Next.js web panel backed by a persistent Node.js Discord service.
 Playback currently uses one approved Audius track: Purrple Cat — “Secret of the Forest”. Repeated queue entries have separate occurrence IDs.
 
-| Capability                                            | State                                                          |
-| ----------------------------------------------------- | -------------------------------------------------------------- |
-| Discord OAuth and server/channel selection            | Implemented; live verification recorded                        |
-| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                        |
-| Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending  |
-| Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                        |
-| YouTube and Spotify playlist links                    | Planned; source access and audio playback require verification |
-| Search, saved playlists, seeking, and mini-window     | Planned                                                        |
+| Capability                                            | State                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| Discord OAuth and server/channel selection            | Implemented; live verification recorded                       |
+| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                       |
+| Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending |
+| Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                       |
+| YouTube playlist preview and selected-item appending  | Accepted within the first five items and one reviewed mapping |
+| Spotify playlist links                                | Planned; source access and playback require verification      |
+| Search, saved playlists, seeking, and mini-window     | Planned                                                       |
 
 Automated HTTP/browser tests use substitute services; local FFmpeg tests exercise real audio conversion.
 Live observations and their limits are recorded in the [music](docs/testing/results/2026-12-02-audius-live-smoke.md), [runtime](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md), and [OAuth](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) reports (Russian).
@@ -30,7 +31,8 @@ See the [renderer architecture](docs/architecture/visualization-client.md), [liv
 ## First release target
 
 The first release focuses on the existing web player, playlist links from YouTube and Spotify, and shared control by participants in the same Discord voice channel.
-These integrations are planned; the current audio source remains the single approved Audius track.
+Bounded YouTube preview and selected-item appending are implemented; Spotify integration remains planned.
+The current audio source remains the single approved Audius track.
 
 Source feasibility comes first: reading playlist metadata does not provide an audio stream for Discord.
 New Spotify development-mode apps have restricted playlist access and a small authorized-user allowance.
@@ -57,7 +59,7 @@ YouTube Mix/radio links (`list=RD...`) are outside the current probe scope; use 
 This metadata-only diagnostic does not start Discord, download audio, or change the queue.
 Every candidate requires review; `audioVerified` remains `false`, and `hasMore` identifies an incomplete playlist sample.
 Missing candidates and provider failures have different statuses. An exit code of `0` reports a completed metadata probe, not verified playback.
-Spotify access and queue import remain pending. See the [probe guide](docs/testing/playlist-source-probe-testing.md) and [ADR-0019](docs/decisions/records/ADR-0019-cross-catalog-source-probe.md) (Russian).
+Spotify access and importing beyond the bounded preview remain pending. See the [probe guide](docs/testing/playlist-source-probe-testing.md) and [ADR-0019](docs/decisions/records/ADR-0019-cross-catalog-source-probe.md) (Russian).
 
 The [live metadata acceptance](docs/testing/results/2026-12-06-playlist-probe-acceptance.md) records five inspected YouTube items, candidates for two items, and no confirmed recording matches in the submitted sample.
 This verifies the metadata probe; new-track audio playback and catalog coverage remain unverified.
@@ -96,17 +98,22 @@ See [ADR-0021](docs/decisions/records/ADR-0021-approved-playlist-audio-pilot.md)
 
 The [live pilot acceptance](docs/testing/results/2026-12-07-playlist-audio-acceptance.md) records a successful single-item run, full checks, and a production build.
 Full-track audibility, attribution removal, voice disconnect, rejection without Speak, and a successful retry after restoring permissions were confirmed manually.
-A live transition between two playlist occurrences, general web import, and broader catalogue coverage remain unverified or unimplemented as described in the report.
+That acceptance covers the standalone single-item pilot.
+Selected-item web appending is accepted separately below; complete playlist import and broader catalogue coverage remain pending.
 
 ## Preview a YouTube playlist
 
 The web player also provides a bounded YouTube playlist preview when the backend has `YOUTUBE_API_KEY` configured.
 The form shows the first five items, reviewed matches, unavailable entries, and whether more items exist.
-Previewing does not add tracks to the queue or start playback. Spotify and batch import remain pending.
+Reading the preview does not start playback. Selected available items can be appended together to an active queue with the explicit add button.
+The server rechecks the playlist and access, preserves order and repeats, and rejects the whole batch if it cannot fit.
 See the [preview procedure](docs/testing/web-playlist-preview-testing.md) and [ADR-0022](docs/decisions/records/ADR-0022-web-playlist-preview.md) (Russian).
 
 The [preview acceptance](docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md) records confirmation of manual checks, full checks, and the build, with no defects reported.
-This accepts the bounded preview; batch import, Spotify, and additional audio mappings remain pending.
+That report accepts the preview only. Selected-item appending has a separate [procedure](docs/testing/playlist-batch-import-testing.md), [API contract](docs/contracts/playlist-batch-api.md), and [ADR-0024](docs/decisions/records/ADR-0024-atomic-playlist-append.md) (Russian).
+The [batch acceptance](docs/testing/results/2026-12-07-atomic-playlist-import-acceptance.md) records successful project checks and four confirmed manual scenarios: one explicit append, continuous sound and animation, preserved pause, and navigation followed by stop and restart.
+The applied files match the reviewed implementation; no defects were reported.
+Only the visible first five items can be selected. Starting a playlist without an active queue, pagination, Spotify, and additional audio mappings remain pending.
 
 ## Development requirements
 

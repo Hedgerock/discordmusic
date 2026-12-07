@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+    addPlaylistItems,
     applyPosition,
     browserTrace,
     changeQueue,
@@ -14,6 +15,7 @@ import {
     stopPlayback,
 } from "@discordmusic/web/lib/playback.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
+import { playlistSelection, playlistUrl } from "../support/playlist-plan.js";
 import { upcomingQueueLimit as coreQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import { upcomingQueueLimit as browserQueueLimit } from "@discordmusic/web/lib/playback.js";
 
@@ -53,6 +55,137 @@ const response = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
 
 describe("browser playback contract and ordering", () => {
+    it("should_send_one_batch_and_verify_receipt_when_selected_items_are_added", async () => {
+        //given
+        const ids = [
+            "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+            "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+        ];
+        const fetcher = vi
+            .fn<typeof fetch>()
+            .mockImplementation(async (_input, options) => {
+                const body = JSON.parse(options!.body as string) as {
+                    requestId: string;
+                };
+
+                return response(
+                    {
+                        requestId: body.requestId,
+                        sessionId,
+                        revision: 3,
+                        itemIds: ids,
+                    },
+                    201,
+                );
+            });
+
+        vi.stubGlobal("fetch", fetcher);
+
+        //when
+        const receipt = await addPlaylistItems(
+            parsePlayback(playing),
+            playlistUrl,
+            playlistSelection,
+            "csrf-private",
+            new AbortController().signal,
+        );
+
+        //then
+        expect(receipt).toEqual({ revision: 3, itemIds: ids });
+        expect(fetcher).toHaveBeenCalledOnce();
+        const [path, options] = fetcher.mock.calls[0]!;
+
+        expect(path).toBe(
+            `/api/guilds/${sessionRequest.guildId}/playback/${sessionId}/queue/playlist`,
+        );
+        expect(options).toMatchObject({
+            method: "POST",
+            credentials: "same-origin",
+            redirect: "error",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": "csrf-private",
+            },
+        });
+        expect(JSON.parse(options!.body as string)).toMatchObject({
+            url: playlistUrl,
+            items: playlistSelection,
+            expectedQueueVersion: 1,
+        });
+    });
+    it.each(["duplicate", "count", "revision", "session"])(
+        "should_reject_receipt_when_batch_response_has_wrong_%s",
+        async (condition) => {
+            //given
+            vi.stubGlobal(
+                "fetch",
+                vi
+                    .fn<typeof fetch>()
+                    .mockImplementation(async (_input, options) => {
+                        const body = JSON.parse(options!.body as string) as {
+                            requestId: string;
+                        };
+                        const first = "aaaaaaaa-aaaa-4aaa-8aaa-000000000001";
+
+                        return response(
+                            {
+                                requestId: body.requestId,
+                                sessionId:
+                                    condition === "session"
+                                        ? "other"
+                                        : sessionId,
+                                revision: condition === "revision" ? 2 : 3,
+                                itemIds:
+                                    condition === "count"
+                                        ? [first]
+                                        : [
+                                              first,
+                                              condition === "duplicate"
+                                                  ? first
+                                                  : "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+                                          ],
+                            },
+                            201,
+                        );
+                    }),
+            );
+
+            //when
+            const pending = addPlaylistItems(
+                parsePlayback(playing),
+                playlistUrl,
+                playlistSelection,
+                "csrf-private",
+                new AbortController().signal,
+            );
+
+            //then
+            await expect(pending).rejects.toMatchObject({
+                code: "INVALID_RESPONSE",
+            });
+        },
+    );
+    it("should_not_replay_batch_when_fetch_outcome_is_unknown", async () => {
+        //given
+        const fetcher = vi
+            .fn<typeof fetch>()
+            .mockRejectedValue(new TypeError("transport lost"));
+
+        vi.stubGlobal("fetch", fetcher);
+
+        //when
+        const pending = addPlaylistItems(
+            parsePlayback(playing),
+            playlistUrl,
+            playlistSelection,
+            "csrf-private",
+            new AbortController().signal,
+        );
+
+        //then
+        await expect(pending).rejects.toThrow("transport lost");
+        expect(fetcher).toHaveBeenCalledOnce();
+    });
     it("should_accept_full_150_entry_snapshot_when_browser_and_core_limits_agree", () => {
         //given
         const items = Array.from({ length: 150 }, (_, index) => ({

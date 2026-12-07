@@ -1,12 +1,99 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createWebPlayback } from "../support/web-playback.js";
+import { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
+import { deferred } from "../support/session-fixture.js";
+import type { PlaybackAccess } from "@discordmusic/core/model/playback-session.js";
 import {
     sessionRequest as request,
     sessionTrack,
 } from "../support/session-fixture.js";
 
 describe("persistent queue admission and command cache", () => {
+    it("should_replay_batch_receipt_without_second_append_when_cache_is_full", async () => {
+        //given
+        const app = createWebPlayback(sessionTrack, { commandCapacity: 2 });
+
+        app.sessions.start(request);
+        const current = app.sessions.read(request.guildId)!;
+        const input = {
+            ...request,
+            sessionId: current.sessionId!,
+            requestId: "batch",
+            action: "addMany" as const,
+            batchKey: "a".repeat(64),
+            expectedQueueVersion: current.queueVersion,
+            trackReferences: [request.trackReference, request.trackReference],
+        };
+
+        //when
+        const first = app.sessions.mutateQueue(input);
+        const repeated = app.sessions.mutateQueue(input);
+        const conflict = app.sessions.mutateQueue({
+            ...input,
+            batchKey: "b".repeat(64),
+        });
+
+        //then
+        expect(first.status).toBe("applied");
+        expect(repeated).toBe(first);
+        expect(conflict).toMatchObject({ code: "REQUEST_CONFLICT" });
+        expect(app.sessions.read(request.guildId)!.upcoming).toHaveLength(2);
+
+        if (first.status === "applied") {
+            expect(first.receipt.itemIds).toHaveLength(2);
+            expect(new Set(first.receipt.itemIds).size).toBe(2);
+            expect(Object.isFrozen(first.receipt.itemIds)).toBe(true);
+        }
+
+        expect(
+            app.sessions.mutateQueue({ ...input, requestId: "another-batch" }),
+        ).toMatchObject({ code: "COMMAND_CAPACITY" });
+        await app.sessions.close();
+    });
+    it("should_freeze_batch_before_access_wait_when_caller_changes_reference_array", async () => {
+        //given
+        const app = createWebPlayback();
+
+        app.sessions.start(request);
+        const gate = deferred<PlaybackAccess>();
+        const useCase = new ChangeQueue(
+            { check: () => gate.promise },
+            app.sessions,
+        );
+        const references = [request.trackReference, request.trackReference];
+        const current = app.sessions.read(request.guildId)!;
+
+        //when
+        const pending = useCase.execute({
+            ...request,
+            sessionId: current.sessionId!,
+            requestId: "batch",
+            action: "addMany",
+            batchKey: "a".repeat(64),
+            expectedQueueVersion: current.queueVersion,
+            trackReferences: references,
+        });
+
+        references[0] = "audius:unapproved";
+        references.length = 0;
+        gate.resolve({
+            status: "available",
+            canView: true,
+            canConnect: true,
+            actorVoiceChannelId: request.voiceChannelId,
+            botCanPlay: true,
+        });
+
+        //then
+        expect((await pending).status).toBe("applied");
+        expect(
+            app.sessions
+                .read(request.guildId)!
+                .upcoming.map((item) => item.trackReference),
+        ).toEqual([request.trackReference, request.trackReference]);
+        await app.sessions.close();
+    });
     it("should_share_capacity_with_start_and_replay_receipt_when_cache_is_full", async () => {
         //given
         const app = createWebPlayback(sessionTrack, { commandCapacity: 2 });

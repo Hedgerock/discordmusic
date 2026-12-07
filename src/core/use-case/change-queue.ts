@@ -1,4 +1,5 @@
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
+import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     QueueCommandRequest,
     QueueCommandResult,
@@ -12,7 +13,7 @@ export class ChangeQueue {
     ) {}
     async execute(request: QueueCommandRequest): Promise<QueueCommandResult> {
         if (
-            !["add", "remove", "move", "next", "previous"].includes(
+            !["add", "addMany", "remove", "move", "next", "previous"].includes(
                 request.action,
             )
         ) {
@@ -37,6 +38,23 @@ export class ChangeQueue {
             return { status: "rejected", code: "INVALID_REQUEST" };
         }
 
+        if (
+            request.action === "addMany" &&
+            (!Array.isArray(request.trackReferences) ||
+                !request.trackReferences.length ||
+                request.trackReferences.length > upcomingQueueLimit ||
+                request.trackReferences.some(
+                    (value) =>
+                        typeof value !== "string" ||
+                        !value.trim() ||
+                        value.length > 128,
+                ) ||
+                typeof request.batchKey !== "string" ||
+                !/^[a-f0-9]{64}$/.test(request.batchKey))
+        ) {
+            return { status: "rejected", code: "INVALID_REQUEST" };
+        }
+
         const snapshot = this.sessions.read(request.guildId);
 
         if (!snapshot) {
@@ -47,7 +65,16 @@ export class ChangeQueue {
             return { status: "rejected", code: "STALE_SESSION" };
         }
 
-        const accepted = Object.freeze({ ...request });
+        const accepted = Object.freeze(
+            request.action === "addMany"
+                ? {
+                      ...request,
+                      trackReferences: Object.freeze([
+                          ...request.trackReferences,
+                      ]),
+                  }
+                : { ...request },
+        );
 
         try {
             const context = await this.access.check(
