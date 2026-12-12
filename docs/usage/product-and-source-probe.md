@@ -36,6 +36,10 @@ the release browser/version matrix, and deployment remain pending.
 - **Capability:** YouTube track, playlist, and bounded radio import **State:**
   Implemented behind an opt-in flag; tested live controls passed
 
+- **Capability:** YouTube Music track and public-playlist links **State:**
+  Planned as a dedicated [acceptance and completion iteration][youtube-music];
+  existing URL parsing does not establish end-to-end support
+
 - **Capability:** Spotify playlist links **State:** Planned; source access and
   playback require verification
 
@@ -192,3 +196,4 @@ approved mapping; new audio sources and Spotify remain pending.
 [doc-28]: ../testing/playlist-source-probe-testing.md#ручное-сравнение-версии-2
 [doc-29]: ../testing/results/2026-12-06-recording-metadata-live-review.md
 [navigation]: ../../README.md
+[youtube-music]: ../roadmap/youtube-music.md

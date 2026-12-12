@@ -1,104 +1,182 @@
-# Discord Music Bot
+# Discord Music
 
-[Documentation][navigation]
+[Documentation][navigation] · [Get started](#get-started) · [Roadmap][roadmap]
 
-A Discord bot project for shared music listening in voice channels on public and
-private servers.
+**Your music room in Discord.**
 
-## Status
+Listen together, manage the queue, and watch the music move from one web player.
+Audio plays in your Discord voice channel; the browser provides the controls.
 
-[Read this section][doc-1]
+**In preview:** ![Discord][discord-icon] Discord · ![YouTube][youtube-icon]
+YouTube (opt-in).
 
-## First release target
+**Planned:** ![YouTube Music][youtube-music-icon] YouTube Music ·
+![Spotify][spotify-icon] Spotify.
 
-[Read this section][doc-2]
+<a id="discord-music-bot"></a> <a id="status"></a>
 
-## Inspect a playlist source
+**Self-hosted preview.** YouTube playback is available through an opt-in
+adapter. Shared-room acceptance with two real accounts and beta deployment are
+next.
 
-[Read this section][doc-3]
+![Discord Music web player with tunnel visualization and queue][player-preview]
 
-## Run the playlist audio pilot
+_Preview with sample data. The current player interface is in Russian._
 
-[Read this section][doc-4]
+## What you can do
 
-## Preview a YouTube playlist
+- **Play from a link:** select a YouTube track, a public playlist, or a bounded
+  radio queue of up to 25 entries.
+- **Control playback:** play, pause, resume, stop, and move to the next or
+  previous track. The page shows the bot's confirmed playback position.
+- **Build the queue:** keep up to 150 upcoming tracks, reorder with drag and
+  drop or keyboard controls, and browse the last 20 history entries.
+- **Choose the mood:** switch between the audio-reactive tunnel and spectrum,
+  adjust colors, and use reduced motion.
+- **Choose your room:** sign in with Discord and select a server and voice
+  channel. One active playback room is maintained per server.
 
-[Read this section][doc-5]
+## Platforms
 
-## Development requirements
+### Available in the current preview
 
-[Read this section][doc-6]
+- **Discord** — sign-in, room selection, voice playback, and permission checks.
+- **YouTube** — tracks, public playlists, and bounded radio queues through the
+  opt-in adapter.
 
-## Install and verify
+The Audius control path remains available for one explicitly reviewed recording.
+It does not provide automatic playback of the complete Audius catalog. The
+YouTube adapter is unofficial; source availability can change.
 
-[Read this section][doc-7]
+### Planned
 
-## Run the development entry point
+- **YouTube Music** — dedicated support and acceptance for track and
+  public-playlist links. See the [implementation plan][youtube-music-plan].
+- **Spotify** — playlist-link integration; provider access and the audio path
+  still require verification.
 
-[Read this section][doc-8]
+Chrome and Microsoft Edge are the target browsers. The detailed release matrix
+remains part of beta acceptance. Current setup scripts target Windows x64.
 
-## Run the web foundation
+## Get started
 
-[Read this section][doc-9]
+<a id="development-requirements"></a> <a id="install-and-verify"></a>
 
-## Run the persistent backend
+Use **Node.js 24.23.0** and **npm 11.21.3**, or newer versions within those
+major releases. From the repository root in PowerShell:
 
-[Read this section][doc-10]
+```powershell
+npm.cmd ci
+npm.cmd run setup:ffmpeg
+npm.cmd run setup:youtube-probe
+```
 
-## Run Discord sign-in
+Configure a local `.env` using the [environment template][environment] and
+[Discord setup guide][discord-setup]. This includes the bot credentials,
+server/text-channel settings, OAuth redirect, and YouTube configuration. Enable
+`YOUTUBE_PLAYBACK_ENABLED=1` after installing the pinned extractor.
 
-[Read this section][doc-11]
+Terminal 1 — backend:
 
-## Run the offline audio analysis probe
+```powershell
+npm.cmd run server:start
+```
 
-[Read this section][doc-12]
+Terminal 2 — web player:
 
-## Run the queue architecture smoke test
+```powershell
+npm.cmd run web:dev
+```
 
-[Read this section][doc-13]
+Open [the local player](http://127.0.0.1:3000), sign in with Discord, select a
+room, and join that voice channel. Paste a supported link and play the selected
+tracks. The API runs separately on port `3001` by default.
 
-## Run the voice smoke test
+## Next milestones
 
-[Read this section][doc-14]
+<a id="first-release-target"></a>
 
-## Run the music pilot
+1. Verify shared control with two separate Discord accounts.
+2. Complete Chrome and Edge release acceptance.
+3. Deploy the first limited beta.
 
-[Read this section][doc-15]
+YouTube Music, Spotify, saved playlists, seeking, and the mini-player have
+separate roadmap items. Preparation latency and code decomposition are tracked
+as independent improvements. See the [release plan][roadmap].
 
 ## Documentation
 
-[Read this section][doc-16]
+Detailed setup, diagnostics, and internal contracts live in the documentation.
+Internal engineering guides are in Russian; public usage guides are in English.
 
-## Performance profiles
+<a id="inspect-a-playlist-source"></a>
 
-[Read this section][doc-17]
+- [Product status and source diagnostics][product-guide].
 
-## Code style
+<a id="run-the-playlist-audio-pilot"></a>
+<a id="preview-a-youtube-playlist"></a>
+<a id="run-the-development-entry-point"></a> <a id="run-the-web-foundation"></a>
 
-[Read this section][doc-18]
+- [Installation, development, and playlist tools][development-guide].
 
-[doc-1]: docs/usage/product-and-source-probe.md#status
-[doc-2]: docs/usage/product-and-source-probe.md#first-release-target
-[doc-3]: docs/usage/product-and-source-probe.md#inspect-a-playlist-source
-[doc-4]: docs/usage/local-development.md#run-the-playlist-audio-pilot
-[doc-5]: docs/usage/local-development.md#preview-a-youtube-playlist
-[doc-6]: docs/usage/local-development.md#development-requirements
-[doc-7]: docs/usage/local-development.md#install-and-verify
-[doc-8]: docs/usage/local-development.md#run-the-development-entry-point
-[doc-9]: docs/usage/local-development.md#run-the-web-foundation
-[doc-10]: docs/usage/runtime-and-smoke-tests.md#run-the-persistent-backend
-[doc-11]: docs/usage/runtime-and-smoke-tests.md#run-discord-sign-in
-[doc-12]:
-  docs/usage/runtime-and-smoke-tests.md#run-the-offline-audio-analysis-probe
-[doc-13]:
-  docs/usage/runtime-and-smoke-tests.md#run-the-queue-architecture-smoke-test
-[doc-14]: docs/usage/runtime-and-smoke-tests.md#run-the-voice-smoke-test
-[doc-15]: docs/usage/runtime-and-smoke-tests.md#run-the-music-pilot
-[doc-16]: docs/usage/contributing-and-profiles.md#documentation
-[doc-17]: docs/usage/contributing-and-profiles.md#performance-profiles
-[doc-18]: docs/usage/contributing-and-profiles.md#code-style
+<a id="run-the-persistent-backend"></a> <a id="run-discord-sign-in"></a>
+<a id="run-the-offline-audio-analysis-probe"></a>
+<a id="run-the-queue-architecture-smoke-test"></a>
+<a id="run-the-voice-smoke-test"></a> <a id="run-the-music-pilot"></a>
+
+- [Discord setup, runtime, and smoke checks][runtime-guide].
+
+<a id="performance-profiles"></a> <a id="code-style"></a>
+
+- [Contributing, code style, and performance profiles][contributing-guide].
+
+<a id="audio-fixtures"></a>
+
+- [Audio fixtures and attribution][audio-fixtures].
+- [All documentation][navigation], [changelog][changelog], and [visual
+  credits][asset-credits].
+
+## Development checks
+
+Install the local browser test tools once, then run the checks and build:
+
+```powershell
+npm.cmd run setup:web-tests
+npm.cmd run check
+npm.cmd run build
+```
+
+Documentation formatting and linting use `npm.cmd run format:docs` and
+`npm.cmd run lint:docs`. See the [documentation standard][documentation-style].
+
+## License
+
+The project's own code and documentation are available under the [MIT
+License][project-license].
+
+Copyright (c) 2026 Dmitriy Vasyliev.
+
+Separately identified third-party materials and tools retain their own licenses.
+See the [third-party licensing notes][third-party-licenses] and [visual
+credits][asset-credits].
+
 [navigation]: docs/README.md
-
-## Audio fixtures
-
-[Fixture sources and attribution](fixtures/audio/README.md).
+[roadmap]: docs/roadmap/first-release.md
+[environment]: .env.example
+[discord-setup]: docs/usage/runtime-and-smoke-tests.md#run-discord-sign-in
+[youtube-music-plan]: docs/roadmap/youtube-music.md
+[product-guide]: docs/usage/product-and-source-probe.md
+[development-guide]: docs/usage/local-development.md
+[runtime-guide]: docs/usage/runtime-and-smoke-tests.md
+[contributing-guide]: docs/usage/contributing-and-profiles.md
+[audio-fixtures]: fixtures/audio/README.md
+[changelog]: docs/CHANGELOG.md
+[asset-credits]: docs/assets/README.md
+[documentation-style]: docs/rules/documentation-style.md
+[player-preview]: docs/assets/player-preview.png
+[discord-icon]: docs/assets/platforms/discord.svg
+[youtube-icon]: docs/assets/platforms/youtube.svg
+[youtube-music-icon]: docs/assets/platforms/youtubemusic.svg
+[spotify-icon]: docs/assets/platforms/spotify.svg
+[project-license]: LICENSE
+[third-party-licenses]: docs/dependencies/licenses.md

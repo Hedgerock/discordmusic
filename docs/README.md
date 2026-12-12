@@ -4,7 +4,7 @@
 
 ## Документы
 
-- [Discord Music Bot][entry-1]
+- [Discord Music][entry-1]
 - [Changelog][entry-2]
 - [Архитектура][entry-3]
 - [Контракты][entry-4]
@@ -16,6 +16,8 @@
 - [План развития][entry-10]
 - [Правила проекта][entry-11]
 - [Проверки и регрессия][entry-12]
+
+- [Иллюстрации документации][assets]
 
 [entry-1]: ../README.md
 [entry-2]: CHANGELOG.md
@@ -30,3 +32,4 @@
 [entry-11]: rules/README.md
 [entry-12]: testing/README.md
 [navigation]: ../README.md
+[assets]: assets/README.md

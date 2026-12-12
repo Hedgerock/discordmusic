@@ -1,6 +1,7 @@
 {
     "name": "discord-music-bot",
     "version": "0.0.0",
+    "license": "MIT",
     "private": true,
     "description": "A Discord bot for shared music listening.",
     "type": "module",

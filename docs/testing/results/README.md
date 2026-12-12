@@ -10,9 +10,15 @@
 - [Архив проверок: 2026-12-06 — 2026-12-07][entry-4]
 - [Архив проверок: 2026-12-07 — 2026-12-12][entry-5]
 
+- [Входная страница проекта и план YouTube Music][readme-review]
+
+- [MIT для кода и документации проекта][mit-license]
+
 [entry-1]: 2026-12-12-documentation-style.md
 [entry-2]: archive/2026-12-02-to-2026-12-04.md
 [entry-3]: archive/2026-12-04-to-2026-12-06.md
 [entry-4]: archive/2026-12-06-to-2026-12-07.md
 [entry-5]: archive/2026-12-07-to-2026-12-12.md
 [navigation]: ../README.md
+[readme-review]: 2026-12-12-readme-entrypoint.md
+[mit-license]: 2026-12-12-mit-license.md

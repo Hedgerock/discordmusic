@@ -10,9 +10,18 @@ accepted ADRs and test records remain immutable.
 
 ### Added
 
+- Added the project MIT license with the supplied 2026 copyright notice,
+  consistent package metadata, and third-party licensing notes.
+
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- The project README now introduces the player with a preview, local platform
+  icons, explicit integration states, and a concise setup flow. Existing entry
+  links remain available through preserved anchors.
+- YouTube Music track and public-playlist completion is tracked as a planned
+  iteration; existing URL parsing is distinguished from live acceptance.
 
 - [Changed: part 1][doc-2]
 
