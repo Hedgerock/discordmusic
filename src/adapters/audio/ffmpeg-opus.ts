@@ -48,6 +48,16 @@ export function transcodeMp3(
     signal: AbortSignal,
     observer?: PcmObserver,
 ): OpusProcess {
+    return transcodeAudio(source, executable, signal, observer, "mp3");
+}
+
+export function transcodeAudio(
+    source: Readable,
+    executable: string,
+    signal: AbortSignal,
+    observer?: PcmObserver,
+    format: "mp3" | "auto" = "auto",
+): OpusProcess {
     signal.throwIfAborted();
     const child = spawn(
         executable,
@@ -58,8 +68,7 @@ export function transcodeMp3(
             "error",
             "-protocol_whitelist",
             "pipe",
-            "-f",
-            "mp3",
+            ...(format === "mp3" ? ["-f", "mp3"] : []),
             "-i",
             "pipe:0",
             ...(observer

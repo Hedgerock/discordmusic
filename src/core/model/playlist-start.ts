@@ -1,6 +1,7 @@
 import type {
     SessionActor,
     SessionRejection,
+    SessionTrack,
 } from "@discordmusic/core/model/playback-session.js";
 
 export interface StartPlaylistRequest extends SessionActor {
@@ -10,6 +11,7 @@ export interface StartPlaylistRequest extends SessionActor {
     readonly expectedRevision: number;
     readonly batchKey: string;
     readonly trackReferences: readonly string[];
+    readonly admittedTracks?: readonly SessionTrack[];
 }
 export type StartPlaylistResult =
     | {

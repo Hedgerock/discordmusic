@@ -2,6 +2,7 @@ import type {
     PlaybackSession,
     SessionActor,
     SessionRejection,
+    SessionTrack,
 } from "@discordmusic/core/model/playback-session.js";
 
 export type QueueAction =
@@ -10,6 +11,7 @@ export type QueueAction =
           readonly action: "addMany";
           readonly trackReferences: readonly string[];
           readonly batchKey: string;
+          readonly admittedTracks?: readonly SessionTrack[];
       }
     | { readonly action: "remove"; readonly itemId: string }
     | {

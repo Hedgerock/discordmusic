@@ -13,7 +13,10 @@ import {
     samePlaylistPrefix,
     unavailableReasons,
 } from "@discordmusic/web/lib/playlist-preview";
-import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview";
+import type {
+    BrowserPlaylistPreview,
+    SourceMode,
+} from "@discordmusic/web/lib/playlist-preview";
 import {
     addPlaylistItems,
     PlaybackApiFailure,
@@ -57,6 +60,8 @@ export default function PlaylistPreviewPanel({
 
     const [url, setUrl] = useState("");
 
+    const [mode, setMode] = useState<SourceMode>("playlist");
+
     const [result, setResult] = useState<BrowserPlaylistPreview | null>(null);
 
     const [message, setMessage] = useState("");
@@ -94,9 +99,17 @@ export default function PlaylistPreviewPanel({
         }
 
         const previous = extend ? result : null;
-        const limit = previous
-            ? Math.min(previous.limit + playlistPageSize, playlistPreviewLimit)
-            : playlistPageSize;
+        const limit =
+            mode === "track"
+                ? 1
+                : mode === "radio"
+                  ? 25
+                  : previous
+                    ? Math.min(
+                          previous.limit + playlistPageSize,
+                          playlistPreviewLimit,
+                      )
+                    : playlistPageSize;
 
         if (
             extend &&
@@ -128,6 +141,7 @@ export default function PlaylistPreviewPanel({
                 csrfToken,
                 controller.signal,
                 limit,
+                mode,
             );
 
             if (active.current === controller && !controller.signal.aborted) {
@@ -208,7 +222,15 @@ export default function PlaylistPreviewPanel({
             chosen.includes(item.position) &&
             item.status === "admitted" &&
             item.videoId
-                ? [{ position: item.position, videoId: item.videoId }]
+                ? [
+                      {
+                          position: item.position,
+                          videoId: item.videoId,
+                          ...(result.previewId
+                              ? { trackReference: item.trackReference }
+                              : {}),
+                      },
+                  ]
                 : [],
         );
         const controller = new AbortController();
@@ -231,6 +253,7 @@ export default function PlaylistPreviewPanel({
                       items,
                       csrfToken,
                       controller.signal,
+                      result.previewId,
                   )
                 : await addPlaylistItems(
                       origin,
@@ -238,6 +261,7 @@ export default function PlaylistPreviewPanel({
                       items,
                       csrfToken,
                       controller.signal,
+                      result.previewId,
                   );
 
             if (activeImport.current !== controller) {
@@ -318,8 +342,42 @@ export default function PlaylistPreviewPanel({
             className="playlist-preview"
             aria-label="Предпросмотр плейлиста"
         >
-            <div className="section-heading">
-                <h3>Плейлист по ссылке</h3>
+            <div className="section-heading source-heading">
+                <h3 className="sr-only">Добавление музыки по ссылке</h3>
+                <div
+                    className="source-mode-switch"
+                    role="group"
+                    aria-label="Источник музыки"
+                >
+                    {(
+                        [
+                            ["track", "Трек"],
+                            ["playlist", "Плейлист"],
+                            ["radio", "Радио"],
+                        ] as const
+                    ).map(([value, label]) => (
+                        <button
+                            type="button"
+                            key={value}
+                            aria-pressed={mode === value}
+                            disabled={importing}
+                            onClick={() => {
+                                if (mode === value || activeImport.current) {
+                                    return;
+                                }
+
+                                cancel();
+                                setMode(value);
+                                setResult(null);
+                                setChosen([]);
+                                setMessage("");
+                                setImportMessage("");
+                            }}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
             </div>
             <form
                 onSubmit={(event) => {
@@ -327,7 +385,13 @@ export default function PlaylistPreviewPanel({
                     void preview();
                 }}
             >
-                <label htmlFor={inputId}>Ссылка на плейлист YouTube</label>
+                <label htmlFor={inputId}>
+                    {mode === "track"
+                        ? "Ссылка на трек YouTube"
+                        : mode === "radio"
+                          ? "Ссылка на радиомикс YouTube"
+                          : "Ссылка на плейлист YouTube"}
+                </label>
                 <div className="playlist-input-row">
                     <input
                         id={inputId}
@@ -336,7 +400,13 @@ export default function PlaylistPreviewPanel({
                         maxLength={2048}
                         value={url}
                         disabled={importing}
-                        placeholder="https://www.youtube.com/playlist?list=…"
+                        placeholder={
+                            mode === "playlist"
+                                ? "https://www.youtube.com/playlist?list=…"
+                                : mode === "radio"
+                                  ? "https://www.youtube.com/watch?v=…&list=RD…"
+                                  : "https://www.youtube.com/watch?v=…"
+                        }
                         onChange={(event) => {
                             cancel();
                             setUrl(event.target.value);
@@ -398,7 +468,13 @@ export default function PlaylistPreviewPanel({
                                     Список неполный.
                                 </p>
                             ) : (
-                                <p>Плейлист прочитан полностью.</p>
+                                <p>
+                                    {result.kind === "radio"
+                                        ? "Загружен конечный срез радиомикса."
+                                        : result.kind === "track"
+                                          ? "Трек загружен."
+                                          : "Плейлист прочитан полностью."}
+                                </p>
                             )}
                             {result.hasMore &&
                                 result.limit < playlistPreviewLimit && (
@@ -470,7 +546,9 @@ export default function PlaylistPreviewPanel({
                                     </label>
                                     <span id={`${inputId}-reason-${index}`}>
                                         {item.status === "admitted"
-                                            ? "Есть проверенная запись в аудиокаталоге"
+                                            ? result.previewId
+                                                ? "Готово к добавлению"
+                                                : "Есть проверенная запись в аудиокаталоге"
                                             : unavailableReasons[item.code]}
                                     </span>
                                 </li>
@@ -487,7 +565,11 @@ export default function PlaylistPreviewPanel({
                     </>
                 ) : (
                     <p className="playlist-empty">
-                        Добавьте ссылку на плейлист, чтобы выбрать треки.
+                        {mode === "playlist"
+                            ? "Добавьте ссылку на плейлист, чтобы выбрать треки."
+                            : mode === "track"
+                              ? "Добавьте ссылку на видео. Из ссылки радио будет выбран только этот трек."
+                              : "Добавьте ссылку на радио. Будет показано до 25 записей публичного микса."}
                     </p>
                 )}
             </div>

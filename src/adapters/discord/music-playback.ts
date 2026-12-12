@@ -23,13 +23,19 @@ import type {
     DiagnosticTrace,
     FinishDiagnostic,
 } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
-import { diagnosticOutcome } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import {
+    diagnosticOutcome,
+    playbackFailureCode,
+} from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type { MusicVoiceSession } from "@discordmusic/adapters/discord/music-voice-session.js";
 import type { PlaybackPort } from "@discordmusic/core/port/playback-port.js";
 import type { PlaybackRequest } from "@discordmusic/core/model/playback-request.js";
-import type { AudiusSource } from "@discordmusic/adapters/audius/audius-source.js";
+import type { MusicSource } from "@discordmusic/adapters/audio/music-source.js";
 import { waitForPlaybackEnd } from "@discordmusic/adapters/music/playback-wait.js";
-import { transcodeMp3 } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
+import {
+    transcodeAudio,
+    transcodeMp3,
+} from "@discordmusic/adapters/audio/ffmpeg-opus.js";
 import type { OpusProcess } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
 import type {
     AnalysisLease,
@@ -50,9 +56,10 @@ export interface MusicPlaybackOptions {
     readonly guildId: string;
     readonly voiceChannelId: string;
     readonly trackId: string;
+    readonly trackReference?: string;
     readonly ffmpegPath: string;
     readonly adapterCreator: DiscordGatewayAdapterCreator;
-    readonly source: Pick<AudiusSource, "resolve" | "open">;
+    readonly source: MusicSource;
     readonly announce: (signal: AbortSignal) => Promise<SessionAttribution>;
     readonly signal: AbortSignal;
     readonly trace?: DiagnosticTrace;
@@ -159,7 +166,9 @@ export class MusicPlayback implements PlaybackPort {
         if (
             request.guildId !== this.options.guildId ||
             request.voiceChannelId !== this.options.voiceChannelId ||
-            request.trackReference !== `audius:${this.options.trackId}`
+            request.trackReference !==
+                (this.options.trackReference ??
+                    `audius:${this.options.trackId}`)
         ) {
             throw new MusicPilotFailure("playback request");
         }
@@ -362,16 +371,21 @@ export class MusicPlayback implements PlaybackPort {
             );
             sourceOpen?.("ok");
             firstPacket = this.options.trace?.span("opus_first_packet");
-            opus = measureSync("ffmpeg_spawn", () =>
-                this.pcmObserver
-                    ? transcodeMp3(
+            opus = measureSync("ffmpeg_spawn", () => {
+                const transcode =
+                    this.options.source.inputFormat === "auto"
+                        ? transcodeAudio
+                        : transcodeMp3;
+
+                return this.pcmObserver
+                    ? transcode(
                           source!,
                           this.options.ffmpegPath,
                           signal,
                           this.pcmObserver,
                       )
-                    : transcodeMp3(source!, this.options.ffmpegPath, signal),
-            );
+                    : transcode(source!, this.options.ffmpegPath, signal);
+            });
             void opus.completed.catch(fail);
             resource = measureSync("resource_create", () =>
                 createAudioResource(opus!.stream, {
@@ -437,6 +451,14 @@ export class MusicPlayback implements PlaybackPort {
             );
             await wait(opus.completed, musicLimits.exit, "FFmpeg completion");
 
+            if (this.options.source.finished) {
+                await wait(
+                    this.options.source.finished(),
+                    8_000,
+                    "track source completion",
+                );
+            }
+
             if (
                 !resource.ended ||
                 Math.abs(resource.playbackDuration - track.duration * 1_000) >
@@ -450,6 +472,13 @@ export class MusicPlayback implements PlaybackPort {
         } catch (cause: unknown) {
             failure ??= { cause: signal.aborted ? signal.reason : cause };
         } finally {
+            if (failure?.cause instanceof MusicPilotFailure) {
+                this.options.trace?.emit("playback.failure", {
+                    errorCode: playbackFailureCode(failure.cause),
+                    positionMs: this.positionMs(),
+                });
+            }
+
             const cleanup = this.options.trace?.span("cleanup");
             const outcome = failure
                 ? diagnosticOutcome(failure.cause, signal)
@@ -500,7 +529,24 @@ export class MusicPlayback implements PlaybackPort {
                 source?.destroy();
             });
             await release(async () => {
-                await opus?.close();
+                const releases = await Promise.allSettled([
+                    Promise.resolve().then(() => opus?.close()),
+                    Promise.resolve().then(() =>
+                        this.options.source.close
+                            ? bounded(
+                                  this.options.source.close(),
+                                  8_000,
+                                  "track source cleanup",
+                              )
+                            : undefined,
+                    ),
+                ]);
+
+                for (const result of releases) {
+                    if (result.status === "rejected") {
+                        throw result.reason;
+                    }
+                }
             });
             await release(() => {
                 if (

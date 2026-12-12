@@ -1,8 +1,14 @@
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 
 import { Events } from "discord.js";
 import type { Client, Guild } from "discord.js";
 
+import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
+import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
+import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
+import { verifyYoutubeProbe } from "@discordmusic/app/run-youtube-source-probe.js";
+import { verifyYoutubeProbeArguments } from "@discordmusic/adapters/youtube/probe-process.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type {
     DiagnosticFields,
@@ -42,6 +48,10 @@ import { readPlaylistPreview } from "@discordmusic/adapters/catalog/playlist-pre
 
 export interface BackendDependencies {
     readonly signal?: AbortSignal;
+    readonly youtube?: {
+        readonly extractor: YoutubeExtractor;
+        readonly library: YoutubeLibrary;
+    };
     readonly diagnostics?: DiagnosticLog;
     readonly createClient?: () => Client;
     readonly verify?: typeof verifyFfmpeg;
@@ -75,6 +85,46 @@ export async function startMusicBackend(
         );
     } catch (cause: unknown) {
         throw new BackendFailure("FFmpeg verification", { cause });
+    }
+
+    let youtube = dependencies.youtube;
+
+    if (config.youtubePlayback && !youtube) {
+        const executable = fileURLToPath(
+            new URL("../../tools/yt-dlp/yt-dlp.exe", import.meta.url),
+        );
+        const extractor = new YoutubeExtractor({ executable });
+
+        try {
+            await bounded(
+                (async () => {
+                    await verifyYoutubeProbe(executable);
+                    await verifyYoutubeProbeArguments(
+                        extractor.command,
+                        extractor.args,
+                        dependencies.signal ?? new AbortController().signal,
+                    );
+                })(),
+                20_000,
+                "YouTube verification",
+                dependencies.signal,
+            );
+        } catch (cause: unknown) {
+            throw new BackendFailure("YouTube verification", { cause });
+        }
+
+        youtube = {
+            extractor,
+            library: new YoutubeLibrary((url, mode, signal, limit) =>
+                extractor.preview(
+                    url,
+                    mode,
+                    signal,
+                    limit,
+                    config.youtubeApiKey,
+                ),
+            ),
+        };
     }
 
     dependencies.signal?.throwIfAborted();
@@ -143,6 +193,15 @@ export async function startMusicBackend(
                     queue,
                     signal,
                     analysis,
+                    ...(youtube
+                        ? {
+                              createSource: (track) =>
+                                  new YoutubeMusicSource(
+                                      youtube.extractor,
+                                      track,
+                                  ),
+                          }
+                        : {}),
                     onSnapshot: () => changed(),
                     ...(diagnostics ? { diagnosticLog: diagnostics } : {}),
                 })),
@@ -255,6 +314,7 @@ export async function startMusicBackend(
                       : {}),
                   playback: {
                       track: sessionTrack,
+                      ...(youtube ? { youtube: youtube.library } : {}),
                       ...(config.youtubeApiKey
                           ? {
                                 playlistPreview: (

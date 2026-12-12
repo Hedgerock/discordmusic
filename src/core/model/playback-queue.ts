@@ -1,3 +1,4 @@
+import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import type {
     PlaybackSession,
     QueueItem,
@@ -52,7 +53,8 @@ const validId = (value: string): boolean =>
 /** Pure state transitions. Callers own authentication, fresh IDs and audio resources. */
 export class PlaybackQueue {
     private value: QueueSnapshot;
-    private readonly catalog: ReadonlyMap<string, SessionTrack>;
+    private catalog: Map<string, SessionTrack>;
+    private readonly permanent: ReadonlySet<string>;
     private lastPause: { version: number; paused: boolean } | undefined;
     constructor(input: {
         revision?: number;
@@ -64,39 +66,16 @@ export class PlaybackQueue {
         upcoming?: readonly QueueItem[];
         tracks: readonly SessionTrack[];
     }) {
-        for (const track of input.tracks) {
-            if (
-                !validId(track.trackReference) ||
-                !Number.isFinite(track.durationSeconds) ||
-                track.durationSeconds <= 0 ||
-                track.durationSeconds > 86_400 ||
-                ![track.title, track.artist].every(
-                    (x) =>
-                        typeof x === "string" &&
-                        x.length > 0 &&
-                        x.length <= 256,
-                ) ||
-                typeof track.attribution !== "string" ||
-                !track.attribution.length ||
-                track.attribution.length > 4096
-            ) {
-                throw new Error("Invalid queue catalog.");
-            }
-        }
+        const tracks = copyTrackCatalog(input.tracks);
 
-        if (
-            new Set(input.tracks.map((x) => x.trackReference)).size !==
-            input.tracks.length
-        ) {
-            throw new Error("Duplicate queue reference.");
+        if (!tracks) {
+            throw new Error("Invalid queue catalog.");
         }
 
         this.catalog = new Map(
-            input.tracks.map((track) => [
-                track.trackReference,
-                Object.freeze({ ...track }),
-            ]),
+            tracks.map((track) => [track.trackReference, track]),
         );
+        this.permanent = new Set(this.catalog.keys());
         const track = this.catalog.get(input.first.trackReference);
 
         if (
@@ -184,6 +163,13 @@ export class PlaybackQueue {
         next.tracks = Object.freeze(
             [...references].map((reference) => this.catalog.get(reference)!),
         );
+
+        for (const reference of this.catalog.keys()) {
+            if (!references.has(reference) && !this.permanent.has(reference)) {
+                this.catalog.delete(reference);
+            }
+        }
+
         this.value = Object.freeze(next);
 
         return { status: "applied", snapshot: this.value };
@@ -219,7 +205,11 @@ export class PlaybackQueue {
     ): QueueMutation {
         return this.addMany([{ itemId, trackReference }], version);
     }
-    addMany(items: readonly QueueItem[], version: number): QueueMutation {
+    addMany(
+        items: readonly QueueItem[],
+        version: number,
+        admittedTracks?: readonly SessionTrack[],
+    ): QueueMutation {
         const denied = this.queueCheck(version);
 
         if (denied) {
@@ -238,7 +228,41 @@ export class PlaybackQueue {
             return rejected("INVALID_REQUEST");
         }
 
-        if (items.some((item) => !this.catalog.has(item.trackReference))) {
+        const admitted =
+            admittedTracks === undefined
+                ? undefined
+                : copyTrackCatalog(admittedTracks);
+
+        if (
+            admittedTracks !== undefined &&
+            (!admitted ||
+                items.some(
+                    (item) =>
+                        !admitted.some(
+                            (track) =>
+                                track.trackReference === item.trackReference,
+                        ),
+                ))
+        ) {
+            return rejected("TRACK_NOT_ALLOWED");
+        }
+
+        const catalog = new Map(this.catalog);
+
+        for (const track of admitted ?? []) {
+            const previous = catalog.get(track.trackReference);
+
+            if (
+                previous &&
+                JSON.stringify(previous) !== JSON.stringify(track)
+            ) {
+                return rejected("TRACK_NOT_ALLOWED");
+            }
+
+            catalog.set(track.trackReference, track);
+        }
+
+        if (items.some((item) => !catalog.has(item.trackReference))) {
             return rejected("TRACK_NOT_ALLOWED");
         }
 
@@ -252,6 +276,8 @@ export class PlaybackQueue {
         if (this.value.upcoming.length + items.length > upcomingQueueLimit) {
             return rejected("QUEUE_FULL");
         }
+
+        this.catalog = catalog;
 
         return this.update(
             {

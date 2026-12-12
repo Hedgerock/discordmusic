@@ -10,6 +10,8 @@ export const playlistPreviewLimitBytes = 512 * 1024;
 export const playlistRequestLimitBytes = 16 * 1024;
 
 export interface PlaylistPreview {
+    readonly kind?: "track" | "playlist" | "radio";
+    readonly previewId?: string;
     readonly schema: 2;
     readonly provider: "youtube";
     readonly playlistId: string;

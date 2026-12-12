@@ -77,10 +77,15 @@ const errorCodes = new Set([
     "CLEANUP_INCOMPLETE",
 ]);
 
+export const isPublicTrackReference = (value: unknown): value is string =>
+    value === "audius:B0aN9" ||
+    (typeof value === "string" &&
+        /^youtube:[\w-]{11}:[a-f0-9]{64}$/.test(value));
+
 function track(value: unknown): BrowserTrack {
     if (
         !object(value) ||
-        value.trackReference !== "audius:B0aN9" ||
+        !isPublicTrackReference(value.trackReference) ||
         !text(value.title, 256) ||
         !text(value.artist, 256) ||
         typeof value.durationSeconds !== "number" ||
@@ -190,7 +195,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         !Array.isArray(value.history) ||
         value.history.length > 20 ||
         !Array.isArray(value.tracks) ||
-        value.tracks.length > (idle ? 0 : 1)
+        value.tracks.length > (idle ? 0 : upcomingQueueLimit + 21)
     ) {
         throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
     }
@@ -245,6 +250,16 @@ export function parsePlayback(value: unknown): BrowserPlayback {
             positionMs: item.positionMs as number,
         };
     });
+    const referenced = new Set([
+        ...(currentTrack ? [currentTrack.trackReference] : []),
+        ...upcoming.map((item) => item.trackReference),
+        ...history.map((item) => item.trackReference),
+    ]);
+
+    if (referenced.size !== tracks.length) {
+        throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+    }
+
     const ids = [
         ...(idle ? [] : [value.currentItemId]),
         ...upcoming.map((x) => x.itemId),
@@ -576,6 +591,7 @@ export type QueueOperation =
       }
     | { readonly action: "next" | "previous" };
 export interface PlaylistSelection {
+    readonly trackReference?: string;
     readonly position: number;
     readonly videoId: string;
 }
@@ -593,10 +609,11 @@ export async function startPlaylistItems(
     items: readonly PlaylistSelection[],
     csrfToken: string,
     signal: AbortSignal,
+    previewId?: string,
 ): Promise<PlaylistStartReceipt> {
     const requestId = crypto.randomUUID();
     const response = await request(
-        `/api/guilds/${snapshot.guildId}/playback/playlist`,
+        `/api/guilds/${snapshot.guildId}/playback/${previewId ? "source" : "playlist"}`,
         signal,
         {
             method: "POST",
@@ -609,6 +626,7 @@ export async function startPlaylistItems(
                 voiceChannelId,
                 url,
                 items,
+                ...(previewId ? { previewId } : {}),
                 expectedRuntimeId: snapshot.runtimeId,
                 expectedRevision: snapshot.revision,
             }),
@@ -647,10 +665,11 @@ export async function addPlaylistItems(
     items: readonly PlaylistSelection[],
     csrfToken: string,
     signal: AbortSignal,
+    previewId?: string,
 ): Promise<PlaylistBatchReceipt> {
     const requestId = crypto.randomUUID();
     const response = await request(
-        `/api/guilds/${snapshot.guildId}/playback/${snapshot.sessionId}/queue/playlist`,
+        `/api/guilds/${snapshot.guildId}/playback/${snapshot.sessionId}/queue/${previewId ? "source" : "playlist"}`,
         signal,
         {
             method: "POST",
@@ -663,6 +682,7 @@ export async function addPlaylistItems(
                 expectedQueueVersion: snapshot.queueVersion,
                 url,
                 items,
+                ...(previewId ? { previewId } : {}),
             }),
         },
     );
@@ -762,6 +782,10 @@ export const playbackError = (code: string): string =>
         STALE_QUEUE: "Очередь уже изменилась. Состояние будет обновлено.",
         STALE_ITEM: "Текущий трек уже сменился. Состояние будет обновлено.",
         QUEUE_FULL: `Очередь заполнена: не более ${upcomingQueueLimit} следующих треков.`,
+        SOURCE_PREVIEW_EXPIRED:
+            "Предпросмотр устарел. Покажите записи и выберите их заново.",
+        SOURCE_PREVIEW_MISMATCH:
+            "Источник изменился. Обновите предпросмотр перед добавлением.",
         PLAYLIST_CHANGED:
             "Плейлист изменился. Обновите предпросмотр и выберите позиции заново.",
         PLAYLIST_ITEM_UNAVAILABLE:

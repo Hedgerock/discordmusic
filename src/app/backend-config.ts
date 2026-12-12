@@ -13,6 +13,7 @@ export interface BackendConfig {
     readonly ffmpegPath: string;
     readonly apiKey?: string;
     readonly youtubeApiKey?: string;
+    readonly youtubePlayback?: boolean;
     readonly port: number;
     readonly auth?: WebAuthConfig;
     readonly diagnostics?: boolean;
@@ -54,6 +55,14 @@ export function readBackendConfig(
 
     const apiKey = environment.AUDIUS_API_KEY?.trim();
     const youtubeApiKey = environment.YOUTUBE_API_KEY?.trim();
+    const youtubePlayback = environment.YOUTUBE_PLAYBACK_ENABLED?.trim();
+
+    if (youtubePlayback && !["0", "1"].includes(youtubePlayback)) {
+        throw new BackendFailure(
+            "configuration: YOUTUBE_PLAYBACK_ENABLED must be 0 or 1",
+        );
+    }
+
     const auth = readWebAuthConfig(environment);
     const diagnostics = environment.MUSIC_DIAGNOSTICS?.trim();
 
@@ -70,6 +79,7 @@ export function readBackendConfig(
         port: Number(portText),
         ...(apiKey ? { apiKey } : {}),
         ...(youtubeApiKey ? { youtubeApiKey } : {}),
+        ...(youtubePlayback === "1" ? { youtubePlayback: true } : {}),
         ...(auth ? { auth } : {}),
         ...(diagnostics === "1" ? { diagnostics: true } : {}),
     };

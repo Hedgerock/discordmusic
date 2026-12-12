@@ -9,6 +9,30 @@ const environment = {
 };
 
 describe("persistent backend configuration", () => {
+    it.each([undefined, "", "0", "1"])(
+        "should_enable_youtube_playback_only_when_flag_is_one: %s",
+        (YOUTUBE_PLAYBACK_ENABLED) => {
+            //given & when
+            const config = readBackendConfig({
+                ...environment,
+                YOUTUBE_PLAYBACK_ENABLED,
+            });
+
+            //then
+            expect(config.youtubePlayback ?? false).toBe(
+                YOUTUBE_PLAYBACK_ENABLED === "1",
+            );
+        },
+    );
+    it("should_reject_invalid_youtube_flag_without_echoing_input", () => {
+        //given & when & then
+        expect(() =>
+            readBackendConfig({
+                ...environment,
+                YOUTUBE_PLAYBACK_ENABLED: "private-flag-value",
+            }),
+        ).toThrow("YOUTUBE_PLAYBACK_ENABLED must be 0 or 1");
+    });
     it("should_enable_optional_youtube_preview_when_key_is_nonblank", () => {
         //given
         const configured = {

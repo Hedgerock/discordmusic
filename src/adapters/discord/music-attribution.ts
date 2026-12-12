@@ -22,13 +22,14 @@ export async function publishAttribution(
     client: Client,
     channelId: string,
     signal: AbortSignal,
+    content: string = attributionContent(),
 ): Promise<SessionAttribution> {
     signal.throwIfAborted();
     const result: unknown = await client.rest.post(
         Routes.channelMessages(channelId),
         {
             body: {
-                content: attributionContent(),
+                content,
                 allowed_mentions: { parse: [] },
                 flags: MessageFlags.SuppressEmbeds,
             },

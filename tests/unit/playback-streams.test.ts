@@ -4,7 +4,10 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
-import { PlaybackStreams } from "@discordmusic/adapters/http/playback-streams.js";
+import {
+    playbackSnapshotLimitBytes,
+    PlaybackStreams,
+} from "@discordmusic/adapters/http/playback-streams.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";
@@ -151,7 +154,7 @@ describe("bounded playback observers", () => {
                         ...snapshot,
                         track: {
                             ...snapshot.track!,
-                            attribution: "x".repeat(131072),
+                            attribution: "x".repeat(playbackSnapshotLimitBytes),
                         },
                     }),
                 },

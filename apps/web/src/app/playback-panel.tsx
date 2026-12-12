@@ -432,7 +432,8 @@ export default function PlaybackPanel({
 
         if (
             !current ||
-            (action === "start" && (!catalog || !channelId)) ||
+            (action === "start" &&
+                (!(current.track ?? catalog) || !channelId)) ||
             (action !== "start" && !current.sessionId)
         ) {
             return false;
@@ -456,7 +457,7 @@ export default function PlaybackPanel({
                 await startPlayback(
                     guildId,
                     channelId,
-                    catalog!.trackReference,
+                    current.track?.trackReference ?? catalog!.trackReference,
                     crypto.randomUUID(),
                     session.csrfToken,
                     controller.signal,
@@ -892,7 +893,7 @@ export default function PlaybackPanel({
                                         void run("queue", {
                                             action: "add",
                                             trackReference:
-                                                catalog!.trackReference,
+                                                selected!.trackReference,
                                         });
                                     }}
                                 />

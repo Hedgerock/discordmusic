@@ -64,6 +64,7 @@ export interface DiagnosticFields {
     readonly outcome?: DiagnosticOutcome | undefined;
     readonly reason?: CloseReason | undefined;
     readonly durationMs?: number | undefined;
+    readonly positionMs?: number | undefined;
     readonly status?: number | undefined;
     readonly revision?: number | undefined;
     readonly opened?: boolean | undefined;
@@ -81,6 +82,7 @@ export interface DiagnosticFields {
     readonly method?: "GET" | "POST" | "DELETE" | "OTHER" | undefined;
 }
 type DiagnosticEvent =
+    | "playback.failure"
     | "phase.start"
     | "phase.end"
     | "http.start"
@@ -175,9 +177,11 @@ export class DiagnosticLog {
                 [
                     "errorCode",
                     new Set(
-                        "ECONNRESET ETIMEDOUT ECONNREFUSED ENOTFOUND EAI_AGAIN EPIPE ABORT_ERR".split(
-                            " ",
-                        ),
+                        (
+                            "ECONNRESET ETIMEDOUT ECONNREFUSED ENOTFOUND EAI_AGAIN EPIPE ABORT_ERR " +
+                            Object.values(playbackFailureCodes).join(" ") +
+                            " OTHER_PLAYBACK_FAILURE"
+                        ).split(" "),
                     ),
                 ],
                 ["phase", phases],
@@ -195,6 +199,7 @@ export class DiagnosticLog {
 
             for (const key of [
                 "durationMs",
+                "positionMs",
                 "status",
                 "revision",
                 "pendingShardCount",
@@ -236,6 +241,38 @@ export class DiagnosticLog {
             /* Diagnostics cannot change the observed operation. */
         }
     }
+}
+const playbackFailureCodes: Readonly<Record<string, string>> = Object.freeze({
+    "audio open YouTube idle": "YOUTUBE_INPUT_IDLE",
+    "track YouTube extraction": "YOUTUBE_EXTRACTOR_EXIT",
+    "track YouTube HTTP forbidden": "YOUTUBE_HTTP_FORBIDDEN",
+    "track YouTube HTTP rate limited": "YOUTUBE_HTTP_RATE_LIMITED",
+    "track YouTube HTTP server failure": "YOUTUBE_HTTP_SERVER_FAILURE",
+    "track YouTube HTTP rejected": "YOUTUBE_HTTP_REJECTED",
+    "track YouTube network timeout": "YOUTUBE_NETWORK_TIMEOUT",
+    "track YouTube connection closed": "YOUTUBE_CONNECTION_CLOSED",
+    "track YouTube download incomplete": "YOUTUBE_DOWNLOAD_INCOMPLETE",
+    "track YouTube output closed": "YOUTUBE_OUTPUT_CLOSED",
+    "track YouTube access confirmation": "YOUTUBE_ACCESS_CONFIRMATION",
+    "track YouTube format unavailable": "YOUTUBE_FORMAT_UNAVAILABLE",
+    "track YouTube process interrupted": "YOUTUBE_PROCESS_INTERRUPTED",
+    "track YouTube metadata": "YOUTUBE_METADATA_FAILURE",
+    "audio open YouTube first byte (timeout)": "SOURCE_FIRST_BYTE_TIMEOUT",
+    "track source byte limit": "SOURCE_BYTE_LIMIT",
+    "track source deadline": "SOURCE_DEADLINE",
+    "track source continuity": "SOURCE_CONTINUITY_FAILED",
+    "track source progress incomplete": "SOURCE_PROGRESS_INCOMPLETE",
+    "track source completion (timeout)": "SOURCE_COMPLETION_TIMEOUT",
+    "full track consumption": "AUDIO_INCOMPLETE",
+    "audio finish (timeout)": "AUDIO_FINISH_TIMEOUT",
+    "FFmpeg exit": "FFMPEG_EXIT",
+    "FFmpeg spawn": "FFMPEG_SPAWN",
+});
+
+export function playbackFailureCode(cause: unknown): string {
+    return cause instanceof MusicPilotFailure
+        ? (playbackFailureCodes[cause.phase] ?? "OTHER_PLAYBACK_FAILURE")
+        : "OTHER_PLAYBACK_FAILURE";
 }
 export class DiagnosticTrace {
     constructor(

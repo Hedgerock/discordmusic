@@ -5,17 +5,22 @@ A Discord bot project for shared music listening in voice channels on public and
 ## Status
 
 The primary interface is a Next.js web panel backed by a persistent Node.js Discord service.
-Playback currently uses one approved Audius track: Purrple Cat — “Secret of the Forest”. Repeated queue entries have separate occurrence IDs.
+Playback retains the approved Audius control and adds an opt-in pinned YouTube adapter. Repeated queue entries have separate occurrence IDs.
+Live full-track playback, 30–75 second pauses, continued playback, and automatic transitions passed for the tested recordings. The [recovery acceptance](docs/testing/results/2026-12-12-youtube-recovery-acceptance.md) records the reported controls and backend evidence (Russian).
+The [implementation review](docs/testing/results/2026-12-08-youtube-web-playback.md) records the initial automated results and live acceptance boundary (Russian).
+Audio uses bounded HTTP chunks and at most two recoveries per download. Confirmed byte progress and a resume guard reject replacement bytes; metadata and extraction retries remain disabled. The [acceptance procedure](docs/testing/youtube-web-playback-testing.md#приёмка-ограниченного-http-продолжения) remains available for regression checks.
 
-| Capability                                            | State                                                         |
-| ----------------------------------------------------- | ------------------------------------------------------------- |
-| Discord OAuth and server/channel selection            | Implemented; live verification recorded                       |
-| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                       |
-| Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending |
-| Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                       |
-| YouTube playlist preview, starting, and appending     | Accepted within bounded reading and one reviewed mapping      |
-| Spotify playlist links                                | Planned; source access and playback require verification      |
-| Search, saved playlists, seeking, and mini-window     | Planned                                                       |
+Preparation delay is tracked separately. Shared-room testing with two accounts, the release browser/version matrix, and deployment remain pending.
+
+| Capability                                            | State                                                          |
+| ----------------------------------------------------- | -------------------------------------------------------------- |
+| Discord OAuth and server/channel selection            | Implemented; live verification recorded                        |
+| Start, stop, pause, resume, and playback position     | Implemented; live verification recorded                        |
+| Per-server queue, history, next/previous, and reorder | Implemented; extended multi-client acceptance remains pending  |
+| Tunnel, ordinary spectrum, and color controls         | Implemented; live verification recorded                        |
+| YouTube track, playlist, and bounded radio import     | Implemented behind an opt-in flag; tested live controls passed |
+| Spotify playlist links                                | Planned; source access and playback require verification       |
+| Search, saved playlists, seeking, and mini-window     | Planned                                                        |
 
 Automated HTTP/browser tests use substitute services; local FFmpeg tests exercise real audio conversion.
 Live observations and their limits are recorded in the [music](docs/testing/results/2026-12-02-audius-live-smoke.md), [runtime](docs/testing/results/2026-12-03-persistent-runtime-acceptance.md), and [OAuth](docs/testing/results/2026-12-03-discord-oauth-acceptance.md) reports (Russian).
@@ -32,18 +37,21 @@ See the [renderer architecture](docs/architecture/visualization-client.md), [liv
 
 The immediate release now prioritizes YouTube video links, a bounded radio queue, and a presentable web player. Spotify work is deferred.
 The room workspace now keeps the header and footer visible, uses an expandable room picker, and places playlist import below the queue. Reserved feedback areas keep loading and command messages from shifting the player. SVG actions include pointer-transparent keyboard-accessible tooltips, and the profile shows a fixed-size avatar with an initials fallback.
-The web audio catalog still contains one reviewed Audius recording; arbitrary YouTube playback is not yet connected to the web queue.
+The import header separates **Track / Playlist / Radio**. Track mode uses the selected video even from a radio URL; Radio mode freezes up to 25 entries. Ordinary playlists retain explicit 50/100/150 windows.
+The pinned YouTube adapter feeds the existing queue and shared voice connection; source metadata is admitted from a session-bound preview instead of browser-provided cards. Saved-playlist editing remains planned.
 
 `youtube:probe` separately checks a pinned YouTube extractor, public radio metadata, and a short decoded seed sample. It does not start Discord or verify a complete track.
 
-The [live source pilot](docs/testing/results/2026-12-07-youtube-source-live-acceptance.md) passed for one video and a bounded 25-entry radio slice; both runs decoded five seconds of the seed and exited with code 0. Audio for the remaining entries, full-track playback, and web-queue integration remain unverified.
+The [live source pilot](docs/testing/results/2026-12-07-youtube-source-live-acceptance.md) passed for one video and a bounded 25-entry radio slice; both runs decoded five seconds of the seed and exited with code 0. Audio for the remaining entries and full-track playback remain unverified by that pilot. The web integration now has separate offline coverage and accepted live recovery controls for the tested recordings.
 
 The workspace includes fixed-size server icons, connected room-tree branches, and shared tooltips that stay inside the visible viewport. [Functional acceptance](docs/testing/results/2026-12-07-player-workspace-acceptance.md) records successful reported control checks, playlist adding, queue behavior, tests, and builds. A detailed browser/version matrix remains part of pre-release compatibility checks.
 See the [source probe procedure](docs/testing/youtube-source-probe-testing.md) and [ADR-0027](docs/decisions/records/ADR-0027-youtube-source-pilot-and-player-workspace.md) (Russian) for setup and acceptance steps.
 
 The first release focuses on the existing web player, YouTube links, and shared control by participants in the same Discord voice channel.
 Bounded YouTube preview and selected-item appending are implemented; Spotify integration is deferred.
-The current audio source remains the single approved Audius track.
+Set `YOUTUBE_PLAYBACK_ENABLED=1` in the local backend `.env` after `npm.cmd run setup:youtube-probe` to enable YouTube playback. The default is disabled and preserves the Audius control.
+`YOUTUBE_API_KEY` is required for ordinary playlist metadata, not Track or Radio mode. Restart the backend after changing the flag.
+See the [web YouTube procedure](docs/testing/youtube-web-playback-testing.md), [source architecture](docs/architecture/youtube-playback.md), and [API contract](docs/contracts/youtube-source-api.md) (Russian).
 
 Source feasibility comes first: reading playlist metadata does not provide an audio stream for Discord.
 New Spotify development-mode apps have restricted playlist access and a small authorized-user allowance.
@@ -128,7 +136,7 @@ The [batch acceptance](docs/testing/results/2026-12-07-atomic-playlist-import-ac
 The applied files match the reviewed implementation; no defects were reported.
 
 Without an active session, the form now offers **Play selected**: the first item becomes current and the remaining selected items form one initial queue.
-The backend revalidates the source, access, runtime, and observed revision before publishing the session. A lost response triggers state recovery without automatically repeating the command.
+The legacy control path revalidates the source; the opt-in YouTube path uses the frozen preview. Both revalidate access, runtime, and observed revision before publishing the session. A lost response triggers state recovery without automatically repeating the command.
 See the [start procedure](docs/testing/playlist-start-testing.md), [start API](docs/contracts/playlist-start-api.md), and [ADR-0025](docs/decisions/records/ADR-0025-playlist-start-without-active-session.md) (Russian).
 
 The [initial-start acceptance](docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md) records successful checks and build, complete audibility and cleanup, restart after stopping, preserved pause when appending, and rejection without Speak followed by recovery.
@@ -138,12 +146,12 @@ Selected loaded items can be started or appended as one batch, with at most 150 
 An unchanged prefix preserves earlier choices; a changed prefix clears the selection for review. A failed or cancelled expansion keeps the earlier preview.
 Reaching the read budget keeps the list explicitly incomplete when more items exist.
 
-The web preview now uses schema 2; backend and frontend must be updated together. Playlist mutation bodies allow 16 KiB, while other commands retain 4 KiB. Preview responses are bounded to 512 KiB.
+The web preview uses schema 2; backend and frontend must be updated together. Legacy playlist bodies allow 16 KiB; opt-in `/source` bodies allow 32 KiB. Other commands retain 4 KiB. Preview responses and playback snapshots are bounded to 512 KiB.
 See the [pagination contract](docs/contracts/playlist-pagination-api.md), [test procedure](docs/testing/playlist-pagination-testing.md), and [ADR-0026](docs/decisions/records/ADR-0026-bounded-playlist-pagination.md) (Russian).
 The [pagination acceptance](docs/testing/results/2026-12-07-playlist-pagination-acceptance.md) records successful checks and build and confirmation of the proposed manual scenarios: additional windows, explicit read limits, controls during loading, and restart of the short control playlist.
 The applied files match the reviewed implementation; no failed checks were reported.
 
-Spotify, additional audio mappings, and reading beyond three pages or 150 items remain pending.
+Spotify, saved-playlist editing, and reading beyond three pages or 150 items remain pending. The sections above also retain the acceptance history of the earlier Audius control path.
 
 ## Development requirements
 

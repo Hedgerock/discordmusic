@@ -1,3 +1,5 @@
+export type SourceMode = "track" | "playlist" | "radio";
+
 export class PlaylistPreviewFailure extends Error {
     constructor(
         readonly status: number,
@@ -21,10 +23,12 @@ export const playlistPreviewLimit = 150;
 export const playlistPreviewLimitBytes = 512 * 1024;
 
 export interface BrowserPlaylistPreview {
+    readonly previewId?: string;
+    readonly kind?: SourceMode;
     readonly schema: 2;
     readonly provider: "youtube";
     readonly playlistId: string;
-    readonly limit: 50 | 100 | 150;
+    readonly limit: 1 | 25 | 50 | 100 | 150;
     readonly hasMore: boolean;
     readonly items: readonly ({
         readonly position: number;
@@ -49,7 +53,20 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
         value.provider !== "youtube" ||
         typeof value.playlistId !== "string" ||
         !/^[\w-]{10,128}$/.test(value.playlistId) ||
-        ![50, 100, 150].includes(value.limit as number) ||
+        Object.hasOwn(value, "previewId") !== Object.hasOwn(value, "kind") ||
+        (Object.hasOwn(value, "previewId") &&
+            (typeof value.previewId !== "string" ||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+                    value.previewId,
+                ) ||
+                !["track", "playlist", "radio"].includes(
+                    value.kind as string,
+                ))) ||
+        !(value.kind === "track"
+            ? value.limit === 1
+            : value.kind === "radio"
+              ? value.limit === 25
+              : [50, 100, 150].includes(value.limit as number)) ||
         typeof value.hasMore !== "boolean" ||
         !Array.isArray(value.items) ||
         value.items.length > (value.limit as number) ||
@@ -67,7 +84,14 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
                 item.title.length <= 512 &&
                 (item.status === "admitted"
                     ? typeof item.trackReference === "string" &&
-                      /^audius:[a-zA-Z0-9]{1,64}$/.test(item.trackReference) &&
+                      (value.previewId
+                          ? /^youtube:[\w-]{11}:[a-f0-9]{64}$/.test(
+                                item.trackReference,
+                            ) &&
+                            item.trackReference.split(":")[1] === item.videoId
+                          : /^audius:[a-zA-Z0-9]{1,64}$/.test(
+                                item.trackReference,
+                            )) &&
                       item.videoId !== null
                     : item.status === "unavailable" &&
                       typeof item.code === "string" &&
@@ -86,6 +110,7 @@ export function samePlaylistPrefix(
 ): boolean {
     return (
         before.provider === next.provider &&
+        before.kind === next.kind &&
         before.playlistId === next.playlistId &&
         before.items.length <= next.items.length &&
         before.items.every((item, index) => {
@@ -167,8 +192,15 @@ export async function readPlaylistPreview(
     csrfToken: string,
     parent: AbortSignal,
     limit: number = playlistPageSize,
+    mode: SourceMode = "playlist",
 ): Promise<BrowserPlaylistPreview> {
-    if (![50, 100, 150].includes(limit)) {
+    if (
+        !(mode === "track"
+            ? limit === 1
+            : mode === "radio"
+              ? limit === 25
+              : [50, 100, 150].includes(limit))
+    ) {
         throw new PlaylistPreviewFailure(400, "INVALID_REQUEST");
     }
 
@@ -185,7 +217,11 @@ export async function readPlaylistPreview(
                 "Content-Type": "application/json",
                 "X-CSRF-Token": csrfToken,
             },
-            body: JSON.stringify({ url, limit }),
+            body: JSON.stringify({
+                url,
+                limit,
+                ...(mode !== "playlist" ? { mode } : {}),
+            }),
         },
     );
     const value = await boundedPreviewJson(response, signal);
@@ -205,7 +241,10 @@ export async function readPlaylistPreview(
 
     const parsed = parsePlaylistPreview(value);
 
-    if (parsed.limit !== limit) {
+    if (
+        parsed.limit !== limit ||
+        (mode !== "playlist" && parsed.kind !== mode)
+    ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
     }
 
@@ -219,10 +258,26 @@ export function playlistPreviewError(cause: unknown): string {
     return (
         (
             {
+                SOURCE_PREVIEW_EXPIRED:
+                    "Предпросмотр устарел. Покажите записи заново.",
+                SOURCE_PREVIEW_MISMATCH:
+                    "Источник изменился. Покажите записи заново.",
+                SOURCE_BUSY: "Источник занят. Повторите чуть позже.",
+                INVALID_YOUTUBE_URL:
+                    "Нужна ссылка на конкретное видео YouTube.",
+                UNSUPPORTED_RADIO_URL:
+                    "Нужна ссылка на радиомикс RD выбранного видео.",
+                SOURCE_PROCESS_FAILED:
+                    "Не удалось получить запись YouTube. Повторите запрос.",
+                SOURCE_TIMEOUT: "YouTube не ответил вовремя. Повторите запрос.",
+                UNAVAILABLE_VIDEO:
+                    "Видео недоступно или не подходит для воспроизведения.",
+                INVALID_RADIO_QUEUE: "Не удалось получить очередь радиомикса.",
+                RADIO_SEED_MISMATCH: "Радиомикс изменился. Повторите запрос.",
                 INVALID_PLAYLIST_URL:
                     "Нужна обычная ссылка на плейлист YouTube. Другие сервисы пока не поддерживаются.",
                 YOUTUBE_RADIO_NOT_SUPPORTED:
-                    "Радио и автоматически созданные миксы YouTube пока не поддерживаются.",
+                    "Откройте такую ссылку в режиме «Радио» или «Трек».",
                 PLAYLIST_PREVIEW_UNAVAILABLE:
                     "Просмотр плейлистов временно недоступен.",
                 PLAYLIST_SOURCE_UNAVAILABLE:

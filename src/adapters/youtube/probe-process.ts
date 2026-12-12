@@ -26,7 +26,10 @@ export function youtubeProbeEnvironment(
     );
 }
 
-function start(command: ProbeCommand, args: readonly string[]) {
+export function startYoutubeProcess(
+    command: ProbeCommand,
+    args: readonly string[],
+) {
     const child = spawn(
         command.executable,
         [...(command.prefix ?? []), ...args],
@@ -54,7 +57,7 @@ function start(command: ProbeCommand, args: readonly string[]) {
     return { child, closed };
 }
 
-async function stop(
+export async function stopYoutubeProcess(
     child: ChildProcessWithoutNullStreams,
     closed: Promise<number | null>,
 ) {
@@ -110,7 +113,7 @@ async function capture(
         throw new YoutubeProbeFailure("SOURCE_ABORTED");
     }
 
-    const process = start(command, args);
+    const process = startYoutubeProcess(command, args);
     const chunks: Buffer[] = [];
     let bytes = 0;
     let stderr = Buffer.alloc(0);
@@ -123,7 +126,7 @@ async function capture(
     const fail = (code: string) => {
         failure ??= new YoutubeProbeFailure(code);
         rejectFailure(failure);
-        stopping ??= stop(process.child, process.closed);
+        stopping ??= stopYoutubeProcess(process.child, process.closed);
         void stopping.catch(() => undefined);
     };
     const abort = () => fail("SOURCE_ABORTED");
@@ -181,7 +184,7 @@ async function capture(
     } finally {
         clearTimeout(timer);
         signal.removeEventListener("abort", abort);
-        await (stopping ?? stop(process.child, process.closed));
+        await (stopping ?? stopYoutubeProcess(process.child, process.closed));
     }
 }
 
@@ -225,8 +228,8 @@ export async function decodeYoutubeProbeSample(
         throw new YoutubeProbeFailure("SOURCE_ABORTED");
     }
 
-    const source = start(command, args);
-    const decoder = start({ executable: ffmpegPath }, [
+    const source = startYoutubeProcess(command, args);
+    const decoder = startYoutubeProcess({ executable: ffmpegPath }, [
         "-nostdin",
         "-hide_banner",
         "-loglevel",
@@ -258,8 +261,8 @@ export async function decodeYoutubeProbeSample(
     });
     const cleanup = () => {
         stopping ??= Promise.all([
-            stop(source.child, source.closed),
-            stop(decoder.child, decoder.closed),
+            stopYoutubeProcess(source.child, source.closed),
+            stopYoutubeProcess(decoder.child, decoder.closed),
         ]).then(() => undefined);
         void stopping.catch(() => undefined);
 

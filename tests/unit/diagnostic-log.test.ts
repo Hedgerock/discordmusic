@@ -3,12 +3,63 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import {
+    DiagnosticLog,
+    playbackFailureCode,
+} from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type { DiagnosticFields } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { observeHttp } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
 
 describe("bounded diagnostic records", () => {
+    it.each([
+        ["audio open YouTube idle", "YOUTUBE_INPUT_IDLE"],
+        ["track YouTube extraction", "YOUTUBE_EXTRACTOR_EXIT"],
+        ["track YouTube metadata", "YOUTUBE_METADATA_FAILURE"],
+        [
+            "audio open YouTube first byte (timeout)",
+            "SOURCE_FIRST_BYTE_TIMEOUT",
+        ],
+        ["track source byte limit", "SOURCE_BYTE_LIMIT"],
+        ["track source deadline", "SOURCE_DEADLINE"],
+        ["track source continuity", "SOURCE_CONTINUITY_FAILED"],
+        ["track source progress incomplete", "SOURCE_PROGRESS_INCOMPLETE"],
+        ["track source completion (timeout)", "SOURCE_COMPLETION_TIMEOUT"],
+        ["full track consumption", "AUDIO_INCOMPLETE"],
+        ["audio finish (timeout)", "AUDIO_FINISH_TIMEOUT"],
+        ["FFmpeg exit", "FFMPEG_EXIT"],
+        ["FFmpeg spawn", "FFMPEG_SPAWN"],
+        [
+            "https://private.example/media?token=secret",
+            "OTHER_PLAYBACK_FAILURE",
+        ],
+    ])("should_record_safe_code_when_playback_phase_is_%s", (phase, code) => {
+        //given
+        const records: Record<string, unknown>[] = [];
+        const trace = new DiagnosticLog((line) =>
+            records.push(JSON.parse(line)),
+        ).scope({ itemId: "abc" });
+        const cause = new MusicPilotFailure(phase, {
+            cause: new Error("private-secret"),
+        });
+
+        //when
+        trace.emit("playback.failure", {
+            errorCode: playbackFailureCode(cause),
+            positionMs: 46_000,
+        });
+
+        //then
+        expect(records).toMatchObject([
+            {
+                event: "playback.failure",
+                errorCode: code,
+                positionMs: 46_000,
+                itemId: "abc",
+            },
+        ]);
+        expect(JSON.stringify(records)).not.toContain("private");
+    });
     it("should_measure_each_phase_once_when_finish_is_repeated", () => {
         //given
         let now = 30;

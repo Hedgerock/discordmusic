@@ -33,3 +33,6 @@
 | ADR-0026 | [Ограниченная пагинация плейлиста](records/ADR-0026-bounded-playlist-pagination.md)                                |
 | ADR-0027 | [Прогон YouTube-источника и рабочая область плеера](records/ADR-0027-youtube-source-pilot-and-player-workspace.md) |
 | ADR-0028 | [Стабильная рабочая область плеера](records/ADR-0028-stable-player-workspace.md)                                   |
+| ADR-0029 | [YouTube-источник и закреплённый предпросмотр очереди](records/ADR-0029-youtube-web-source-and-frozen-previews.md) |
+| ADR-0030 | [Ограниченные HTTP-порции и непрерывность YouTube-потока](records/ADR-0030-bounded-youtube-http-continuity.md)     |
+| ADR-0031 | [Ограниченное HTTP-продолжение YouTube-аудио](records/ADR-0031-bounded-youtube-http-recovery.md)                   |

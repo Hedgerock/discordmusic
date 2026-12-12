@@ -25,9 +25,15 @@ import {
     vi,
 } from "vitest";
 
+import { PlaybackQueue } from "@discordmusic/core/model/playback-queue.js";
+import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
+import { youtubePlan } from "../support/youtube-plan.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { DiscordQueuePlayback } from "@discordmusic/adapters/discord/queue-playback.js";
-import { transcodeMp3 } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
+import {
+    transcodeAudio,
+    transcodeMp3,
+} from "@discordmusic/adapters/audio/ffmpeg-opus.js";
 import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-channels.js";
 import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
@@ -62,6 +68,7 @@ vi.mock("../../src/adapters/audius/audius-source.js", async (original) => ({
 }));
 vi.mock("../../src/adapters/audio/ffmpeg-opus.js", () => ({
     transcodeMp3: vi.fn(),
+    transcodeAudio: vi.fn(),
     verifyFfmpeg: vi.fn(),
 }));
 vi.mock("../../src/adapters/discord/session-channels.js", () => ({
@@ -95,6 +102,7 @@ function setup(
     count = 2,
     analysis?: AnalysisPool,
     diagnosticLog?: DiagnosticLog,
+    tracks?: readonly SessionTrack[],
 ) {
     const controller = new AbortController();
     const trace: string[] = [];
@@ -193,6 +201,20 @@ function setup(
         member,
         text: {} as Awaited<ReturnType<typeof prepareSessionChannels>>["text"],
     });
+    vi.mocked(transcodeAudio).mockImplementation(
+        vi.mocked(transcodeMp3).getMockImplementation()!,
+    );
+
+    if (tracks) {
+        source.resolve.mockImplementation(async (id) => ({
+            id,
+            duration: tracks.find(
+                (track) => track.trackReference.split(":")[1] === id,
+            )!.durationSeconds,
+            mediaUrl: new URL(`https://www.youtube.com/watch?v=${id}`),
+        }));
+    }
+
     const verify = vi.fn().mockResolvedValue(undefined);
     const adapter = new DiscordQueuePlayback(client, {
         guilds: [{ guildId: request.guildId, textChannelId: "fixed-text" }],
@@ -202,13 +224,41 @@ function setup(
         onSnapshot: (value) => snapshots.push(value),
         ...(analysis ? { analysis } : {}),
         ...(diagnosticLog ? { diagnosticLog } : {}),
+        ...(tracks
+            ? {
+                  queue: new PlaybackQueue({
+                      runtimeId: "runtime",
+                      sessionId: "session",
+                      guildId: request.guildId,
+                      voiceChannelId: request.voiceChannelId,
+                      first: {
+                          itemId: "youtube-first",
+                          trackReference: tracks[0]!.trackReference,
+                      },
+                      upcoming: tracks.slice(1).map((track, index) => ({
+                          itemId: `youtube-next-${index}`,
+                          trackReference: track.trackReference,
+                      })),
+                      tracks,
+                  }),
+                  createSource: (track: SessionTrack) => ({
+                      ...source,
+                      inputFormat: "auto" as const,
+                      close: async () => {
+                          trace.push("extractor-close-" + track.trackReference);
+                      },
+                  }),
+              }
+            : {}),
     });
     const execute = () =>
         adapter.requestQueue({
             guildId: request.guildId,
             actorId: request.actorId,
             voiceChannelId: request.voiceChannelId,
-            trackReferences: inputs.map(() => request.trackReference),
+            trackReferences: tracks
+                ? tracks.map((track) => track.trackReference)
+                : inputs.map(() => request.trackReference),
         });
     const ready = async (index: number) => {
         if (index === 0) {
@@ -232,7 +282,8 @@ function setup(
         );
     };
     const finish = (index: number) => {
-        resources[index]!.playbackDuration = 190_000;
+        resources[index]!.playbackDuration =
+            (tracks?.[index]?.durationSeconds ?? 190) * 1000;
         player.move(AudioPlayerStatus.Idle);
     };
 
@@ -321,6 +372,46 @@ function analysisPool(
 }
 
 describe("one voice connection across queue item lifecycles", () => {
+    it("should_play_two_youtube_cards_in_one_voice_connection_and_close_each_extractor_before_next", async () => {
+        //given
+        const plan = youtubePlan();
+        const app = setup(2, undefined, undefined, plan.tracks);
+        const running = app.execute();
+
+        onTestFinished(async () => {
+            app.controller.abort();
+            await running;
+        });
+        //when
+        await app.ready(0);
+        app.finish(0);
+        await app.ready(1);
+        app.finish(1);
+        const result = await running;
+
+        //then
+        expect(result.state).toBe("completed");
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+        expect(createAudioPlayer).toHaveBeenCalledOnce();
+        expect(transcodeAudio).toHaveBeenCalledTimes(2);
+        expect(transcodeMp3).not.toHaveBeenCalled();
+        expect(source.resolve.mock.calls.map((call) => call[0])).toEqual([
+            "abcdefghijk",
+            "lmnopqrstuv",
+        ]);
+        expect(
+            vi.mocked(publishAttribution).mock.calls.map((call) => call[3]),
+        ).toEqual(plan.tracks.map((track) => track.attribution));
+        expect(
+            app.trace.indexOf(
+                "extractor-close-" + plan.tracks[0]!.trackReference,
+            ),
+        ).toBeLessThan(app.trace.indexOf("source-open-1"));
+        expect(result.history[0]!.trackReference).toBe(
+            plan.tracks[0]!.trackReference,
+        );
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+    });
     it("should_prepare_only_current_audio_when_150_future_entries_are_admitted", async () => {
         //given
         const app = setup(151);
@@ -389,6 +480,45 @@ describe("one voice connection across queue item lifecycles", () => {
                     record.event === "phase.end" && record.phase === "startup",
             ),
         ).toMatchObject([{ outcome: "aborted" }]);
+    });
+    it("should_record_safe_failure_code_and_position_when_source_interrupts_playing_resource", async () => {
+        //given
+        const records: Record<string, unknown>[] = [];
+        const app = setup(
+            1,
+            undefined,
+            new DiagnosticLog((line) => records.push(JSON.parse(line))),
+        );
+        const result = app.execute();
+
+        onTestFinished(async () => {
+            app.controller.abort(new SessionStop());
+            await result;
+        });
+        await app.ready(0);
+        app.resources[0]!.playbackDuration = 46_000;
+
+        //when
+        app.resources[0]!.playStream.emit(
+            "error",
+            new MusicPilotFailure("audio open YouTube idle", {
+                cause: new Error("private-media-url"),
+            }),
+        );
+
+        //then
+        expect(await result).toMatchObject({
+            state: "failed",
+            cleanupComplete: true,
+            error: { code: "SOURCE_UNAVAILABLE" },
+        });
+        expect(
+            records.filter((record) => record.event === "playback.failure"),
+        ).toMatchObject([
+            { errorCode: "YOUTUBE_INPUT_IDLE", positionMs: 46_000 },
+        ]);
+        expect(JSON.stringify(records)).not.toContain("private");
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
     });
     it.each([false, true])(
         "should_preserve_audio_and_correlate_startup_when_diagnostic_writer_throws_is_%s",

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     StartPlaylistRequest,
@@ -248,6 +249,13 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 request.voiceChannelId,
                 request.trackReference,
             ]),
+            undefined,
+            this.entries
+                .get(request.guildId)
+                ?.queue.snapshot()
+                .tracks.filter(
+                    (track) => track.trackReference === request.trackReference,
+                ),
         );
     }
     startPlaylist(request: StartPlaylistRequest): StartPlaylistResult {
@@ -268,6 +276,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 runtimeId: request.expectedRuntimeId,
                 revision: request.expectedRevision,
             },
+            request.admittedTracks,
         );
     }
     private launch(
@@ -278,6 +287,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         references: readonly string[],
         fingerprint: string,
         expected?: { readonly runtimeId: string; readonly revision: number },
+        admittedTracks?: readonly SessionTrack[],
     ): StartPlaylistResult {
         if (!this.options.guildIds.includes(request.guildId)) {
             return { status: "rejected", code: "GUILD_UNAVAILABLE" };
@@ -315,15 +325,36 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             return { status: "rejected", code: "CLEANUP_INCOMPLETE" };
         }
 
+        const admitted =
+            admittedTracks === undefined
+                ? []
+                : copyTrackCatalog(admittedTracks);
+
+        if (!admitted) {
+            return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
+        }
+
+        const catalog = new Map(
+            this.options.tracks.map((track) => [track.trackReference, track]),
+        );
+
+        for (const track of admitted) {
+            const previous = catalog.get(track.trackReference);
+
+            if (
+                previous &&
+                JSON.stringify(previous) !== JSON.stringify(track)
+            ) {
+                return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
+            }
+
+            catalog.set(track.trackReference, track);
+        }
+
         if (
             !references.length ||
             references.length > upcomingQueueLimit + 1 ||
-            references.some(
-                (reference) =>
-                    !this.options.tracks.some(
-                        (track) => track.trackReference === reference,
-                    ),
-            )
+            references.some((reference) => !catalog.has(reference))
         ) {
             return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
         }
@@ -348,7 +379,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             revision: (previous?.revision ?? 0) + 1,
             first: items[0]!,
             upcoming: items.slice(1),
-            tracks: this.options.tracks,
+            tracks: [...catalog.values()],
         });
         let runtime: QueueRuntime;
 
@@ -510,6 +541,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 mutation = entry.queue.addMany(
                     items,
                     request.expectedQueueVersion,
+                    request.admittedTracks,
                 );
                 itemIds = Object.freeze(items.map((item) => item.itemId));
                 break;

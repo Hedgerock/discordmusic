@@ -1,3 +1,4 @@
+import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     StartPlaylistRequest,
@@ -37,8 +38,22 @@ export class StartPlaylistPlayback {
             return { status: "rejected", code: "INVALID_REQUEST" };
         }
 
+        const admittedTracks =
+            "admittedTracks" in request && request.admittedTracks !== undefined
+                ? copyTrackCatalog(request.admittedTracks)
+                : undefined;
+
+        if (
+            "admittedTracks" in request &&
+            request.admittedTracks !== undefined &&
+            !admittedTracks
+        ) {
+            return { status: "rejected", code: "INVALID_REQUEST" };
+        }
+
         const accepted = Object.freeze({
             ...request,
+            ...(admittedTracks ? { admittedTracks } : {}),
             trackReferences: Object.freeze([...request.trackReferences]),
         });
 

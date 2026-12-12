@@ -42,7 +42,7 @@ export class PlaybackPayloadFailure extends Error {
     readonly code = "SNAPSHOT_TOO_LARGE";
     readonly status = 503;
 }
-export const playbackSnapshotLimitBytes = 128 * 1024;
+export const playbackSnapshotLimitBytes = 512 * 1024;
 export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
     return {
         runtimeId: snapshot.runtimeId,

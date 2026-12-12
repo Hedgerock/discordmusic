@@ -16,6 +16,12 @@ import {
     vi,
 } from "vitest";
 
+import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
+import type {
+    YoutubeMode,
+    YoutubePlan,
+} from "@discordmusic/adapters/youtube/source-metadata.js";
+import { sourceUrl, youtubePlan } from "../support/youtube-plan.js";
 import { selectChannel, selectGuild } from "../support/room-navigation.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import {
@@ -1329,6 +1335,7 @@ describe("production web page through the actual HTTP adapter", () => {
     async function openVisual(
         options: Parameters<typeof installVisualMetrics>[1] & {
             reduced?: boolean;
+            youtube?: YoutubeLibrary;
             playlistPreview?: (
                 url: string,
                 signal: AbortSignal,
@@ -1340,12 +1347,17 @@ describe("production web page through the actual HTTP adapter", () => {
     ) {
         auth!.reset(track, {
             visualization: true,
+            ...(options.youtube ? { youtube: options.youtube } : {}),
             ...(options.playlistPreview
                 ? { playlistPreview: options.playlistPreview }
                 : {}),
         });
         auth!.playback.controls.autoPlaying = true;
         const page = await context.newPage();
+
+        if (options.youtube) {
+            page.setDefaultTimeout(5000);
+        }
 
         onTestFinished(async () => {
             await page.close();
@@ -1385,6 +1397,326 @@ describe("production web page through the actual HTTP adapter", () => {
 
         return page;
     }
+    describe("YouTube source modes in production player", () => {
+        const planFor = (mode: YoutubeMode) =>
+            youtubePlan(
+                mode,
+                mode === "track"
+                    ? ["abcdefghijk"]
+                    : ["abcdefghijk", "lmnopqrstuv"],
+            );
+        const modeButton = (page: import("playwright").Page, name: string) =>
+            page
+                .getByRole("group", { name: "Источник музыки" })
+                .getByRole("button", { name, exact: true });
+
+        async function showSource(
+            page: import("playwright").Page,
+            mode: "Трек" | "Радио",
+        ) {
+            await modeButton(page, mode).click();
+            await page
+                .getByLabel(
+                    mode === "Трек"
+                        ? "Ссылка на трек YouTube"
+                        : "Ссылка на радиомикс YouTube",
+                    { exact: true },
+                )
+                .fill(sourceUrl);
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+            await page.locator(".playlist-preview-items li").first().waitFor();
+        }
+
+        it("should_append_track_and_radio_without_restarting_music_then_play_selected_youtube_card", async () => {
+            //given
+            const read = vi.fn(async (_url: string, mode: YoutubeMode) =>
+                planFor(mode),
+            );
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+            const starts = auth!.playback.controls.starts;
+            const canvas = await page
+                .locator(".visualization-canvas")
+                .elementHandle();
+
+            //when
+            await showSource(page, "Трек");
+            expect(
+                await page.locator(".playlist-preview-items li").count(),
+            ).toBe(1);
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .click();
+            await vi.waitFor(async () =>
+                expect(await page.locator(".queue-row").count()).toBe(1),
+            );
+            await showSource(page, "Радио");
+            expect(
+                await page.locator(".playlist-preview-items li").count(),
+            ).toBe(2);
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .click();
+            await vi.waitFor(async () =>
+                expect(await page.locator(".queue-row").count()).toBe(3),
+            );
+
+            //then
+            expect(auth!.playback.controls.starts).toBe(starts);
+            expect(
+                await canvas!.evaluate((element) => element.isConnected),
+            ).toBe(true);
+            const draws = await visualDrawCount(page);
+
+            await waitForDraws(page, draws + 4);
+            expect(read.mock.calls.map((call) => call[1])).toEqual([
+                "track",
+                "radio",
+            ]);
+            await page
+                .getByRole("button", { name: "Следующий трек", exact: true })
+                .click();
+            await page
+                .locator(".track-title")
+                .filter({ hasText: "YouTube track 1" })
+                .waitFor();
+            expect(auth!.playback.runs.at(-1)!.request.trackReference).toBe(
+                planFor("track").tracks[0]!.trackReference,
+            );
+        }, 30000);
+
+        it("should_start_from_source_preview_and_restart_the_same_card_after_stop", async () => {
+            //given
+            const read = vi.fn(async (_url: string, mode: YoutubeMode) =>
+                planFor(mode),
+            );
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .click();
+            await vi.waitFor(() =>
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId)!
+                        .cleanupComplete,
+                ).toBe(true),
+            );
+            //when
+            await showSource(page, "Трек");
+            await page
+                .getByRole("button", {
+                    name: "Воспроизвести выбранные",
+                    exact: true,
+                })
+                .click();
+            await page
+                .locator(".track-title")
+                .filter({ hasText: "YouTube track 1" })
+                .waitFor();
+            const firstSession = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!.sessionId;
+
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .click();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Включить трек",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true),
+            );
+            await page
+                .getByRole("button", { name: "Включить трек", exact: true })
+                .click();
+            await vi.waitFor(() => {
+                const snapshot = auth!.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!;
+
+                expect(snapshot.sessionId).not.toBe(firstSession);
+                expect(snapshot.state).toBe("playing");
+            });
+
+            //then
+            expect(read).toHaveBeenCalledOnce();
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.track!
+                    .trackReference,
+            ).toBe(planFor("track").tracks[0]!.trackReference);
+            await page
+                .getByRole("button", {
+                    name: "Добавить в очередь",
+                    exact: true,
+                })
+                .click();
+            await page
+                .locator(".queue-row .queue-title")
+                .filter({ hasText: "YouTube track 1" })
+                .waitFor();
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .upcoming[0]!.trackReference,
+            ).toBe(planFor("track").tracks[0]!.trackReference);
+        }, 30000);
+
+        it("should_clear_previous_source_selection_and_keep_url_and_canvas_when_mode_changes", async () => {
+            //given
+            const read = vi.fn(async (_url: string, mode: YoutubeMode) =>
+                planFor(mode),
+            );
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+
+            await showSource(page, "Трек");
+            const canvas = await page
+                .locator(".visualization-canvas")
+                .elementHandle();
+            const starts = auth!.playback.controls.starts;
+
+            //when
+            await modeButton(page, "Радио").focus();
+            await modeButton(page, "Радио").press("Space");
+
+            //then
+            expect(
+                await page.locator(".playlist-preview-items li").count(),
+            ).toBe(0);
+            expect(
+                await page
+                    .getByLabel("Ссылка на радиомикс YouTube", { exact: true })
+                    .inputValue(),
+            ).toBe(sourceUrl);
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Добавить выбранные в очередь",
+                        exact: true,
+                    })
+                    .isDisabled(),
+            ).toBe(true);
+            expect(
+                await canvas!.evaluate((element) => element.isConnected),
+            ).toBe(true);
+            expect(auth!.playback.controls.starts).toBe(starts);
+            expect(read).toHaveBeenCalledOnce();
+        }, 25000);
+
+        it("should_keep_source_panel_geometry_during_radio_loading_and_skip_unavailable_selection", async () => {
+            //given
+            const pending = deferred<YoutubePlan>();
+            const read = vi.fn(() => pending.promise);
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+            const boxes = () =>
+                page.evaluate(() =>
+                    [
+                        ".topbar",
+                        ".app-footer",
+                        ".player-deck",
+                        ".playlist-preview",
+                        ".playlist-input-row",
+                        ".playlist-import-bar",
+                    ].map((selector) => {
+                        const box = document
+                            .querySelector(selector)!
+                            .getBoundingClientRect();
+
+                        return {
+                            x: box.x,
+                            y: box.y,
+                            width: box.width,
+                            height: box.height,
+                        };
+                    }),
+                );
+            const before = await boxes();
+
+            //when
+            await modeButton(page, "Радио").click();
+            await page
+                .getByLabel("Ссылка на радиомикс YouTube", { exact: true })
+                .fill(sourceUrl);
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+            await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+            expect(await boxes()).toEqual(before);
+            const plan = planFor("radio");
+
+            pending.resolve({
+                ...plan,
+                preview: {
+                    ...plan.preview,
+                    items: [
+                        plan.preview.items[0]!,
+                        {
+                            position: 1,
+                            videoId: "lmnopqrstuv",
+                            title: "Unavailable test video",
+                            status: "unavailable",
+                            code: "YOUTUBE_VIDEO_UNAVAILABLE",
+                        },
+                    ],
+                },
+                tracks: [plan.tracks[0]!],
+            });
+            await page.locator(".playlist-preview-items li").nth(1).waitFor();
+
+            //then
+            expect(await boxes()).toEqual(before);
+            expect(
+                await page
+                    .locator(".playlist-preview-items input")
+                    .nth(1)
+                    .isDisabled(),
+            ).toBe(true);
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "youtube-source-modes-desktop.png",
+                ),
+            });
+            await page
+                .getByRole("button", {
+                    name: "Добавить выбранные в очередь",
+                    exact: true,
+                })
+                .click();
+            await vi.waitFor(async () =>
+                expect(await page.locator(".queue-row").count()).toBe(1),
+            );
+            await page.setViewportSize({ width: 390, height: 844 });
+            await page.locator(".playlist-preview").scrollIntoViewIfNeeded();
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "youtube-source-modes-mobile.png",
+                ),
+            });
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(390);
+        }, 30000);
+    });
     describe("room workspace presentation", () => {
         it("should_keep_room_and_player_independent_when_service_status_is_refreshed", async () => {
             //given

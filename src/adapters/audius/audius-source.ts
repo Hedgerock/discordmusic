@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 
+import type { ResolvedMusicTrack } from "@discordmusic/adapters/audio/music-source.js";
 import {
     approvedAudioHosts,
     approvedTrack,
@@ -11,11 +12,7 @@ import {
     MusicPilotFailure,
 } from "@discordmusic/adapters/music/pilot-control.js";
 
-export interface ResolvedMusicTrack {
-    readonly id: string;
-    readonly duration: number;
-    readonly mediaUrl: URL;
-}
+export type { ResolvedMusicTrack } from "@discordmusic/adapters/audio/music-source.js";
 
 function object(value: unknown): Record<string, unknown> {
     if (!value || typeof value !== "object" || Array.isArray(value)) {

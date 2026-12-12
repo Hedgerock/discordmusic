@@ -1731,3 +1731,35 @@ main,
     height: 100%;
     object-fit: cover;
 }
+
+.source-mode-switch {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    height: 32px;
+    border: 1px solid #bce8af20;
+    border-radius: 8px;
+    overflow: hidden;
+}
+.source-mode-switch button {
+    border: 0;
+    border-right: 1px solid #bce8af20;
+    border-radius: 0;
+    background: transparent;
+    font-size: 11px;
+    padding: 4px;
+    color: #a9bcb0;
+}
+.source-mode-switch button:last-child {
+    border-right: 0;
+}
+.source-mode-switch button[aria-pressed="true"] {
+    background: #31513a;
+    color: #e1f4da;
+}
+.source-mode-switch button:hover:not(:disabled) {
+    background: #bce8af18;
+}
+.source-mode-switch button:focus {
+    outline-offset: -3px;
+}

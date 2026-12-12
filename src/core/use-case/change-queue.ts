@@ -1,3 +1,4 @@
+import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
@@ -65,10 +66,24 @@ export class ChangeQueue {
             return { status: "rejected", code: "STALE_SESSION" };
         }
 
+        const admittedTracks =
+            "admittedTracks" in request && request.admittedTracks !== undefined
+                ? copyTrackCatalog(request.admittedTracks)
+                : undefined;
+
+        if (
+            "admittedTracks" in request &&
+            request.admittedTracks !== undefined &&
+            !admittedTracks
+        ) {
+            return { status: "rejected", code: "INVALID_REQUEST" };
+        }
+
         const accepted = Object.freeze(
             request.action === "addMany"
                 ? {
                       ...request,
+                      ...(admittedTracks ? { admittedTracks } : {}),
                       trackReferences: Object.freeze([
                           ...request.trackReferences,
                       ]),

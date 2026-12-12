@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import type { Client } from "discord.js";
 
+import type { MusicSource } from "@discordmusic/adapters/audio/music-source.js";
+import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     DiagnosticLog,
@@ -238,6 +240,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             onSnapshot?: (snapshot: QueueSnapshot) => void;
             verify?: typeof verifyFfmpeg;
             analysis?: Pick<AnalysisPool, "open">;
+            createSource?: (track: SessionTrack) => MusicSource | undefined;
         },
     ) {}
     diagnostics() {
@@ -264,7 +267,14 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             request.trackReferences.length < 1 ||
             request.trackReferences.length > upcomingQueueLimit + 1 ||
             request.trackReferences.some(
-                (x) => x !== sessionTrack.trackReference,
+                (x) =>
+                    x !== sessionTrack.trackReference &&
+                    (!this.options.createSource ||
+                        !this.options.queue
+                            ?.snapshot()
+                            .tracks.some(
+                                (track) => track.trackReference === x,
+                            )),
             )
         ) {
             throw new MusicPilotFailure("queue admission");
@@ -398,13 +408,27 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
 
                 this.activeItemId = itemId;
                 this.itemCancellation = new AbortController();
+                const track = snapshot.track;
+                const selectedSource =
+                    track.trackReference === sessionTrack.trackReference
+                        ? source
+                        : this.options.createSource?.(track);
+
+                if (!selectedSource) {
+                    throw new MusicPilotFailure("track source admission");
+                }
+
                 playback = new MusicPlayback({
                     guildId: request.guildId,
                     voiceChannelId: request.voiceChannelId,
-                    trackId: approvedTrack.id,
+                    trackId:
+                        track.trackReference === sessionTrack.trackReference
+                            ? approvedTrack.id
+                            : track.trackReference.split(":")[1]!,
+                    trackReference: track.trackReference,
                     ffmpegPath: this.options.ffmpegPath,
                     adapterCreator: channels.voice.guild.voiceAdapterCreator,
-                    source,
+                    source: selectedSource,
                     signal: AbortSignal.any([
                         controller.signal,
                         this.itemCancellation.signal,
@@ -417,11 +441,18 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                     waitForPlay: (signal) => this.waitForPlay(itemId, signal),
                     voiceSession: this.voice,
                     announce: (signal) =>
-                        publishAttribution(
-                            this.client,
-                            guild.textChannelId,
-                            signal,
-                        ),
+                        track.trackReference === sessionTrack.trackReference
+                            ? publishAttribution(
+                                  this.client,
+                                  guild.textChannelId,
+                                  signal,
+                              )
+                            : publishAttribution(
+                                  this.client,
+                                  guild.textChannelId,
+                                  signal,
+                                  track.attribution,
+                              ),
                     onState: (state) => {
                         if (state === "playing" && queue.playing(itemId)) {
                             startup?.("ok");
@@ -447,7 +478,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                     await playback.requestPlayback({
                         guildId: request.guildId,
                         voiceChannelId: request.voiceChannelId,
-                        trackReference: sessionTrack.trackReference,
+                        trackReference: track.trackReference,
                     });
                 } catch (cause: unknown) {
                     if (

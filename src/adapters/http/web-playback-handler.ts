@@ -1,5 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { youtubeReferencePattern } from "@discordmusic/adapters/youtube/source-metadata.js";
+import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
+import { parseYoutubeSelection } from "@discordmusic/adapters/youtube/preview-library.js";
+import type { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
+import type { YoutubeMode } from "@discordmusic/adapters/youtube/source-metadata.js";
 import {
     parsePlaylistSelection,
     PlaylistSelectionFailure,
@@ -46,6 +51,7 @@ import type { PlaybackStreamOptions } from "@discordmusic/adapters/http/playback
 
 export interface WebPlaybackOptions extends PlaybackStreamOptions {
     readonly track: SessionTrack;
+    readonly youtube?: YoutubeLibrary;
     readonly playlistPreview?: (
         url: string,
         signal: AbortSignal,
@@ -79,9 +85,11 @@ export interface PlaybackHttpContext {
 }
 export const playbackPath = (path: string) =>
     path === "/api/catalog" ||
-    /^\/api\/guilds\/[^/]+\/playback\/playlist$/.test(path) ||
+    /^\/api\/guilds\/[^/]+\/playback\/(?:playlist|source)$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback\/playlist-preview$/.test(path) ||
-    /^\/api\/guilds\/[^/]+\/playback\/[^/]+\/queue\/playlist$/.test(path) ||
+    /^\/api\/guilds\/[^/]+\/playback\/[^/]+\/queue\/(?:playlist|source)$/.test(
+        path,
+    ) ||
     /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
         path,
     );
@@ -154,9 +162,11 @@ export class WebPlaybackRoutes {
     }
     revoke(sessionKey: string) {
         this.streams?.revoke(sessionKey);
+        this.options?.youtube?.revoke(sessionKey);
     }
     close() {
         this.streams?.close();
+        this.options?.youtube?.close();
         this.limits.clear();
         this.previewLimits.clear();
     }
@@ -210,29 +220,57 @@ export class WebPlaybackRoutes {
         try {
             await this.execute(request, response, path, context);
         } catch (cause: unknown) {
+            let failure = cause;
+
+            if (cause instanceof YoutubeProbeFailure) {
+                const invalid = [
+                    "INVALID_REQUEST",
+                    "INVALID_YOUTUBE_URL",
+                    "UNSUPPORTED_RADIO_URL",
+                    "INVALID_PLAYLIST_URL",
+                    "YOUTUBE_RADIO_NOT_SUPPORTED",
+                ].includes(cause.code);
+                const conflict = [
+                    "SOURCE_PREVIEW_EXPIRED",
+                    "SOURCE_PREVIEW_MISMATCH",
+                    "PLAYLIST_CHANGED",
+                ].includes(cause.code);
+
+                failure = new PlaybackFailure(
+                    cause.code,
+                    invalid
+                        ? 400
+                        : conflict
+                          ? 409
+                          : cause.code === "SOURCE_BUSY"
+                            ? 429
+                            : 503,
+                );
+            }
+
             if (
-                !(cause instanceof PlaybackFailure) &&
-                !(cause instanceof PlaybackPayloadFailure)
+                !(failure instanceof PlaybackFailure) &&
+                !(failure instanceof PlaybackPayloadFailure)
             ) {
-                throw cause;
+                throw failure;
             }
 
             if (response.destroyed || response.writableEnded) {
                 return;
             }
 
-            if (cause.status === 429) {
+            if (failure.status === 429) {
                 response.setHeader("Retry-After", "60");
             }
 
             response
-                .writeHead(cause.status, {
+                .writeHead(failure.status, {
                     "Content-Type": "application/json; charset=utf-8",
                 })
                 .end(
                     JSON.stringify({
                         error: {
-                            code: cause.code,
+                            code: failure.code,
                             message: "Playback request could not be completed.",
                         },
                     }),
@@ -246,8 +284,9 @@ export class WebPlaybackRoutes {
         signal: AbortSignal,
         before?: (snapshot: PlaybackSession) => void,
         limit = playlistPageSize,
+        mode?: YoutubeMode,
     ): Promise<PlaylistPreview> {
-        if (!this.options?.playlistPreview) {
+        if (mode ? !this.options?.youtube : !this.options?.playlistPreview) {
             throw new PlaybackFailure("PLAYLIST_PREVIEW_UNAVAILABLE", 503);
         }
 
@@ -280,11 +319,16 @@ export class WebPlaybackRoutes {
             const current = await authorize();
 
             before?.(current);
-            const payload = await this.options.playlistPreview(
-                url,
-                signal,
-                limit,
-            );
+            const payload = mode
+                ? await this.options!.youtube!.preview(
+                      `${context.session.key}:${guildId}`,
+                      url,
+                      mode,
+                      signal,
+                      limit,
+                      context.assertCurrent,
+                  )
+                : await this.options!.playlistPreview!(url, signal, limit);
 
             await authorize();
 
@@ -332,10 +376,18 @@ export class WebPlaybackRoutes {
 
             if (
                 Object.keys(body).some(
-                    (key) => !["url", "limit"].includes(key),
+                    (key) => !["url", "limit", "mode"].includes(key),
                 ) ||
+                (Object.hasOwn(body, "mode") &&
+                    !["track", "playlist", "radio"].includes(
+                        body.mode as string,
+                    )) ||
                 (Object.hasOwn(body, "limit") &&
-                    !isPlaylistWindowLimit(body.limit)) ||
+                    !(body.mode === "track"
+                        ? body.limit === 1
+                        : body.mode === "radio"
+                          ? body.limit === 25
+                          : isPlaylistWindowLimit(body.limit))) ||
                 typeof body.url !== "string" ||
                 !body.url.trim() ||
                 body.url.length > 2048
@@ -349,7 +401,14 @@ export class WebPlaybackRoutes {
                 context,
                 signal,
                 undefined,
-                (body.limit as number | undefined) ?? playlistPageSize,
+                (body.limit as number | undefined) ??
+                    (body.mode === "track"
+                        ? 1
+                        : body.mode === "radio"
+                          ? 25
+                          : playlistPageSize),
+                (body.mode as YoutubeMode | undefined) ??
+                    (this.options?.youtube ? "playlist" : undefined),
             );
         }, context.signal);
 
@@ -366,11 +425,40 @@ export class WebPlaybackRoutes {
             })
             .end(json);
     }
+    private async pinnedSelection(
+        body: Record<string, unknown>,
+        guildId: string,
+        context: PlaybackHttpContext,
+        signal: AbortSignal,
+    ) {
+        if (!this.options?.youtube || !uuid(body.previewId)) {
+            throw new PlaybackFailure("SOURCE_PREVIEW_EXPIRED", 409);
+        }
+
+        const access = await this.options
+            .commands(signal, context.assertCurrent)
+            .read.execute({ guildId, actorId: context.session.user.id });
+
+        context.assertCurrent();
+        signal.throwIfAborted();
+
+        if (access.status === "rejected") {
+            throw new PlaybackFailure(access.code, statusFor(access.code));
+        }
+
+        return this.options.youtube.select(
+            `${context.session.key}:${guildId}`,
+            (body.url as string).trim(),
+            body.previewId,
+            parseYoutubeSelection(body.items),
+        );
+    }
     private async startPlaylist(
         request: IncomingMessage,
         response: ServerResponse,
         guildId: string,
         context: PlaybackHttpContext,
+        pinned = false,
     ) {
         if (request.method !== "POST") {
             response.writeHead(405, { Allow: "POST" }).end();
@@ -390,7 +478,7 @@ export class WebPlaybackRoutes {
                     request,
                     signal,
                     false,
-                    playlistRequestLimitBytes,
+                    pinned ? 32 * 1024 : playlistRequestLimitBytes,
                 );
                 const fields = [
                     "url",
@@ -399,6 +487,7 @@ export class WebPlaybackRoutes {
                     "voiceChannelId",
                     "expectedRuntimeId",
                     "expectedRevision",
+                    ...(pinned ? ["previewId"] : []),
                 ];
 
                 context.assertCurrent();
@@ -406,6 +495,7 @@ export class WebPlaybackRoutes {
                 if (
                     Object.keys(body).length !== fields.length ||
                     !fields.every((field) => Object.hasOwn(body, field)) ||
+                    (pinned && !uuid(body.previewId)) ||
                     typeof body.url !== "string" ||
                     !body.url.trim() ||
                     body.url.length > 2048 ||
@@ -419,7 +509,9 @@ export class WebPlaybackRoutes {
                     throw new PlaybackFailure("INVALID_REQUEST", 400);
                 }
 
-                const selected = parsePlaylistSelection(body.items);
+                const selected = pinned
+                    ? parseYoutubeSelection(body.items)
+                    : parsePlaylistSelection(body.items);
                 const actor = { actorId: context.session.user.id, guildId };
 
                 this.charge(actor.actorId, guildId);
@@ -433,15 +525,23 @@ export class WebPlaybackRoutes {
                     throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
                 }
 
-                const plan = await this.loadPlaylist(
-                    body.url.trim(),
-                    guildId,
-                    context,
-                    signal,
-                    undefined,
-                    selectionWindowLimit(selected),
-                );
-                const batch = selectPlaylistItems(plan, selected);
+                const selection = pinned
+                    ? await this.pinnedSelection(body, guildId, context, signal)
+                    : {
+                          ...selectPlaylistItems(
+                              await this.loadPlaylist(
+                                  body.url.trim(),
+                                  guildId,
+                                  context,
+                                  signal,
+                                  undefined,
+                                  selectionWindowLimit(selected),
+                              ),
+                              selected,
+                          ),
+                          expired: false,
+                      };
+                const { expired, ...batch } = selection;
 
                 context.assertCurrent();
                 signal.throwIfAborted();
@@ -455,6 +555,13 @@ export class WebPlaybackRoutes {
                 });
 
                 if (result.status === "rejected") {
+                    if (expired && result.code === "TRACK_NOT_ALLOWED") {
+                        throw new PlaybackFailure(
+                            "SOURCE_PREVIEW_EXPIRED",
+                            409,
+                        );
+                    }
+
                     throw new PlaybackFailure(
                         result.code,
                         statusFor(result.code),
@@ -492,6 +599,7 @@ export class WebPlaybackRoutes {
         guildId: string,
         sessionId: string,
         context: PlaybackHttpContext,
+        pinned = false,
     ) {
         if (request.method !== "POST") {
             response.writeHead(405, { Allow: "POST" }).end();
@@ -511,13 +619,14 @@ export class WebPlaybackRoutes {
                     request,
                     signal,
                     false,
-                    playlistRequestLimitBytes,
+                    pinned ? 32 * 1024 : playlistRequestLimitBytes,
                 );
                 const fields = [
                     "url",
                     "items",
                     "requestId",
                     "expectedQueueVersion",
+                    ...(pinned ? ["previewId"] : []),
                 ];
 
                 context.assertCurrent();
@@ -525,6 +634,7 @@ export class WebPlaybackRoutes {
                 if (
                     Object.keys(body).length !== fields.length ||
                     !fields.every((field) => Object.hasOwn(body, field)) ||
+                    (pinned && !uuid(body.previewId)) ||
                     typeof body.url !== "string" ||
                     !body.url.trim() ||
                     body.url.length > 2048 ||
@@ -535,37 +645,50 @@ export class WebPlaybackRoutes {
                     throw new PlaybackFailure("INVALID_REQUEST", 400);
                 }
 
-                const selected = parsePlaylistSelection(body.items);
+                const selected = pinned
+                    ? parseYoutubeSelection(body.items)
+                    : parsePlaylistSelection(body.items);
                 const actor = { actorId: context.session.user.id, guildId };
 
                 this.charge(actor.actorId, guildId);
-                const plan = await this.loadPlaylist(
-                    body.url.trim(),
-                    guildId,
-                    context,
-                    signal,
-                    (snapshot) => {
-                        if (snapshot.sessionId !== sessionId) {
-                            throw new PlaybackFailure("STALE_SESSION", 409);
-                        }
+                const selection = pinned
+                    ? await this.pinnedSelection(body, guildId, context, signal)
+                    : {
+                          ...selectPlaylistItems(
+                              await this.loadPlaylist(
+                                  body.url.trim(),
+                                  guildId,
+                                  context,
+                                  signal,
+                                  (snapshot) => {
+                                      if (snapshot.sessionId !== sessionId) {
+                                          throw new PlaybackFailure(
+                                              "STALE_SESSION",
+                                              409,
+                                          );
+                                      }
 
-                        if (
-                            ![
-                                "starting",
-                                "transitioning",
-                                "playing",
-                                "paused",
-                            ].includes(snapshot.state)
-                        ) {
-                            throw new PlaybackFailure(
-                                "PLAYBACK_NOT_READY",
-                                409,
-                            );
-                        }
-                    },
-                    selectionWindowLimit(selected),
-                );
-                const batch = selectPlaylistItems(plan, selected);
+                                      if (
+                                          ![
+                                              "starting",
+                                              "transitioning",
+                                              "playing",
+                                              "paused",
+                                          ].includes(snapshot.state)
+                                      ) {
+                                          throw new PlaybackFailure(
+                                              "PLAYBACK_NOT_READY",
+                                              409,
+                                          );
+                                      }
+                                  },
+                                  selectionWindowLimit(selected),
+                              ),
+                              selected,
+                          ),
+                          expired: false,
+                      };
+                const { expired, ...batch } = selection;
 
                 context.assertCurrent();
                 signal.throwIfAborted();
@@ -583,6 +706,13 @@ export class WebPlaybackRoutes {
                 });
 
                 if (result.status === "rejected") {
+                    if (expired && result.code === "TRACK_NOT_ALLOWED") {
+                        throw new PlaybackFailure(
+                            "SOURCE_PREVIEW_EXPIRED",
+                            409,
+                        );
+                    }
+
                     throw new PlaybackFailure(
                         result.code,
                         statusFor(result.code),
@@ -630,7 +760,7 @@ export class WebPlaybackRoutes {
         }
 
         const initialPlaylist = path.match(
-            /^\/api\/guilds\/([^/]+)\/playback\/playlist$/,
+            /^\/api\/guilds\/([^/]+)\/playback\/(playlist|source)$/,
         );
 
         if (initialPlaylist) {
@@ -639,13 +769,14 @@ export class WebPlaybackRoutes {
                 response,
                 initialPlaylist[1]!,
                 context,
+                initialPlaylist[2] === "source",
             );
 
             return;
         }
 
         const playlist = path.match(
-            /^\/api\/guilds\/([^/]+)\/playback\/([^/]+)\/queue\/playlist$/,
+            /^\/api\/guilds\/([^/]+)\/playback\/([^/]+)\/queue\/(playlist|source)$/,
         );
 
         if (playlist) {
@@ -655,6 +786,7 @@ export class WebPlaybackRoutes {
                 playlist[1]!,
                 playlist[2]!.toLowerCase(),
                 context,
+                playlist[3] === "source",
             );
 
             return;
@@ -834,7 +966,13 @@ export class WebPlaybackRoutes {
 
                 if (
                     action === "add" &&
-                    body.trackReference !== this.options.track.trackReference
+                    !(
+                        body.trackReference ===
+                            this.options.track.trackReference ||
+                        (this.options.youtube &&
+                            typeof body.trackReference === "string" &&
+                            youtubeReferencePattern.test(body.trackReference))
+                    )
                 ) {
                     throw new AuthFailure("INVALID_REQUEST", 400);
                 }
@@ -860,7 +998,12 @@ export class WebPlaybackRoutes {
             !uuid(body.requestId) ||
             !isDiscordId(String(body.voiceChannelId ?? "")) ||
             typeof body.voiceChannelId !== "string" ||
-            body.trackReference !== this.options.track.trackReference
+            !(
+                body.trackReference === this.options.track.trackReference ||
+                (this.options.youtube &&
+                    typeof body.trackReference === "string" &&
+                    youtubeReferencePattern.test(body.trackReference))
+            )
         ) {
             throw new AuthFailure("INVALID_REQUEST", 400);
         }
