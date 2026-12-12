@@ -38,11 +38,13 @@
         "profile:web": "npm run build:server && vitest run --config vitest.profile.config.ts profiles/web.profile.ts",
         "lint:fix": "eslint . --fix --max-warnings 0",
         "style:fix": "npm run lint:fix && npm run format",
-        "style:check": "npm run format:check && npm run lint",
+        "style:check": "npm run format:check && npm run lint && npm run lint:docs",
         "playlist:probe": "npm run build:server && node --enable-source-maps --env-file=.env dist/playlist-probe.js",
         "playlist:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/playlist-smoke.js",
         "setup:youtube-probe": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-youtube-probe.ps1",
-        "youtube:probe": "npm run build:server && node --enable-source-maps dist/youtube-source-probe.js"
+        "youtube:probe": "npm run build:server && node --enable-source-maps dist/youtube-source-probe.js",
+        "lint:docs": "markdownlint-cli2",
+        "format:docs": "prettier --write \"README.md\" \"docs/**/*.md\" \"fixtures/audio/README.md\""
     },
     "devDependencies": {
         "@eslint/js": "10.0.1",
@@ -51,6 +53,7 @@
         "eslint": "10.16.0",
         "eslint-plugin-perfectionist": "5.14.0",
         "globals": "17.14.0",
+        "markdownlint-cli2": "0.24.2",
         "playwright": "1.65.2",
         "prettier": "3.10.1",
         "tsc-alias": "1.9.12",

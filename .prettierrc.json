@@ -15,6 +15,13 @@
             "options": {
                 "tabWidth": 2
             }
+        },
+        {
+            "files": ["*.md"],
+            "options": {
+                "proseWrap": "always",
+                "tabWidth": 2
+            }
         }
     ]
 }

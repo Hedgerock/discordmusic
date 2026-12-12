@@ -1,0 +1,12 @@
+# Зависимости
+
+[К оглавлению][navigation]
+
+## Документы
+
+- [Локальная поставка FFmpeg][entry-1]
+- [Инструменты первой веб-итерации][entry-2]
+
+[entry-1]: ffmpeg.md
+[entry-2]: web-toolchain.md
+[navigation]: ../README.md

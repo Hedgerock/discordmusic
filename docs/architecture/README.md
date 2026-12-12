@@ -1,0 +1,28 @@
+# Архитектура
+
+[К оглавлению][navigation]
+
+## Документы
+
+- [Архитектурный прогон аудиоанализа][entry-1]
+- [Модульные границы][entry-2]
+- [Постоянный backend и музыкальные сеансы][entry-3]
+- [Диагностика запуска и HTTP/SSE][entry-4]
+- [Очередь в постоянном backend][entry-5]
+- [Браузерная аудиовизуализация][entry-6]
+- [Серверная доставка признаков аудио][entry-7]
+- [Discord OAuth и веб-сессия][entry-8]
+- [Веб-панель и границы backend][entry-9]
+- [YouTube в существующей музыкальной очереди][entry-10]
+
+[entry-1]: audio-analysis.md
+[entry-2]: module-boundaries.md
+[entry-3]: persistent-runtime.md
+[entry-4]: playback-diagnostics.md
+[entry-5]: queue-playback.md
+[entry-6]: visualization-client.md
+[entry-7]: visualization-sse.md
+[entry-8]: web-auth.md
+[entry-9]: web-control.md
+[entry-10]: youtube-playback.md
+[navigation]: ../README.md
