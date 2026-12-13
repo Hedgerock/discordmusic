@@ -1,17 +1,17 @@
 {
-    "version": 1,
+    "version": 2,
     "normalization": "LF",
     "files": {
         "docs/decisions/records/ADR-0001-development-toolchain.md": "b82ff16a15df3d8967ff3956f741a927e1e4c24134cc90f48204ba92d6fe4231",
-        "docs/decisions/records/ADR-0002-core-application-boundaries.md": "6ae15d8ac4ba9f4f9d6160a6d7df203f6ab216d1eee4368252f161e80ac8f73a",
+        "docs/decisions/records/ADR-0002-core-application-boundaries.md": "b013ae3297d4bcb735eb8e940c0927af4bba835f3da82df59235a4e6d649dfee",
         "docs/decisions/records/ADR-0003-controlled-voice-smoke.md": "1bb4bb32961fde06628792b745b0fd345210c3a202fd12978811efaa479904e8",
-        "docs/decisions/records/ADR-0004-audius-source-pilot.md": "831f422319b6c627e57e72ed013cc7aef92d4f13481a9fa5baa6f1db18a47989",
-        "docs/decisions/records/ADR-0005-music-permission-lifecycle.md": "25a0e5fd050ce469f5e06cbfccd721f9ac8c2986784a2176dc4cda7176209dce",
-        "docs/decisions/records/ADR-0006-web-control-and-bot-runtime.md": "4ca808d105b21a202d3b95ab8c46022ec69146f2efc7d83fce5c5a981942beec",
+        "docs/decisions/records/ADR-0004-audius-source-pilot.md": "e1c9c70a64a98521ecdab5f7d4007c1333dfcf51516e7e86325e9d6eefcc8fb2",
+        "docs/decisions/records/ADR-0005-music-permission-lifecycle.md": "3972445879dfcb7512a1425f3815a30a396f75e79429f4277221e2d26fb84466",
+        "docs/decisions/records/ADR-0006-web-control-and-bot-runtime.md": "adcd98c232f4c35bd6d8646f12c1327aabbb6b4fb2b5b6d8f0bc195474154c0f",
         "docs/decisions/records/ADR-0007-safe-oauth-callback-proxy.md": "cfae141ba64f1df49d70dd5bd1100fa3344079de07a08633b47341467b2a1bd4",
         "docs/decisions/records/ADR-0008-bounded-web-playback.md": "a720810d4278ece40c75da4669a113e1af441a65328c389198bb51415683db36",
-        "docs/decisions/records/ADR-0009-player-views-queue-and-mini-window.md": "ca260d37897e6cdaeac2e30d755129977e0f453624d133f555a367019531c25c",
-        "docs/decisions/records/ADR-0010-pause-and-server-position.md": "08cc9f279e55f604a08bc330914f5c78ec64ea7975e72b5bc7abd3c6dfa468d7",
+        "docs/decisions/records/ADR-0009-player-views-queue-and-mini-window.md": "d8d14d8d5a03fab3d346d5dfc54b924b5f0d53aeb0e50f43a31f3316a4e374ca",
+        "docs/decisions/records/ADR-0010-pause-and-server-position.md": "8a622dd6d2d9c56d71b4217e2b6bff5ae9b50abc9e3c0859985a9b6f2f550526",
         "docs/decisions/records/ADR-0011-playback-queue-and-history.md": "3fa4d58cbaa77937fa41d9961bab5c7a7b6b4181d4774b08f37156e0f4035f3a",
         "docs/decisions/records/ADR-0012-audio-reactive-visualization.md": "bf09c21c9467ff6a4573763044f2f66f07aa29642476e4564ce46e26366ebd08",
         "docs/decisions/records/ADR-0013-analysis-decode-ahead-queue.md": "c919baff7f5b824540c89f8bd6f7aeeb5c7d6bdd3547387eb69c6ad956048446",
@@ -28,83 +28,353 @@
         "docs/decisions/records/ADR-0024-atomic-playlist-append.md": "ec2427198587d1496dfaa963a069573df6997acd819ccf08dc7229cc3db85259",
         "docs/decisions/records/ADR-0025-playlist-start-without-active-session.md": "4fe53c74d050961c18c30c7fc40a8e3b0f7edfcfa71036bb11be655e0e4692a2",
         "docs/decisions/records/ADR-0026-bounded-playlist-pagination.md": "a9bcf38a6d6751f354a881b0cc7e14383e5f7bcd7d37c64d2e06e40ce0268d0d",
-        "docs/decisions/records/ADR-0027-youtube-source-pilot-and-player-workspace.md": "30eda8fcfd111b96f7760ce5a9d1ef296e95068c6f64f73e583de49d94dd6971",
+        "docs/decisions/records/ADR-0027-youtube-source-pilot-and-player-workspace.md": "efbc04f46297f484d7d067a9fd364e313fe525dfefd37bf8b00704db2f0cb503",
         "docs/decisions/records/ADR-0028-stable-player-workspace.md": "d0e57702da32dacb0df8f9d2241b86594c140d680ae7e3b2b0899959db9ed16a",
         "docs/decisions/records/ADR-0029-youtube-web-source-and-frozen-previews.md": "62d2f50ce4ba51457bae173a5b72ff8babb11461db029b7e7adb866cc19f5332",
         "docs/decisions/records/ADR-0030-bounded-youtube-http-continuity.md": "2d1d1fc9fce0afbf8fe60d2c4fa7cec9c5247a66749b30b3bd5ac86b9be819d5",
         "docs/decisions/records/ADR-0031-bounded-youtube-http-recovery.md": "906162e1c4f5176ca058f8e9c3bdf71597af84c588eba33b1ab69915d1548119",
-        "docs/testing/results/2026-12-02-audius-live-smoke.md": "52ec0ec5ebcbdb7f3aa9d6c26b68a46f505bf358adb01074fe516f739a87654f",
-        "docs/testing/results/2026-12-02-audius-source-preflight.md": "0e553db98972084a593bb40328958d5e83e520212ccb5263dc92b696a478bf7e",
-        "docs/testing/results/2026-12-02-discord-voice-smoke.md": "8a1c16a8f853870074da8440321ae34c7a43f5de316d796a2acaa678b953bde0",
-        "docs/testing/results/2026-12-02-web-architecture-smoke.md": "842797befa37a2b7cc083239622f526402fa644e20cc60c14a7d6d6812381108",
-        "docs/testing/results/2026-12-03-discord-oauth-acceptance.md": "5c065d036e96ff3a891727be54bd8896f09c098cd3d7277b46faa0a5e5102f16",
-        "docs/testing/results/2026-12-03-discord-oauth.md": "cc194514fe4bcabf6f7a2cfdc0b3aafc267be8f3e44bb341c4ad3c78e965a56e",
-        "docs/testing/results/2026-12-03-ffmpeg-verification-timeout.md": "d5e3baf49de1e4bed75db632dd45f32a67d269939529c7b3026faca204864cc1",
-        "docs/testing/results/2026-12-03-persistent-runtime-acceptance.md": "09a23e2e4350f11b52c1ff8d970035a5d3b3c04c073138a258eb0795cfced854",
-        "docs/testing/results/2026-12-03-persistent-runtime.md": "7714db7fbd3338fe9c969ecc771b1b2c77ec91d818bf23ea620c992daca36d2f",
-        "docs/testing/results/2026-12-03-player-design.md": "cbd6261c8984e04f61d90bafc201db7f0ab5257f0fa131a0fca2c51ae47ea2ac",
-        "docs/testing/results/2026-12-03-player-pause.md": "f2a4db88799f2b111f984535948af3b032b7ca5cccbd4229753f5dbb5494b7d7",
-        "docs/testing/results/2026-12-03-web-architecture-acceptance.md": "e6ee212bd96744838f3c3fea949654e4dfd4184e6ba820cba719d5d61f3374e5",
-        "docs/testing/results/2026-12-03-web-playback-acceptance.md": "3add950c312f0b1a807f1e793f94671a3d974e3df6bd2607e82330f18278da11",
-        "docs/testing/results/2026-12-03-web-playback.md": "eb3c061315da4f830c8a0dd20ee60163a4d9ece5bac25093a221917758e2f78e",
-        "docs/testing/results/2026-12-04-access-refresh-recovery.md": "732b58344447715b80a6a4a9883afa71a35c14a548343c44dd4e7b351b12deda",
-        "docs/testing/results/2026-12-04-audio-analysis-acceptance.md": "5101e9f35f77d3170acdb5f88dfd11b0b5f8805f6462ae6279ce21293f903d36",
+        "docs/testing/results/2026-12-02-audius-live-smoke.md": "916e036c6c86fb051c8e1a5a71806cffa0eae4d2c43be148d6851cfc61bf0004",
+        "docs/testing/results/2026-12-02-audius-source-preflight.md": "c6502ce00de34f4649ab7dff95cf8aa150c4537e5abbe68d8be989e9b7fb7c0e",
+        "docs/testing/results/2026-12-02-discord-voice-smoke.md": "25681c0420c37ead264de1b89bb3e719b1a067c1f35a47fba8d23c44f34e4803",
+        "docs/testing/results/2026-12-02-web-architecture-smoke.md": "a9bbafd69dc1b680d875af972b63597110824d6c61c84ce703aefd31232d3176",
+        "docs/testing/results/2026-12-03-discord-oauth-acceptance.md": "1d58a93dadb1bc44fb525719ef8167f4cd6f3567f3644824eccab889203972fe",
+        "docs/testing/results/2026-12-03-discord-oauth.md": "e58fb75cdf81f3cca94541199ace3afc54ba4a5a0c379c6b925007b114e2b0db",
+        "docs/testing/results/2026-12-03-ffmpeg-verification-timeout.md": "ec30f3cd33e98eec077d00bd1327115dd1b336b9da512fb08b119f4fb18417b9",
+        "docs/testing/results/2026-12-03-persistent-runtime-acceptance.md": "4389ee19de83483965ad2659b179ebdfd9b5c170960cdc4e854ce4da09d57276",
+        "docs/testing/results/2026-12-03-persistent-runtime.md": "c429d66e6a53589339fae6808e0153e89f76852abe345e0ac18f7a7091619033",
+        "docs/testing/results/2026-12-03-player-design.md": "b64e8aacc994b027a19ea57c17ff9dd960748520a20bd323837347c1225c1371",
+        "docs/testing/results/2026-12-03-player-pause.md": "06e2bd4d7f73404a6394b68ffd945f32e6231ecfaaefb6e6be58753a726706bf",
+        "docs/testing/results/2026-12-03-web-architecture-acceptance.md": "9e00aa6342615a221338f090f9bfac0242fb93d47c2bf87f3c32dd2eadc0be7e",
+        "docs/testing/results/2026-12-03-web-playback-acceptance.md": "a28a7a7cd6e9c13dfc92be256a9c30580166d738eeb1d944801ca743a0087405",
+        "docs/testing/results/2026-12-03-web-playback.md": "5939ee0a17bfe22bd4c6ea742085c4aac0c8ab1f6b2f2681c3ab4b560e94f88d",
+        "docs/testing/results/2026-12-04-access-refresh-recovery.md": "5565f118ecdf741f981dcd964720ae7570bc957ccd1b994a69f6530b2358d9a2",
+        "docs/testing/results/2026-12-04-audio-analysis-acceptance.md": "be708628765aeaa3fa2ae7d9624f51d30759d72dd2716c9ea728094ee6410705",
         "docs/testing/results/2026-12-04-audio-analysis-probe.md": "10194f1d0e320f91fbf36f5a7d2b49b28ae538121167d953941b6b6244be917b",
-        "docs/testing/results/2026-12-04-ffmpeg-pipeline-timeout.md": "d5e6d9458b3db7f2ffde4dcf8cc7bc15e528e582a7ea6291b95f6aa3de7e9d80",
-        "docs/testing/results/2026-12-04-focus-session-recheck.md": "cf9a8e0c5bf371536a217bc2f099e1528aabb803283d0e7a12ae9ca73a55afb1",
-        "docs/testing/results/2026-12-04-playback-queue-design.md": "f0afcc51808035c4184f42e4ad89d5f465beb154f4d68a71b0ebabe42e913796",
-        "docs/testing/results/2026-12-04-player-pause-acceptance.md": "e050aaf34df1e0d56f8ac570f3df488ee3fc0bf3f4b72bd20ad2f7b6efe4865d",
-        "docs/testing/results/2026-12-04-queue-architecture-acceptance.md": "b66c95dbbefa2a3464cfb4b37949013e64bbd49f8534dd9c2a59727becf623d7",
-        "docs/testing/results/2026-12-04-queue-architecture.md": "fd8812de918b5aec2bd2a6129438c825823783cd2f75166d29aa49a5d0b2d6e1",
-        "docs/testing/results/2026-12-04-visualization-design.md": "290ea71a365995c29a0e9e555228ae1a13234a2211e294dc49c8b828fcd49533",
+        "docs/testing/results/2026-12-04-ffmpeg-pipeline-timeout.md": "25e94c2608087acb472c77e8b332337c9001aab6406c1c15c03dd2c57751a15f",
+        "docs/testing/results/2026-12-04-focus-session-recheck.md": "eda70b023ca7d24cd6810a81b2f5f766331138c23f92ae2f1747470100d13864",
+        "docs/testing/results/2026-12-04-playback-queue-design.md": "072b261e0eeb2bf552b9595443787afae2419fdeb3e1ae8ac8537ef0cdf50c43",
+        "docs/testing/results/2026-12-04-player-pause-acceptance.md": "64d0d083121a8bd0d85a46285aafddc85c52bf44ddb399aab9a6f39de475402f",
+        "docs/testing/results/2026-12-04-queue-architecture-acceptance.md": "54bf3b6de75ab8182d8c9c4a005d02fbddabf03d15bdc7c6fd71f12b9010bedf",
+        "docs/testing/results/2026-12-04-queue-architecture.md": "7ec271c2f9c0d431f0ed5d30a76d323742c78551c32c8d408c4206b894ce560b",
+        "docs/testing/results/2026-12-04-visualization-design.md": "502876f6e90eeb41dfb5bca5183d11282db3d60a1a88a5d8c9ca8c402ec1e7dc",
         "docs/testing/results/2026-12-04-visualization-sse.md": "3ac2ae79312515a8de06624099119ea1be98b3b7ad4fb24e688e5502372b85c0",
-        "docs/testing/results/2026-12-04-web-queue-precommit-review.md": "2c0a46e53dfdaaa6ef223e3235f738521613aaf8a88f076db72f90e0648c8a58",
-        "docs/testing/results/2026-12-04-web-queue.md": "959f501d195db396850a14b0599931d25266f78b2619498590a3a0170bc21d7d",
-        "docs/testing/results/2026-12-05-audio-analysis-test-stability.md": "6477df1dc82e5206968a1cefcd8ee9fe012b07cba02e3c134d3c9e3c67d96a85",
-        "docs/testing/results/2026-12-05-manual-navigation-acceptance.md": "d99a61033a6d51cbe2de14583c227e43d623db9a80b021c56360a4121ac2ca45",
-        "docs/testing/results/2026-12-05-manual-navigation-playback.md": "6bed3ed01c2e77b4947aba77105992029ea1bbd5e994c51636b3f141a751e98d",
-        "docs/testing/results/2026-12-05-queue-command-continuity-acceptance.md": "e2824f6b359bba0e36d734ddd4c8191abb37a4f15d72fee2d52e142c7fc562c1",
-        "docs/testing/results/2026-12-05-queue-command-continuity.md": "551d2a4604628f00463d4433f5654827e06e353e5005e59773a7672f15ba7ae3",
-        "docs/testing/results/2026-12-05-tunnel-refinement.md": "97fc4a00fd47b68e893274eeda7753078b673288dd014736a4e45e3fbb465ddc",
-        "docs/testing/results/2026-12-05-visualization-sse-acceptance.md": "89db58c7f8804ca19003bd3c103906d5e9ec37b6bd933de4009a4fc16203d192",
-        "docs/testing/results/2026-12-05-visualization-subscription-test.md": "737703a4a7750025f7ed89fb9266d1ef26a777189dedacde8ba6f9104ac38b00",
-        "docs/testing/results/2026-12-05-visualization-ui-acceptance.md": "d18750aa7b1be297f957ec11c6d093e6833d685285bb1b6ae09a60109fb8fc29",
+        "docs/testing/results/2026-12-04-web-queue-precommit-review.md": "92c8e5e3ad3e670654149545c1f8fae52f8b2b626eda89cda0d8dd32aa2c673d",
+        "docs/testing/results/2026-12-04-web-queue.md": "77b325c8748a62f19346cb1fd095216dfcd652a56f36d614a34a79682558430b",
+        "docs/testing/results/2026-12-05-audio-analysis-test-stability.md": "f2503ae647943670c44dd9a70e29564a6cef35fda32a7d8d25eef4290b2e9c3f",
+        "docs/testing/results/2026-12-05-manual-navigation-acceptance.md": "82acd7f706be8dec0e8bf18ca9653fa4177af7490d9407dc8e7e3114bb2cf93e",
+        "docs/testing/results/2026-12-05-manual-navigation-playback.md": "39b7f7b906dd183edfe264f5304c35f6780e9b2b6acc59bd0ed2f53c2742772f",
+        "docs/testing/results/2026-12-05-queue-command-continuity-acceptance.md": "af185a73ce40db0295e0890079cb14d79e12923539b986ac9ea7934f0c3cee28",
+        "docs/testing/results/2026-12-05-queue-command-continuity.md": "0970426eee42bcd2f517b308e99af2749ef28123757ec7e542dd98fa2c55b8d2",
+        "docs/testing/results/2026-12-05-tunnel-refinement.md": "c7fbcace5e40b52aedb5388615e399d5a2131e761eafcf5e105f61c266a24c04",
+        "docs/testing/results/2026-12-05-visualization-sse-acceptance.md": "87701bebbc43b0a6d836a426a711cdd94db7147df7cd2a448a817b0ab84c46e2",
+        "docs/testing/results/2026-12-05-visualization-subscription-test.md": "18d1ffb61a56ad8992c1ebabc5e86d11aa4e83436f2aa272a3956dc4d5e21b29",
+        "docs/testing/results/2026-12-05-visualization-ui-acceptance.md": "cc0674ef19eee08a49f8e0b847831baac65e447a1158524019a9350a2e292100",
         "docs/testing/results/2026-12-05-visualization-ui.md": "1c2996f68fa947c111f6219522527035e5730290631a3d41b5ec16a47d127142",
-        "docs/testing/results/2026-12-06-code-style-acceptance.md": "d83d207a408887e103842276e4ab17fd7b17bf22a475a631690a8d99b4bc4a0d",
+        "docs/testing/results/2026-12-06-code-style-acceptance.md": "eeaed1bd10bcc0d270ea67a4780c19ece531f17c611784794b9413f7cb7b83ff",
         "docs/testing/results/2026-12-06-code-style-stabilization.md": "ab0820ac42dff3b831f342a5ea30860982cc53e488a8438bf9bbf70f68a29d18",
         "docs/testing/results/2026-12-06-gateway-recovery.md": "45953cd49d185a8056711d7997b5d0c3dfa48919e0a2de657c4fbe75b43b58c7",
-        "docs/testing/results/2026-12-06-player-profiles.md": "8d672c952f1c4891a1885085450a90e8e6ab23fbfba3cf89449c98300e88e967",
-        "docs/testing/results/2026-12-06-player-profiling-acceptance.md": "241c8d6c145b8f55c904512f87e4d0b662356ffa230d5eb676817bf392d859c1",
-        "docs/testing/results/2026-12-06-playlist-probe-acceptance.md": "21bbe59e0597d1e01875a05d2e9251d0288390e6279370017bfaceb9e25dab09",
-        "docs/testing/results/2026-12-06-playlist-probe-windows.md": "786c60d2f3e07b18ca454228d79121ae1c1d4d33a11f0907b46b7b9e24765d48",
+        "docs/testing/results/2026-12-06-player-profiles.md": "06ff15e81ed8d731a4c7746e138f71b71e99fa93f354196156c357e35eab59b9",
+        "docs/testing/results/2026-12-06-player-profiling-acceptance.md": "5341aedd4e2b3fde3178e41de97ab152c39496acd0a735be3e5042d496b52e07",
+        "docs/testing/results/2026-12-06-playlist-probe-acceptance.md": "634ca921e75b80d6522ab4978aaa10d9759169ed73214a6faa43189dd2965946",
+        "docs/testing/results/2026-12-06-playlist-probe-windows.md": "88198f8b74d9ffc627e5aa4bd4ecc513ec617be4f25611c2a9236db9ec48770f",
         "docs/testing/results/2026-12-06-playlist-source-probe.md": "10262740975f8934f39464cea6411b1702be6dcc735b70560fbac0aa52f39547",
         "docs/testing/results/2026-12-06-recording-metadata-assessment.md": "22c07c620b8ff2d90603c44ae0d75d84cfed20428ccc7dfc9090c57fd3c24f79",
-        "docs/testing/results/2026-12-06-recording-metadata-live-review.md": "ee8259246a9b004bf50616c2cce6b4ccca334e0ca06c398ad89907105d30b153",
-        "docs/testing/results/2026-12-06-startup-diagnostics-acceptance.md": "7f47c881760cea8c41a9e53ff7cad859150f09a86f71c9a2d0526e28d33f0244",
-        "docs/testing/results/2026-12-06-startup-diagnostics.md": "2911c8854b4e5372aa812dd8603f98e871e520e2905f65e40d623db3ea399df8",
-        "docs/testing/results/2026-12-07-atomic-playlist-import-acceptance.md": "d25c252c720f3b17a9f9f50d3cfdc07ba872ec550700ed91371261dc3d763cb5",
+        "docs/testing/results/2026-12-06-recording-metadata-live-review.md": "0f74f31287e6fd373547e616dc15d1b897569185cd5cbcf1b1fe0fdb756fd20e",
+        "docs/testing/results/2026-12-06-startup-diagnostics-acceptance.md": "81ba196efbff9eb745911f5fa5dd77d3850570a93674a6785a81d6c3886cd5fd",
+        "docs/testing/results/2026-12-06-startup-diagnostics.md": "b4728cf567a4e00df0aaf7117f288d5916824b3b0ec19be7df0e68ae1a344606",
+        "docs/testing/results/2026-12-07-atomic-playlist-import-acceptance.md": "d1af1ed36ed43796d1f04c173cacdd6cf136fd10ef03341d332cddb347c01ce0",
         "docs/testing/results/2026-12-07-atomic-playlist-import.md": "2f356f7d123e856c427e903cc23b88cfeca51840b62f0f109ddb2d584fcd6cfa",
-        "docs/testing/results/2026-12-07-player-workspace-acceptance.md": "429a96d8ebdea173d8e8878fed36075938443c6f016698fd1fd5bfb74c8ae2cb",
-        "docs/testing/results/2026-12-07-playlist-audio-acceptance.md": "a2ac1ad20d540cab5c51844cdf246647ec396da2c18b8d479e816339d42eecbe",
+        "docs/testing/results/2026-12-07-player-workspace-acceptance.md": "20a3152f80028f1a631d38e8d09e28470347fb57019b82136dabe68476a800a2",
+        "docs/testing/results/2026-12-07-playlist-audio-acceptance.md": "718b40b25cb883ca9e79924a33fdf766f7b024339972730e9fbee324aacc7a40",
         "docs/testing/results/2026-12-07-playlist-audio-pilot.md": "a7b81650d774dc1c8044850aa270ca6fc2fc673331655babfbd2795f545d1b7b",
-        "docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md": "9e413f670747a8d03f8909f00e9714ec7cd3501f318dfdb01305e600abc4f297",
-        "docs/testing/results/2026-12-07-playlist-initial-start.md": "087f180127b9be7dbadc7029ac1253619922b831b0f9d74e0363e1802325c388",
-        "docs/testing/results/2026-12-07-playlist-pagination-acceptance.md": "532cd563c6afb1ccfd35065c74e0f82f7963c6ea002f4ee4bab0f68acf60b333",
-        "docs/testing/results/2026-12-07-playlist-pagination.md": "b09d7a5d9033dbf92c3d357b99df6fd34380c5433b255dde7e676913def0d14d",
-        "docs/testing/results/2026-12-07-queue-capacity-150-acceptance.md": "14213bf81d3b0d8f2f943d619bfc3ba9732b549c72a9d4819478ea9c5154260a",
+        "docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md": "43aff880262027a8384e290f025605a14071ea4a3f476b06e2c068ee96718e11",
+        "docs/testing/results/2026-12-07-playlist-initial-start.md": "4048fd1721f2ec6dc3707958dd3c3cfd0cb22b3c851fad56af54dc0903e97866",
+        "docs/testing/results/2026-12-07-playlist-pagination-acceptance.md": "a4a96666d5a60e126ade0566e503afe226d6c902340e8729701e514be2035bfa",
+        "docs/testing/results/2026-12-07-playlist-pagination.md": "acf226141828adff4882e60ec55d24f0ee4024a326f9b31f838e12738c311e09",
+        "docs/testing/results/2026-12-07-queue-capacity-150-acceptance.md": "f4770295743ad003d2ca6f559cb9f0ca75116c6c4e09318f08267a4969b9405f",
         "docs/testing/results/2026-12-07-queue-capacity-150.md": "59b37a946d9ca0be6ed3d0376c4ed3dfe519020d44553bbdbb73c6b59986b00f",
-        "docs/testing/results/2026-12-07-stable-player-workspace.md": "0677c72321fbd69896003b286b9640cb72480048a494f1059ab83b89bcbd4623",
+        "docs/testing/results/2026-12-07-stable-player-workspace.md": "045e851ff2866542ce4924893814a5770b41b1bdf5b03610cbdee8ae3eb0cc59",
         "docs/testing/results/2026-12-07-tooltips-and-guild-icons.md": "25e0f4a44dff694cdfd4d8b02a322241f0d5b8a6c232e7fb1f43f5fe2de55ad9",
-        "docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md": "d239712a00f59e3cb1e6ab9ac84a31b007bcae81adbbf3dabad9797dbb13c4a7",
-        "docs/testing/results/2026-12-07-web-playlist-preview.md": "caea9afa7292eb894d7d5ec7cd6c224fafc2cdaf84ec90d3e6735a3897cc66af",
-        "docs/testing/results/2026-12-07-youtube-probe-arguments.md": "35f5331c2212c0378f3f3baf35d8a91f1f599f117f3df20dd7d75d16d50c9df2",
-        "docs/testing/results/2026-12-07-youtube-source-and-player.md": "c56e140a9d62bd6012486309e0e2918b94854a14d9f2317ce4a03417d0bf11db",
-        "docs/testing/results/2026-12-07-youtube-source-live-acceptance.md": "b53c70dfc4878ba15c5ad4e814392915013f190d1d845004a4056d1a4e28bec8",
+        "docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md": "efbbc9b2605e3dcd9ecd2fca24cb54f27f9fb439164f0da7a62cb744d0a85317",
+        "docs/testing/results/2026-12-07-web-playlist-preview.md": "c8827bff62eb69bb4bf32ad30d900876916592a9e3faeae492c90b118a1c5ce1",
+        "docs/testing/results/2026-12-07-youtube-probe-arguments.md": "db33618c65786d976103ffadf5f24d783429e76ad527a39e662f3860e7b46434",
+        "docs/testing/results/2026-12-07-youtube-source-and-player.md": "3bf5d3a24d925c4d3ac3ab2f3cc1cb0a2be93b03727e3539561a5e93f30dbbaa",
+        "docs/testing/results/2026-12-07-youtube-source-live-acceptance.md": "79e13ac3e46a9ff8f1d3725cc8f569629794a1722714a5f224cdeda889b93e2c",
         "docs/testing/results/2026-12-08-youtube-http-continuity.md": "464d9a64ded78dbda07d40794fd2fb5d87e69b95df36d532709c97eb3a2d157e",
         "docs/testing/results/2026-12-08-youtube-idle-backpressure.md": "7e1f568f5124f94375d1e6527c3a8fdfd37fce247ef9c31c7fcdc6b8889f8d50",
         "docs/testing/results/2026-12-08-youtube-pause-exit-diagnostics.md": "4044fc566ee5627affccca8f7a48a3dc97e9a2349640055d7c970456db04c629",
         "docs/testing/results/2026-12-08-youtube-web-playback.md": "4e9c6c158dd06797205bfaf06a4bc05eec9fc0f70e33a0f5d26d60d18dee157c",
-        "docs/testing/results/2026-12-12-youtube-http-range-recovery.md": "ec4f357b9060238c0c4c218ed95b5f66d9a3eb4ecdd5abdce867898dd428ac33",
-        "docs/testing/results/2026-12-12-youtube-recovery-acceptance.md": "7d4e31ddd7631663eb35d635dc148870c323ebffd1abdec3671542dfa8369ac4"
-    }
+        "docs/testing/results/2026-12-12-youtube-http-range-recovery.md": "2b6da44a87278cac7595f9060cedc76c82d8aa73b3e910cdee2b2813a5b3ba7a",
+        "docs/testing/results/2026-12-12-youtube-recovery-acceptance.md": "768a2ab6d49c0ff014093d7fd5041133ea8ad039f8c7c9a8a4d5b64308e38501"
+    },
+    "editorialRevisions": [
+        {
+            "date": "2026-12-13",
+            "kind": "editorial",
+            "scope": "Безличное изложение технических результатов и описание изменений через итерации",
+            "decision": "docs/decisions/records/ADR-0033-evidence-focused-documentation.md",
+            "files": {
+                "docs/decisions/records/ADR-0002-core-application-boundaries.md": {
+                    "previousSha256": "6ae15d8ac4ba9f4f9d6160a6d7df203f6ab216d1eee4368252f161e80ac8f73a",
+                    "sha256": "b013ae3297d4bcb735eb8e940c0927af4bba835f3da82df59235a4e6d649dfee"
+                },
+                "docs/decisions/records/ADR-0004-audius-source-pilot.md": {
+                    "previousSha256": "831f422319b6c627e57e72ed013cc7aef92d4f13481a9fa5baa6f1db18a47989",
+                    "sha256": "e1c9c70a64a98521ecdab5f7d4007c1333dfcf51516e7e86325e9d6eefcc8fb2"
+                },
+                "docs/decisions/records/ADR-0005-music-permission-lifecycle.md": {
+                    "previousSha256": "25a0e5fd050ce469f5e06cbfccd721f9ac8c2986784a2176dc4cda7176209dce",
+                    "sha256": "3972445879dfcb7512a1425f3815a30a396f75e79429f4277221e2d26fb84466"
+                },
+                "docs/decisions/records/ADR-0006-web-control-and-bot-runtime.md": {
+                    "previousSha256": "4ca808d105b21a202d3b95ab8c46022ec69146f2efc7d83fce5c5a981942beec",
+                    "sha256": "adcd98c232f4c35bd6d8646f12c1327aabbb6b4fb2b5b6d8f0bc195474154c0f"
+                },
+                "docs/decisions/records/ADR-0009-player-views-queue-and-mini-window.md": {
+                    "previousSha256": "ca260d37897e6cdaeac2e30d755129977e0f453624d133f555a367019531c25c",
+                    "sha256": "d8d14d8d5a03fab3d346d5dfc54b924b5f0d53aeb0e50f43a31f3316a4e374ca"
+                },
+                "docs/decisions/records/ADR-0010-pause-and-server-position.md": {
+                    "previousSha256": "08cc9f279e55f604a08bc330914f5c78ec64ea7975e72b5bc7abd3c6dfa468d7",
+                    "sha256": "8a622dd6d2d9c56d71b4217e2b6bff5ae9b50abc9e3c0859985a9b6f2f550526"
+                },
+                "docs/decisions/records/ADR-0027-youtube-source-pilot-and-player-workspace.md": {
+                    "previousSha256": "30eda8fcfd111b96f7760ce5a9d1ef296e95068c6f64f73e583de49d94dd6971",
+                    "sha256": "efbc04f46297f484d7d067a9fd364e313fe525dfefd37bf8b00704db2f0cb503"
+                },
+                "docs/testing/results/2026-12-02-audius-live-smoke.md": {
+                    "previousSha256": "52ec0ec5ebcbdb7f3aa9d6c26b68a46f505bf358adb01074fe516f739a87654f",
+                    "sha256": "916e036c6c86fb051c8e1a5a71806cffa0eae4d2c43be148d6851cfc61bf0004"
+                },
+                "docs/testing/results/2026-12-02-audius-source-preflight.md": {
+                    "previousSha256": "0e553db98972084a593bb40328958d5e83e520212ccb5263dc92b696a478bf7e",
+                    "sha256": "c6502ce00de34f4649ab7dff95cf8aa150c4537e5abbe68d8be989e9b7fb7c0e"
+                },
+                "docs/testing/results/2026-12-02-discord-voice-smoke.md": {
+                    "previousSha256": "8a1c16a8f853870074da8440321ae34c7a43f5de316d796a2acaa678b953bde0",
+                    "sha256": "25681c0420c37ead264de1b89bb3e719b1a067c1f35a47fba8d23c44f34e4803"
+                },
+                "docs/testing/results/2026-12-02-web-architecture-smoke.md": {
+                    "previousSha256": "842797befa37a2b7cc083239622f526402fa644e20cc60c14a7d6d6812381108",
+                    "sha256": "a9bbafd69dc1b680d875af972b63597110824d6c61c84ce703aefd31232d3176"
+                },
+                "docs/testing/results/2026-12-03-discord-oauth-acceptance.md": {
+                    "previousSha256": "5c065d036e96ff3a891727be54bd8896f09c098cd3d7277b46faa0a5e5102f16",
+                    "sha256": "1d58a93dadb1bc44fb525719ef8167f4cd6f3567f3644824eccab889203972fe"
+                },
+                "docs/testing/results/2026-12-03-discord-oauth.md": {
+                    "previousSha256": "cc194514fe4bcabf6f7a2cfdc0b3aafc267be8f3e44bb341c4ad3c78e965a56e",
+                    "sha256": "e58fb75cdf81f3cca94541199ace3afc54ba4a5a0c379c6b925007b114e2b0db"
+                },
+                "docs/testing/results/2026-12-03-ffmpeg-verification-timeout.md": {
+                    "previousSha256": "d5e3baf49de1e4bed75db632dd45f32a67d269939529c7b3026faca204864cc1",
+                    "sha256": "ec30f3cd33e98eec077d00bd1327115dd1b336b9da512fb08b119f4fb18417b9"
+                },
+                "docs/testing/results/2026-12-03-persistent-runtime-acceptance.md": {
+                    "previousSha256": "09a23e2e4350f11b52c1ff8d970035a5d3b3c04c073138a258eb0795cfced854",
+                    "sha256": "4389ee19de83483965ad2659b179ebdfd9b5c170960cdc4e854ce4da09d57276"
+                },
+                "docs/testing/results/2026-12-03-persistent-runtime.md": {
+                    "previousSha256": "7714db7fbd3338fe9c969ecc771b1b2c77ec91d818bf23ea620c992daca36d2f",
+                    "sha256": "c429d66e6a53589339fae6808e0153e89f76852abe345e0ac18f7a7091619033"
+                },
+                "docs/testing/results/2026-12-03-player-design.md": {
+                    "previousSha256": "cbd6261c8984e04f61d90bafc201db7f0ab5257f0fa131a0fca2c51ae47ea2ac",
+                    "sha256": "b64e8aacc994b027a19ea57c17ff9dd960748520a20bd323837347c1225c1371"
+                },
+                "docs/testing/results/2026-12-03-player-pause.md": {
+                    "previousSha256": "f2a4db88799f2b111f984535948af3b032b7ca5cccbd4229753f5dbb5494b7d7",
+                    "sha256": "06e2bd4d7f73404a6394b68ffd945f32e6231ecfaaefb6e6be58753a726706bf"
+                },
+                "docs/testing/results/2026-12-03-web-architecture-acceptance.md": {
+                    "previousSha256": "e6ee212bd96744838f3c3fea949654e4dfd4184e6ba820cba719d5d61f3374e5",
+                    "sha256": "9e00aa6342615a221338f090f9bfac0242fb93d47c2bf87f3c32dd2eadc0be7e"
+                },
+                "docs/testing/results/2026-12-03-web-playback-acceptance.md": {
+                    "previousSha256": "3add950c312f0b1a807f1e793f94671a3d974e3df6bd2607e82330f18278da11",
+                    "sha256": "a28a7a7cd6e9c13dfc92be256a9c30580166d738eeb1d944801ca743a0087405"
+                },
+                "docs/testing/results/2026-12-03-web-playback.md": {
+                    "previousSha256": "eb3c061315da4f830c8a0dd20ee60163a4d9ece5bac25093a221917758e2f78e",
+                    "sha256": "5939ee0a17bfe22bd4c6ea742085c4aac0c8ab1f6b2f2681c3ab4b560e94f88d"
+                },
+                "docs/testing/results/2026-12-04-access-refresh-recovery.md": {
+                    "previousSha256": "732b58344447715b80a6a4a9883afa71a35c14a548343c44dd4e7b351b12deda",
+                    "sha256": "5565f118ecdf741f981dcd964720ae7570bc957ccd1b994a69f6530b2358d9a2"
+                },
+                "docs/testing/results/2026-12-04-audio-analysis-acceptance.md": {
+                    "previousSha256": "5101e9f35f77d3170acdb5f88dfd11b0b5f8805f6462ae6279ce21293f903d36",
+                    "sha256": "be708628765aeaa3fa2ae7d9624f51d30759d72dd2716c9ea728094ee6410705"
+                },
+                "docs/testing/results/2026-12-04-ffmpeg-pipeline-timeout.md": {
+                    "previousSha256": "d5e6d9458b3db7f2ffde4dcf8cc7bc15e528e582a7ea6291b95f6aa3de7e9d80",
+                    "sha256": "25e94c2608087acb472c77e8b332337c9001aab6406c1c15c03dd2c57751a15f"
+                },
+                "docs/testing/results/2026-12-04-focus-session-recheck.md": {
+                    "previousSha256": "cf9a8e0c5bf371536a217bc2f099e1528aabb803283d0e7a12ae9ca73a55afb1",
+                    "sha256": "eda70b023ca7d24cd6810a81b2f5f766331138c23f92ae2f1747470100d13864"
+                },
+                "docs/testing/results/2026-12-04-playback-queue-design.md": {
+                    "previousSha256": "f0afcc51808035c4184f42e4ad89d5f465beb154f4d68a71b0ebabe42e913796",
+                    "sha256": "072b261e0eeb2bf552b9595443787afae2419fdeb3e1ae8ac8537ef0cdf50c43"
+                },
+                "docs/testing/results/2026-12-04-player-pause-acceptance.md": {
+                    "previousSha256": "e050aaf34df1e0d56f8ac570f3df488ee3fc0bf3f4b72bd20ad2f7b6efe4865d",
+                    "sha256": "64d0d083121a8bd0d85a46285aafddc85c52bf44ddb399aab9a6f39de475402f"
+                },
+                "docs/testing/results/2026-12-04-queue-architecture-acceptance.md": {
+                    "previousSha256": "b66c95dbbefa2a3464cfb4b37949013e64bbd49f8534dd9c2a59727becf623d7",
+                    "sha256": "54bf3b6de75ab8182d8c9c4a005d02fbddabf03d15bdc7c6fd71f12b9010bedf"
+                },
+                "docs/testing/results/2026-12-04-queue-architecture.md": {
+                    "previousSha256": "fd8812de918b5aec2bd2a6129438c825823783cd2f75166d29aa49a5d0b2d6e1",
+                    "sha256": "7ec271c2f9c0d431f0ed5d30a76d323742c78551c32c8d408c4206b894ce560b"
+                },
+                "docs/testing/results/2026-12-04-visualization-design.md": {
+                    "previousSha256": "290ea71a365995c29a0e9e555228ae1a13234a2211e294dc49c8b828fcd49533",
+                    "sha256": "502876f6e90eeb41dfb5bca5183d11282db3d60a1a88a5d8c9ca8c402ec1e7dc"
+                },
+                "docs/testing/results/2026-12-04-web-queue-precommit-review.md": {
+                    "previousSha256": "2c0a46e53dfdaaa6ef223e3235f738521613aaf8a88f076db72f90e0648c8a58",
+                    "sha256": "92c8e5e3ad3e670654149545c1f8fae52f8b2b626eda89cda0d8dd32aa2c673d"
+                },
+                "docs/testing/results/2026-12-04-web-queue.md": {
+                    "previousSha256": "959f501d195db396850a14b0599931d25266f78b2619498590a3a0170bc21d7d",
+                    "sha256": "77b325c8748a62f19346cb1fd095216dfcd652a56f36d614a34a79682558430b"
+                },
+                "docs/testing/results/2026-12-05-audio-analysis-test-stability.md": {
+                    "previousSha256": "6477df1dc82e5206968a1cefcd8ee9fe012b07cba02e3c134d3c9e3c67d96a85",
+                    "sha256": "f2503ae647943670c44dd9a70e29564a6cef35fda32a7d8d25eef4290b2e9c3f"
+                },
+                "docs/testing/results/2026-12-05-manual-navigation-acceptance.md": {
+                    "previousSha256": "d99a61033a6d51cbe2de14583c227e43d623db9a80b021c56360a4121ac2ca45",
+                    "sha256": "82acd7f706be8dec0e8bf18ca9653fa4177af7490d9407dc8e7e3114bb2cf93e"
+                },
+                "docs/testing/results/2026-12-05-manual-navigation-playback.md": {
+                    "previousSha256": "6bed3ed01c2e77b4947aba77105992029ea1bbd5e994c51636b3f141a751e98d",
+                    "sha256": "39b7f7b906dd183edfe264f5304c35f6780e9b2b6acc59bd0ed2f53c2742772f"
+                },
+                "docs/testing/results/2026-12-05-queue-command-continuity-acceptance.md": {
+                    "previousSha256": "e2824f6b359bba0e36d734ddd4c8191abb37a4f15d72fee2d52e142c7fc562c1",
+                    "sha256": "af185a73ce40db0295e0890079cb14d79e12923539b986ac9ea7934f0c3cee28"
+                },
+                "docs/testing/results/2026-12-05-queue-command-continuity.md": {
+                    "previousSha256": "551d2a4604628f00463d4433f5654827e06e353e5005e59773a7672f15ba7ae3",
+                    "sha256": "0970426eee42bcd2f517b308e99af2749ef28123757ec7e542dd98fa2c55b8d2"
+                },
+                "docs/testing/results/2026-12-05-tunnel-refinement.md": {
+                    "previousSha256": "97fc4a00fd47b68e893274eeda7753078b673288dd014736a4e45e3fbb465ddc",
+                    "sha256": "c7fbcace5e40b52aedb5388615e399d5a2131e761eafcf5e105f61c266a24c04"
+                },
+                "docs/testing/results/2026-12-05-visualization-sse-acceptance.md": {
+                    "previousSha256": "89db58c7f8804ca19003bd3c103906d5e9ec37b6bd933de4009a4fc16203d192",
+                    "sha256": "87701bebbc43b0a6d836a426a711cdd94db7147df7cd2a448a817b0ab84c46e2"
+                },
+                "docs/testing/results/2026-12-05-visualization-subscription-test.md": {
+                    "previousSha256": "737703a4a7750025f7ed89fb9266d1ef26a777189dedacde8ba6f9104ac38b00",
+                    "sha256": "18d1ffb61a56ad8992c1ebabc5e86d11aa4e83436f2aa272a3956dc4d5e21b29"
+                },
+                "docs/testing/results/2026-12-05-visualization-ui-acceptance.md": {
+                    "previousSha256": "d18750aa7b1be297f957ec11c6d093e6833d685285bb1b6ae09a60109fb8fc29",
+                    "sha256": "cc0674ef19eee08a49f8e0b847831baac65e447a1158524019a9350a2e292100"
+                },
+                "docs/testing/results/2026-12-06-code-style-acceptance.md": {
+                    "previousSha256": "d83d207a408887e103842276e4ab17fd7b17bf22a475a631690a8d99b4bc4a0d",
+                    "sha256": "eeaed1bd10bcc0d270ea67a4780c19ece531f17c611784794b9413f7cb7b83ff"
+                },
+                "docs/testing/results/2026-12-06-player-profiles.md": {
+                    "previousSha256": "8d672c952f1c4891a1885085450a90e8e6ab23fbfba3cf89449c98300e88e967",
+                    "sha256": "06ff15e81ed8d731a4c7746e138f71b71e99fa93f354196156c357e35eab59b9"
+                },
+                "docs/testing/results/2026-12-06-player-profiling-acceptance.md": {
+                    "previousSha256": "241c8d6c145b8f55c904512f87e4d0b662356ffa230d5eb676817bf392d859c1",
+                    "sha256": "5341aedd4e2b3fde3178e41de97ab152c39496acd0a735be3e5042d496b52e07"
+                },
+                "docs/testing/results/2026-12-06-playlist-probe-acceptance.md": {
+                    "previousSha256": "21bbe59e0597d1e01875a05d2e9251d0288390e6279370017bfaceb9e25dab09",
+                    "sha256": "634ca921e75b80d6522ab4978aaa10d9759169ed73214a6faa43189dd2965946"
+                },
+                "docs/testing/results/2026-12-06-playlist-probe-windows.md": {
+                    "previousSha256": "786c60d2f3e07b18ca454228d79121ae1c1d4d33a11f0907b46b7b9e24765d48",
+                    "sha256": "88198f8b74d9ffc627e5aa4bd4ecc513ec617be4f25611c2a9236db9ec48770f"
+                },
+                "docs/testing/results/2026-12-06-recording-metadata-live-review.md": {
+                    "previousSha256": "ee8259246a9b004bf50616c2cce6b4ccca334e0ca06c398ad89907105d30b153",
+                    "sha256": "0f74f31287e6fd373547e616dc15d1b897569185cd5cbcf1b1fe0fdb756fd20e"
+                },
+                "docs/testing/results/2026-12-06-startup-diagnostics-acceptance.md": {
+                    "previousSha256": "7f47c881760cea8c41a9e53ff7cad859150f09a86f71c9a2d0526e28d33f0244",
+                    "sha256": "81ba196efbff9eb745911f5fa5dd77d3850570a93674a6785a81d6c3886cd5fd"
+                },
+                "docs/testing/results/2026-12-06-startup-diagnostics.md": {
+                    "previousSha256": "2911c8854b4e5372aa812dd8603f98e871e520e2905f65e40d623db3ea399df8",
+                    "sha256": "b4728cf567a4e00df0aaf7117f288d5916824b3b0ec19be7df0e68ae1a344606"
+                },
+                "docs/testing/results/2026-12-07-atomic-playlist-import-acceptance.md": {
+                    "previousSha256": "d25c252c720f3b17a9f9f50d3cfdc07ba872ec550700ed91371261dc3d763cb5",
+                    "sha256": "d1af1ed36ed43796d1f04c173cacdd6cf136fd10ef03341d332cddb347c01ce0"
+                },
+                "docs/testing/results/2026-12-07-player-workspace-acceptance.md": {
+                    "previousSha256": "429a96d8ebdea173d8e8878fed36075938443c6f016698fd1fd5bfb74c8ae2cb",
+                    "sha256": "20a3152f80028f1a631d38e8d09e28470347fb57019b82136dabe68476a800a2"
+                },
+                "docs/testing/results/2026-12-07-playlist-audio-acceptance.md": {
+                    "previousSha256": "a2ac1ad20d540cab5c51844cdf246647ec396da2c18b8d479e816339d42eecbe",
+                    "sha256": "718b40b25cb883ca9e79924a33fdf766f7b024339972730e9fbee324aacc7a40"
+                },
+                "docs/testing/results/2026-12-07-playlist-initial-start-acceptance.md": {
+                    "previousSha256": "9e413f670747a8d03f8909f00e9714ec7cd3501f318dfdb01305e600abc4f297",
+                    "sha256": "43aff880262027a8384e290f025605a14071ea4a3f476b06e2c068ee96718e11"
+                },
+                "docs/testing/results/2026-12-07-playlist-initial-start.md": {
+                    "previousSha256": "087f180127b9be7dbadc7029ac1253619922b831b0f9d74e0363e1802325c388",
+                    "sha256": "4048fd1721f2ec6dc3707958dd3c3cfd0cb22b3c851fad56af54dc0903e97866"
+                },
+                "docs/testing/results/2026-12-07-playlist-pagination-acceptance.md": {
+                    "previousSha256": "532cd563c6afb1ccfd35065c74e0f82f7963c6ea002f4ee4bab0f68acf60b333",
+                    "sha256": "a4a96666d5a60e126ade0566e503afe226d6c902340e8729701e514be2035bfa"
+                },
+                "docs/testing/results/2026-12-07-playlist-pagination.md": {
+                    "previousSha256": "b09d7a5d9033dbf92c3d357b99df6fd34380c5433b255dde7e676913def0d14d",
+                    "sha256": "acf226141828adff4882e60ec55d24f0ee4024a326f9b31f838e12738c311e09"
+                },
+                "docs/testing/results/2026-12-07-queue-capacity-150-acceptance.md": {
+                    "previousSha256": "14213bf81d3b0d8f2f943d619bfc3ba9732b549c72a9d4819478ea9c5154260a",
+                    "sha256": "f4770295743ad003d2ca6f559cb9f0ca75116c6c4e09318f08267a4969b9405f"
+                },
+                "docs/testing/results/2026-12-07-stable-player-workspace.md": {
+                    "previousSha256": "0677c72321fbd69896003b286b9640cb72480048a494f1059ab83b89bcbd4623",
+                    "sha256": "045e851ff2866542ce4924893814a5770b41b1bdf5b03610cbdee8ae3eb0cc59"
+                },
+                "docs/testing/results/2026-12-07-web-playlist-preview-acceptance.md": {
+                    "previousSha256": "d239712a00f59e3cb1e6ab9ac84a31b007bcae81adbbf3dabad9797dbb13c4a7",
+                    "sha256": "efbbc9b2605e3dcd9ecd2fca24cb54f27f9fb439164f0da7a62cb744d0a85317"
+                },
+                "docs/testing/results/2026-12-07-web-playlist-preview.md": {
+                    "previousSha256": "caea9afa7292eb894d7d5ec7cd6c224fafc2cdaf84ec90d3e6735a3897cc66af",
+                    "sha256": "c8827bff62eb69bb4bf32ad30d900876916592a9e3faeae492c90b118a1c5ce1"
+                },
+                "docs/testing/results/2026-12-07-youtube-probe-arguments.md": {
+                    "previousSha256": "35f5331c2212c0378f3f3baf35d8a91f1f599f117f3df20dd7d75d16d50c9df2",
+                    "sha256": "db33618c65786d976103ffadf5f24d783429e76ad527a39e662f3860e7b46434"
+                },
+                "docs/testing/results/2026-12-07-youtube-source-and-player.md": {
+                    "previousSha256": "c56e140a9d62bd6012486309e0e2918b94854a14d9f2317ce4a03417d0bf11db",
+                    "sha256": "3bf5d3a24d925c4d3ac3ab2f3cc1cb0a2be93b03727e3539561a5e93f30dbbaa"
+                },
+                "docs/testing/results/2026-12-07-youtube-source-live-acceptance.md": {
+                    "previousSha256": "b53c70dfc4878ba15c5ad4e814392915013f190d1d845004a4056d1a4e28bec8",
+                    "sha256": "79e13ac3e46a9ff8f1d3725cc8f569629794a1722714a5f224cdeda889b93e2c"
+                },
+                "docs/testing/results/2026-12-12-youtube-http-range-recovery.md": {
+                    "previousSha256": "ec4f357b9060238c0c4c218ed95b5f66d9a3eb4ecdd5abdce867898dd428ac33",
+                    "sha256": "2b6da44a87278cac7595f9060cedc76c82d8aa73b3e910cdee2b2813a5b3ba7a"
+                },
+                "docs/testing/results/2026-12-12-youtube-recovery-acceptance.md": {
+                    "previousSha256": "7d4e31ddd7631663eb35d635dc148870c323ebffd1abdec3671542dfa8369ac4",
+                    "sha256": "768a2ab6d49c0ff014093d7fd5041133ea8ad039f8c7c9a8a4d5b64308e38501"
+                }
+            }
+        }
+    ]
 }

@@ -94,8 +94,8 @@
 
 - Initial project README and a summary of planned capabilities.
 
-- Development workflow covering collaboration, patches, architecture decisions,
-  documentation, testing, and commits.
+- Development workflow covering collaboration, iterations, architecture
+  decisions, documentation, testing, and commits.
 
 - Initial roadmap separating the current foundation work, integration research,
   and deferred features.

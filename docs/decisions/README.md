@@ -126,3 +126,8 @@
 
 [navigation]: ../README.md
 [adr-0032]: records/ADR-0032-documentation-style-and-navigation.md
+
+- **Номер:** ADR-0033 **Решение:** [Изложение технических результатов и
+  редакционная история][adr-0033]
+
+[adr-0033]: records/ADR-0033-evidence-focused-documentation.md
