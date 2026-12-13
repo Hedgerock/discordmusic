@@ -25,6 +25,7 @@ import type { FeatureReading } from "@discordmusic/adapters/audio/audio-features
 export function createWebPlayback(
     track = sessionTrack,
     settings: {
+        guildIds?: readonly string[];
         commandCapacity?: number;
         now?: () => number;
         visualization?: (
@@ -49,7 +50,7 @@ export function createWebPlayback(
     };
     const sessions = new QueueSessions({
         ...settings,
-        guildIds: [sessionRequest.guildId],
+        guildIds: settings.guildIds ?? [sessionRequest.guildId],
         tracks: [track],
         isReady: () => controls.ready,
         createRuntime: (queue, parent, changed) => {

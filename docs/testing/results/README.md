@@ -16,6 +16,9 @@
 
 - [Редакционная нормализация технической документации][editorial-review]
 
+- [Отказ метаданных при переходе между записями YouTube][metadata-review]
+
+[metadata-review]: 2026-12-13-youtube-metadata-incident.md
 [entry-1]: 2026-12-12-documentation-style.md
 [entry-2]: archive/2026-12-02-to-2026-12-04.md
 [entry-3]: archive/2026-12-04-to-2026-12-06.md
@@ -25,3 +28,7 @@
 [readme-review]: 2026-12-12-readme-entrypoint.md
 [mit-license]: 2026-12-12-mit-license.md
 [editorial-review]: 2026-12-13-neutral-documentation.md
+
+- [Общая очередь: участники и добавление по ссылке][shared-room]
+
+[shared-room]: 2026-12-13-shared-room-implementation.md

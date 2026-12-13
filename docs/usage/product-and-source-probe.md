@@ -75,6 +75,18 @@ pointer-transparent keyboard-accessible tooltips, and the profile shows a
 fixed-size avatar with an initials fallback. The import header separates **Track
 / Playlist / Radio**.
 
+The **Add immediately** option is enabled when the panel opens. Search adds a
+track to the queue or starts it in the selected room if playback is idle. For
+playlists and radio, the available entries that fit are appended in order;
+capacity exclusions are listed separately. Ordinary playlists read up to 150
+positions, and radio reads up to 25. Incomplete previews remain explicit.
+Disable the option to preview and select entries manually.
+
+Each occurrence shows the adding participant's nickname and retains the Discord
+account ID in its details. Both pages receive the same attribution, including
+queue history. See the [shared-room procedure][shared-room] (Russian) for live
+acceptance with two accounts.
+
 Track mode uses the selected video even from a radio URL; Radio mode freezes up
 to 25 entries. Ordinary playlists retain explicit 50/100/150 windows. The pinned
 YouTube adapter feeds the existing queue and shared voice connection; source
@@ -197,3 +209,4 @@ approved mapping; new audio sources and Spotify remain pending.
 [doc-29]: ../testing/results/2026-12-06-recording-metadata-live-review.md
 [navigation]: ../../README.md
 [youtube-music]: ../roadmap/youtube-music.md
+[shared-room]: ../testing/shared-room-testing.md

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Events } from "discord.js";
 import type { Client, Guild } from "discord.js";
 
+import { checkYoutubePreviewTrack } from "@discordmusic/adapters/youtube/check-preview-track.js";
 import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
 import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
 import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
@@ -115,14 +116,17 @@ export async function startMusicBackend(
 
         youtube = {
             extractor,
-            library: new YoutubeLibrary((url, mode, signal, limit) =>
-                extractor.preview(
-                    url,
-                    mode,
-                    signal,
-                    limit,
-                    config.youtubeApiKey,
-                ),
+            library: new YoutubeLibrary(
+                (url, mode, signal, limit) =>
+                    extractor.preview(
+                        url,
+                        mode,
+                        signal,
+                        limit,
+                        config.youtubeApiKey,
+                    ),
+                Date.now,
+                checkYoutubePreviewTrack(extractor),
             ),
         };
     }
@@ -195,10 +199,11 @@ export async function startMusicBackend(
                     analysis,
                     ...(youtube
                         ? {
-                              createSource: (track) =>
+                              createSource: (track, trace) =>
                                   new YoutubeMusicSource(
                                       youtube.extractor,
                                       track,
+                                      trace,
                                   ),
                           }
                         : {}),

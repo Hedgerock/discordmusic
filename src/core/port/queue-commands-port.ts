@@ -1,5 +1,6 @@
 import type {
     PlaybackSession,
+    QueueContributor,
     SessionActor,
     SessionRejection,
     SessionTrack,
@@ -27,6 +28,7 @@ export type QueueAction =
 export type QueueCommandRequest = SessionActor &
     QueueAction & {
         readonly sessionId: string;
+        readonly addedBy?: QueueContributor;
         readonly requestId: string;
         readonly expectedQueueVersion: number;
     };

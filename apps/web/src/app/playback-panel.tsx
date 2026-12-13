@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
 import ActionButton from "@discordmusic/web/app/action-button";
@@ -668,6 +669,9 @@ export default function PlaybackPanel({
                                     <p>Исполнитель: {selected.artist}</p>
                                     <p>{selected.attribution}</p>
                                 </details>
+                                <QueueContributor
+                                    contributor={snapshot?.currentAddedBy}
+                                />
                             </>
                         )}
                         {catalogFailed && (
@@ -758,7 +762,9 @@ export default function PlaybackPanel({
                                 !["playing", "paused"].includes(
                                     snapshot.state,
                                 ) ||
-                                !snapshot.history.length
+                                !snapshot.history.some(
+                                    (item) => item.outcome !== "unavailable",
+                                )
                             }
                             onClick={() => {
                                 void run("queue", { action: "previous" });

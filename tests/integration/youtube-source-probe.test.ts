@@ -126,6 +126,54 @@ describe("YouTube source probe child process boundaries", () => {
         });
     });
 
+    it.each(["whole", "split", "truncated", "other_id", "success", "usage"])(
+        "should_classify_only_complete_matching_metadata_failure_when_child_output_is_%s",
+        async (mode) => {
+            //given
+            const message =
+                "ERROR: [youtube] hIkeKUVzjdI: Video unavailable. This video is not available\n";
+            const extractor = await command(`
+                const message = ${JSON.stringify(message)};
+                ${mode === "truncated" ? 'process.stderr.write("x".repeat(4096));' : ""}
+                process.stderr.write(message.slice(0, 30));
+                setTimeout(() => {
+                    process.stderr.write(message.slice(30));
+                    process.exitCode = ${mode === "success" ? 0 : mode === "usage" ? 2 : 1};
+                }, ${mode === "split" ? 30 : 0});
+            `);
+            //when
+            const operation = captureYoutubeProbe(
+                extractor,
+                [],
+                new AbortController().signal,
+                {
+                    bytes: 4096,
+                    timeoutMs: 5000,
+                    videoId:
+                        mode === "other_id" ? "abcdefghijk" : "hIkeKUVzjdI",
+                },
+            );
+
+            //then
+            if (mode === "success") {
+                await expect(operation).resolves.toHaveLength(0);
+            } else {
+                const error = await operation.catch((cause: unknown) => cause);
+
+                expect(String(error)).toBe(
+                    "Error: " +
+                        (mode === "usage"
+                            ? "SOURCE_ARGUMENTS_FAILED"
+                            : mode === "whole" || mode === "split"
+                              ? "SOURCE_VIDEO_UNAVAILABLE"
+                              : "SOURCE_PROCESS_FAILED"),
+                );
+                expect(JSON.stringify(error)).not.toContain(
+                    "Video unavailable",
+                );
+            }
+        },
+    );
     it("should_hide_provider_stderr_when_extractor_exits_with_failure", async () => {
         //given
         const extractor = await command(

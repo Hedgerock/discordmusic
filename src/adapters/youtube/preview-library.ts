@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
+import { YoutubePreviewReview } from "@discordmusic/adapters/youtube/preview-review.js";
+import type { CheckYoutubePreviewTrack } from "@discordmusic/adapters/youtube/preview-review.js";
+
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
@@ -60,9 +63,16 @@ export function parseYoutubeSelection(
 
 export class YoutubeLibrary {
     private closed = false;
+    private verifying = 0;
     private readonly plans = new Map<
         string,
-        { owner: string; url: string; expires: number; plan: YoutubePlan }
+        {
+            owner: string;
+            url: string;
+            expires: number;
+            plan: YoutubePlan;
+            review?: YoutubePreviewReview;
+        }
     >();
     constructor(
         private readonly read: (
@@ -72,6 +82,7 @@ export class YoutubeLibrary {
             limit: number,
         ) => Promise<YoutubePlan>,
         private readonly now: () => number = Date.now,
+        private readonly check?: CheckYoutubePreviewTrack,
     ) {}
     private expire() {
         for (const [key, entry] of this.plans) {
@@ -136,16 +147,81 @@ export class YoutubeLibrary {
         }
 
         const previewId = randomUUID();
-        const preview = Object.freeze({ ...plan.preview, previewId });
+        const review =
+            this.check && mode !== "track"
+                ? new YoutubePreviewReview(plan, this.check)
+                : undefined;
+        const preview = Object.freeze({
+            ...plan.preview,
+            previewId,
+            ...(review ? { verification: review.progress() } : {}),
+        });
 
         this.plans.set(previewId, {
             owner,
             url,
             expires: this.now() + 600_000,
             plan: { preview, tracks: plan.tracks },
+            ...(review ? { review } : {}),
         });
 
         return preview;
+    }
+    async verify(
+        owner: string,
+        url: string,
+        previewId: string,
+        signal: AbortSignal,
+        assertCurrent: () => void,
+    ): Promise<PlaylistPreview> {
+        this.expire();
+        const entry = this.plans.get(previewId);
+
+        if (!entry) {
+            throw new YoutubeProbeFailure("SOURCE_PREVIEW_EXPIRED");
+        }
+
+        if (entry.owner !== owner || entry.url !== url) {
+            throw new YoutubeProbeFailure("SOURCE_PREVIEW_MISMATCH");
+        }
+
+        if (!entry.review || entry.plan.preview.verification?.complete) {
+            return entry.plan.preview;
+        }
+
+        if (this.verifying >= 2) {
+            throw new YoutubeProbeFailure("SOURCE_BUSY");
+        }
+
+        this.verifying++;
+
+        try {
+            await entry.review.step(signal, assertCurrent);
+            signal.throwIfAborted();
+            assertCurrent();
+
+            if (this.closed || this.plans.get(previewId) !== entry) {
+                throw new YoutubeProbeFailure("SOURCE_PREVIEW_EXPIRED");
+            }
+
+            entry.expires = this.now() + 600_000;
+
+            if (entry.review.progress().complete) {
+                const result = entry.review.result();
+
+                entry.plan = {
+                    tracks: result.tracks,
+                    preview: Object.freeze({ ...result.preview, previewId }),
+                };
+            }
+
+            return {
+                ...entry.plan.preview,
+                verification: entry.review.progress(),
+            };
+        } finally {
+            this.verifying--;
+        }
     }
     select(
         owner: string,
@@ -158,6 +234,10 @@ export class YoutubeLibrary {
 
         if (entry && (entry.owner !== owner || entry.url !== url)) {
             throw new YoutubeProbeFailure("SOURCE_PREVIEW_MISMATCH");
+        }
+
+        if (entry?.review && !entry.plan.preview.verification?.complete) {
+            throw new YoutubeProbeFailure("SOURCE_PREVIEW_PENDING");
         }
 
         const selection = parseYoutubeSelection(items);

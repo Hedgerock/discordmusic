@@ -34,6 +34,13 @@
 - [Прогон выбранной записи и радиомикса YouTube][entry-28]
 - [Проверка YouTube через веб-плеер][entry-29]
 
+- [Общая комната, участники и автоматическое добавление][shared-room]
+
+[shared-room]: shared-room-testing.md
+
+- [Проверка допуска и недоступных записей очереди][source-review]
+
+[source-review]: unavailable-queue-testing.md
 [entry-1]: audio-analysis-smoke-testing.md
 [entry-2]: audius-source-pilot-testing.md
 [entry-3]: core-architecture-smoke-testing.md

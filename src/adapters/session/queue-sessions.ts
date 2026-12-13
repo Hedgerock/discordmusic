@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     StartPlaylistRequest,
@@ -282,7 +283,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     private launch(
         request: Pick<
             StartSessionRequest,
-            "guildId" | "actorId" | "voiceChannelId" | "requestId"
+            "guildId" | "actorId" | "voiceChannelId" | "requestId" | "addedBy"
         >,
         references: readonly string[],
         fingerprint: string,
@@ -369,6 +370,10 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             Object.freeze({
                 itemId: this.id(),
                 trackReference,
+                addedBy: queueContributor(
+                    request.actorId,
+                    request.addedBy?.displayName,
+                ),
             }),
         );
         const queue = new PlaybackQueue({
@@ -536,6 +541,10 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 const items = request.trackReferences.map((trackReference) => ({
                     itemId: this.id(),
                     trackReference,
+                    addedBy: queueContributor(
+                        request.actorId,
+                        request.addedBy?.displayName,
+                    ),
                 }));
 
                 mutation = entry.queue.addMany(
@@ -552,6 +561,10 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     request.trackReference,
                     itemId,
                     request.expectedQueueVersion,
+                    queueContributor(
+                        request.actorId,
+                        request.addedBy?.displayName,
+                    ),
                 );
                 break;
             case "remove":

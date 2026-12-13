@@ -2,6 +2,13 @@ import { Transform } from "node:stream";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
+import { youtubeMetadataFields } from "@discordmusic/adapters/youtube/metadata-diagnostics.js";
+import { diagnosticOutcome } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import type {
+    DiagnosticFields,
+    DiagnosticTrace,
+} from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+
 import {
     youtubeDownloadArguments,
     YoutubeDownloadProgress,
@@ -49,6 +56,8 @@ export class YoutubeMusicSource implements MusicSource {
     constructor(
         private readonly extractor: YoutubeExtractor,
         private readonly track: SessionTrack,
+        private readonly trace?: DiagnosticTrace,
+        private readonly reservePlaybackCapacity = false,
     ) {}
     resolve(id: string, parent: AbortSignal): Promise<ResolvedMusicTrack> {
         if (this.resolving || this.closing) {
@@ -58,6 +67,13 @@ export class YoutubeMusicSource implements MusicSource {
         const signal = AbortSignal.any([parent, this.lifetime.signal]);
 
         this.resolving = (async () => {
+            let details: DiagnosticFields = {
+                videoId: id,
+                expectedDurationMs: this.track.durationSeconds * 1000,
+            };
+            let reason: DiagnosticFields["metadataReason"] =
+                "IDENTITY_MISMATCH";
+
             try {
                 if (
                     !youtubeReferencePattern.test(this.track.trackReference) ||
@@ -70,8 +86,46 @@ export class YoutubeMusicSource implements MusicSource {
                     `https://www.youtube.com/watch?v=${id}`,
                     "track",
                 );
-                const value = await this.extractor.metadata(link.url, signal);
+
+                reason = "EXTRACTOR_FAILURE";
+                const value = await (this.reservePlaybackCapacity
+                    ? this.extractor.metadata(link.url, signal, false, 2)
+                    : this.extractor.metadata(link.url, signal));
+
+                details = youtubeMetadataFields(
+                    value,
+                    id,
+                    this.track.durationSeconds,
+                );
+
+                if (
+                    details.metadataIdMatches &&
+                    details.metadataAvailability === "needs_auth"
+                ) {
+                    reason = "AUTH_REQUIRED";
+
+                    throw new MusicPilotFailure(
+                        "track YouTube authentication required",
+                    );
+                }
+
+                if (
+                    details.metadataIdMatches &&
+                    ["private", "premium_only", "subscriber_only"].includes(
+                        details.metadataAvailability ?? "unknown",
+                    )
+                ) {
+                    reason = "UNAVAILABLE";
+
+                    throw new MusicPilotFailure("track YouTube unavailable");
+                }
+
+                reason = details.metadataIdMatches
+                    ? "UNAVAILABLE"
+                    : "IDENTITY_MISMATCH";
                 const current = normalizeYoutubeProbe(value, link)[0]!;
+
+                reason = "DURATION_MISMATCH";
 
                 if (
                     !current.available ||
@@ -82,7 +136,13 @@ export class YoutubeMusicSource implements MusicSource {
                     throw new Error("Source changed.");
                 }
 
+                signal.throwIfAborted();
                 this.verified = true;
+                this.trace?.emit("source.metadata", {
+                    ...details,
+                    metadataReason: "VERIFIED",
+                    outcome: "ok",
+                });
 
                 return {
                     id,
@@ -90,14 +150,43 @@ export class YoutubeMusicSource implements MusicSource {
                     mediaUrl: new URL(link.url),
                 };
             } catch (cause: unknown) {
+                const unavailable =
+                    cause instanceof YoutubeProbeFailure &&
+                    cause.code === "SOURCE_VIDEO_UNAVAILABLE";
+
+                if (unavailable) {
+                    reason = "UNAVAILABLE";
+                }
+
+                this.trace?.emit("source.metadata", {
+                    ...details,
+                    metadataReason: reason,
+                    outcome: diagnosticOutcome(cause, signal),
+                    ...(cause instanceof YoutubeProbeFailure
+                        ? { errorCode: cause.code }
+                        : {}),
+                });
                 this.metadataCleanupFailed =
                     cause instanceof YoutubeProbeFailure &&
                     cause.code === "SOURCE_CLEANUP_FAILED";
                 signal.throwIfAborted();
 
-                throw new MusicPilotFailure("track YouTube metadata", {
-                    cause,
-                });
+                if (
+                    cause instanceof MusicPilotFailure &&
+                    [
+                        "track YouTube authentication required",
+                        "track YouTube unavailable",
+                    ].includes(cause.phase)
+                ) {
+                    throw cause;
+                }
+
+                throw new MusicPilotFailure(
+                    unavailable
+                        ? "track YouTube unavailable"
+                        : "track YouTube metadata",
+                    { cause },
+                );
             }
         })();
 

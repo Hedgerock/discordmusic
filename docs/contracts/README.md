@@ -12,6 +12,9 @@
 - [Контракт первого веб-управления][entry-6]
 - [YouTube: закреплённый предпросмотр и очередь][entry-7]
 
+- [Участники и импорт общей очереди][shared-room]
+
+[shared-room]: shared-room-queue.md
 [entry-1]: playback-queue-api.md
 [entry-2]: playlist-batch-api.md
 [entry-3]: playlist-pagination-api.md

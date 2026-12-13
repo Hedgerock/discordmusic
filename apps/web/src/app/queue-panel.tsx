@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import QueueContributor from "@discordmusic/web/app/queue-contributor";
+import { useQueueMotion } from "@discordmusic/web/hooks/use-queue-motion";
+
 import type {
     BrowserPlayback,
     BrowserQueueItem,
@@ -64,6 +67,14 @@ export default function QueuePanel({
     readonly onCommand: (operation: QueueOperation) => Promise<boolean>;
 }) {
     const [draft, setDraft] = useState<Draft | null>(null);
+
+    const motion = useRef<HTMLDivElement | null>(null);
+
+    useQueueMotion(
+        motion,
+        `${snapshot.runtimeId}:${snapshot.sessionId}`,
+        snapshot.queueVersion,
+    );
 
     const draftRef = useRef<Draft | null>(null);
 
@@ -201,6 +212,7 @@ export default function QueuePanel({
             <div className="queue-metadata">
                 <p className="queue-title">{track.title}</p>
                 <p className="queue-artist">{track.artist}</p>
+                <QueueContributor contributor={item.addedBy} />
                 <details>
                     <summary>Подробнее</summary>
                     <p>{track.title}</p>
@@ -211,7 +223,7 @@ export default function QueuePanel({
     };
 
     return (
-        <div className="queue-panel">
+        <div className="queue-panel" ref={motion}>
             <div className="queue-scroll">
                 <h4 ref={heading} tabIndex={-1}>
                     {snapshot.state === "failed" ? "Не проиграно" : "Далее"}{" "}
@@ -227,6 +239,7 @@ export default function QueuePanel({
                             <li
                                 key={item.itemId}
                                 data-item-id={item.itemId}
+                                data-queue-motion-id={`upcoming:${item.itemId}`}
                                 className={
                                     draft &&
                                     snapshot.upcoming.filter(
@@ -463,12 +476,15 @@ export default function QueuePanel({
                             <li
                                 className="queue-row queue-history"
                                 key={item.itemId}
+                                data-queue-motion-id={`history:${item.itemId}`}
                             >
                                 {rowText(item)}
                                 <span className="queue-duration">
                                     {item.outcome === "completed"
                                         ? "Завершён"
-                                        : "Пропущен"}
+                                        : item.outcome === "unavailable"
+                                          ? "Недоступен"
+                                          : "Пропущен"}
                                 </span>
                             </li>
                         ))}

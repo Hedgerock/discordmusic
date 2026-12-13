@@ -11,7 +11,8 @@ Audio plays in your Discord voice channel; the browser provides the controls.
 YouTube (opt-in).
 
 **Planned:** ![YouTube Music][youtube-music-icon] YouTube Music ·
-![Spotify][spotify-icon] Spotify.
+![YouTube Shorts][youtube-icon] YouTube Shorts · ![Spotify][spotify-icon]
+Spotify.
 
 <a id="discord-music-bot"></a> <a id="status"></a>
 
@@ -31,6 +32,8 @@ _Preview with sample data. The current player interface is in Russian._
   previous track. The page shows the bot's confirmed playback position.
 - **Build the queue:** keep up to 150 upcoming tracks, reorder with drag and
   drop or keyboard controls, and browse the last 20 history entries.
+- **Add in one action:** search with automatic adding enabled and see which
+  entries did not fit. Each queued occurrence shows who added it.
 - **Choose the mood:** switch between the audio-reactive tunnel and spectrum,
   adjust colors, and use reduced motion.
 - **Choose your room:** sign in with Discord and select a server and voice
@@ -52,6 +55,8 @@ YouTube adapter is unofficial; source availability can change.
 
 - **YouTube Music** — dedicated support and acceptance for track and
   public-playlist links. See the [implementation plan][youtube-music-plan].
+- **YouTube Shorts** — music from individual public Short links. See the
+  [implementation plan][youtube-shorts-plan].
 - **Spotify** — playlist-link integration; provider access and the audio path
   still require verification.
 
@@ -96,13 +101,15 @@ tracks. The API runs separately on port `3001` by default.
 
 <a id="first-release-target"></a>
 
-1. Verify shared control with two separate Discord accounts.
-2. Complete Chrome and Edge release acceptance.
-3. Deploy the first limited beta.
+1. Improve player readability and verify larger text and responsive reflow.
+2. Verify shared control with two separate Discord accounts.
+3. Complete Chrome and Edge release acceptance.
+4. Deploy the first limited beta.
 
-YouTube Music, Spotify, saved playlists, seeking, and the mini-player have
-separate roadmap items. Preparation latency and code decomposition are tracked
-as independent improvements. See the [release plan][roadmap].
+YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
+mini-player have separate roadmap items. Preparation latency and code
+decomposition are tracked as independent improvements. See the [release
+plan][roadmap].
 
 ## Documentation
 
@@ -180,3 +187,4 @@ credits][asset-credits].
 [spotify-icon]: docs/assets/platforms/spotify.svg
 [project-license]: LICENSE
 [third-party-licenses]: docs/dependencies/licenses.md
+[youtube-shorts-plan]: docs/roadmap/youtube-shorts.md

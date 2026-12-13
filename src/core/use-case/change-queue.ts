@@ -1,4 +1,5 @@
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
@@ -91,6 +92,8 @@ export class ChangeQueue {
                 : { ...request },
         );
 
+        let contributor;
+
         try {
             const context = await this.access.check(
                 request.guildId,
@@ -113,10 +116,15 @@ export class ChangeQueue {
             ) {
                 return { status: "rejected", code: "NOT_IN_VOICE_CHANNEL" };
             }
+
+            contributor = queueContributor(
+                accepted.actorId,
+                context.actorDisplayName,
+            );
         } catch {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        return this.sessions.mutateQueue(accepted);
+        return this.sessions.mutateQueue({ ...accepted, addedBy: contributor });
     }
 }

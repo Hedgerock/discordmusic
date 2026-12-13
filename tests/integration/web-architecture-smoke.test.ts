@@ -55,6 +55,12 @@ import {
     stopNode,
 } from "../support/web-fixture.js";
 
+declare global {
+    interface Window {
+        queueMotionCalls: string[];
+    }
+}
+
 describe("production web page through the actual HTTP adapter", () => {
     let backend: Server;
     let diagnosticCapture: Record<string, unknown>[] | undefined;
@@ -164,12 +170,477 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
         await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
+        await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page.locator(".playlist-preview-items").waitFor();
 
         return page;
     }
+    describe("automatic queue import and contributor presentation", () => {
+        async function search(
+            page: import("playwright").Page,
+            mode: "Трек" | "Радио" | "Плейлист",
+        ) {
+            await page
+                .getByRole("group", { name: "Источник музыки" })
+                .getByRole("button", { name: mode, exact: true })
+                .click();
+            await page
+                .locator(".playlist-preview input[type=url]")
+                .fill(mode === "Плейлист" ? playlistUrl : sourceUrl);
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+        }
+        async function seed(count: number) {
+            const snapshot = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+
+            expect(
+                auth!.playback.sessions.mutateQueue({
+                    ...sessionRequest,
+                    requestId: "seed-auto-capacity",
+                    action: "addMany",
+                    sessionId: snapshot.sessionId!,
+                    expectedQueueVersion: snapshot.queueVersion,
+                    trackReferences: Array.from(
+                        { length: count },
+                        () => sessionTrack.trackReference,
+                    ),
+                    batchKey: "a".repeat(64),
+                }).status,
+            ).toBe("applied");
+        }
+        it.each(["Трек", "Радио"] as const)(
+            "should_append_%s_on_first_search_and_animate_confirmed_removal_when_automatic_option_is_enabled",
+            async (mode) => {
+                //given
+                const library = new YoutubeLibrary(async (_url, kind) =>
+                    youtubePlan(
+                        kind,
+                        kind === "track"
+                            ? ["abcdefghijk"]
+                            : ["abcdefghijk", "lmnopqrstuv"],
+                    ),
+                );
+                const page = await openVisual({ youtube: library });
+                const nickname =
+                    "<script>listener</script> " + "Long nickname ".repeat(9);
+
+                auth!.playback.check.mockImplementation(
+                    async (_guild, _actor, channel) => ({
+                        status: "available",
+                        canView: true,
+                        canConnect: true,
+                        botCanPlay: true,
+                        actorVoiceChannelId: channel,
+                        actorDisplayName: nickname,
+                    }),
+                );
+                expect(
+                    await page
+                        .getByRole("checkbox", {
+                            name: "Добавлять сразу",
+                            exact: true,
+                        })
+                        .isChecked(),
+                ).toBe(true);
+                await page.evaluate(() => {
+                    const original = Element.prototype.animate;
+                    const capture = window as Window & {
+                        queueMotionCalls: string[];
+                    };
+
+                    capture.queueMotionCalls = [];
+                    Element.prototype.animate = function (
+                        this: Element,
+                        ...args: Parameters<Element["animate"]>
+                    ) {
+                        if (
+                            this.classList.contains("queue-row") ||
+                            this.classList.contains("queue-motion-layer")
+                        ) {
+                            capture.queueMotionCalls.push(this.className);
+                        }
+
+                        return original.apply(this, args);
+                    };
+                });
+                //when
+                await search(page, mode);
+                const count = mode === "Трек" ? 1 : 2;
+
+                await page
+                    .getByText(`Добавлено в очередь: ${count}.`, {
+                        exact: true,
+                    })
+                    .waitFor();
+                //then
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId)!
+                        .upcoming,
+                ).toHaveLength(count);
+                const row = page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .first();
+
+                expect(
+                    await row
+                        .locator(".queue-contributor")
+                        .getAttribute("data-contributor-id"),
+                ).toBe(sessionRequest.actorId);
+                expect(
+                    await row
+                        .locator(".queue-contributor")
+                        .getAttribute("title"),
+                ).toBe(
+                    auth!.playback.sessions.read(sessionRequest.guildId)!
+                        .upcoming[0]!.addedBy!.displayName,
+                );
+                expect(
+                    await row
+                        .locator(".queue-contributor")
+                        .getAttribute("title"),
+                ).not.toContain(sessionRequest.actorId);
+                expect(
+                    await row.locator(".queue-contributor").textContent(),
+                ).toContain("<script>listener</script>");
+                expect(await row.locator("script").count()).toBe(0);
+                expect(
+                    await row
+                        .locator(".queue-contributor")
+                        .evaluate(
+                            (node) => node.scrollWidth > node.clientWidth,
+                        ),
+                ).toBe(true);
+                await page
+                    .getByRole("button", { name: /^Удалить трек 1:/ })
+                    .click();
+                await vi.waitFor(async () =>
+                    expect(
+                        await page
+                            .locator('[aria-label="Следующие треки"] > li')
+                            .count(),
+                    ).toBe(count - 1),
+                );
+                await vi.waitFor(async () =>
+                    expect(
+                        await page.locator(".queue-motion-layer").count(),
+                    ).toBe(0),
+                );
+                const animations = await page.evaluate(
+                    () =>
+                        (window as Window & { queueMotionCalls: string[] })
+                            .queueMotionCalls,
+                );
+
+                expect(
+                    animations.some((name) => name.includes("queue-row")),
+                ).toBe(true);
+                expect(
+                    animations.some((name) =>
+                        name.includes("queue-motion-layer"),
+                    ),
+                ).toBe(true);
+                expect(auth!.playback.controls.starts).toBe(1);
+            },
+            25_000,
+        );
+        it("should_merge_fitting_playlist_prefix_and_report_capacity_exclusions_while_retaining_pause", async () => {
+            //given
+            const page = await openVisual({
+                playlistPreview: async (_url, _signal, limit = 50) => ({
+                    ...playlistPlan,
+                    limit,
+                }),
+            });
+
+            await seed(149);
+            await page
+                .getByRole("heading", { name: "Далее (149/150)", exact: true })
+                .waitFor();
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page
+                .getByText("Воспроизведение на паузе", { exact: true })
+                .waitFor();
+            //when
+            await search(page, "Плейлист");
+            await page
+                .getByText("Добавлено в очередь: 1.", { exact: true })
+                .waitFor();
+            //then
+            const snapshot = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+
+            expect(snapshot.upcoming).toHaveLength(150);
+            expect(snapshot.state).toBe("paused");
+            await page
+                .getByText("Не добавлено: недостаточно места (1)", {
+                    exact: true,
+                })
+                .click();
+            expect(
+                await page
+                    .locator(".playlist-capacity-report li")
+                    .allTextContents(),
+            ).toEqual(["3. Secret of the Forest"]);
+            expect(
+                await page
+                    .getByRole("checkbox", { name: /^Выбрать позицию 2:/ })
+                    .isDisabled(),
+            ).toBe(true);
+        }, 25_000);
+        it("should_send_no_import_when_queue_is_full_and_skip_motion_when_reduced_motion_is_requested", async () => {
+            //given
+            const page = await openVisual({
+                reduced: true,
+                youtube: new YoutubeLibrary(async (_url, kind) =>
+                    youtubePlan(kind, ["abcdefghijk"]),
+                ),
+            });
+
+            await seed(150);
+            await page
+                .getByRole("heading", { name: "Далее (150/150)", exact: true })
+                .waitFor();
+            let commands = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request.method() === "POST" &&
+                    /queue\/source$/.test(request.url())
+                ) {
+                    commands++;
+                }
+            });
+            //when
+            await search(page, "Трек");
+            await page
+                .getByText("Очередь заполнена. Не добавлено: 1.", {
+                    exact: true,
+                })
+                .waitFor();
+            //then
+            expect(commands).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toHaveLength(150);
+            await page
+                .getByRole("button", { name: /^Удалить трек 1:/ })
+                .click();
+            await page
+                .getByRole("heading", { name: "Далее (149/150)", exact: true })
+                .waitFor();
+            expect(await page.locator(".queue-motion-layer").count()).toBe(0);
+            expect(
+                await page
+                    .locator(".queue-row")
+                    .evaluateAll(
+                        (nodes) =>
+                            nodes.flatMap((node) => node.getAnimations())
+                                .length,
+                    ),
+            ).toBe(0);
+        }, 25_000);
+        it("should_show_names_without_technical_identifiers_when_contributor_moves_between_current_queue_and_history", async () => {
+            //given
+            const library = new YoutubeLibrary(async (_url, mode) =>
+                youtubePlan(mode, ["abcdefghijk"]),
+            );
+            const page = await openVisual({ youtube: library });
+            const current = page.locator(".track-summary .queue-contributor");
+
+            //then
+            expect(await current.textContent()).toContain("Участник Discord");
+            expect(await current.getAttribute("title")).toBe(
+                "Участник Discord",
+            );
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .currentAddedBy!.userId,
+            ).toBe(sessionRequest.actorId);
+            auth!.playback.check.mockImplementation(
+                async (_guild, _actor, channel) => ({
+                    status: "available",
+                    canView: true,
+                    canConnect: true,
+                    botCanPlay: true,
+                    actorVoiceChannelId: channel,
+                    actorDisplayName: "Alex",
+                }),
+            );
+            //when
+            await search(page, "Трек");
+            await page
+                .getByText("Добавлено в очередь: 1.", { exact: true })
+                .waitFor();
+            const queued = page.locator(
+                '[aria-label="Следующие треки"] .queue-contributor',
+            );
+
+            await queued.hover();
+            //then
+            expect(await queued.getAttribute("title")).toBe("Alex");
+            await page
+                .locator('[aria-label="Следующие треки"] details > summary')
+                .click();
+            expect(
+                await page.locator(".queue-panel").innerText(),
+            ).not.toContain(sessionRequest.actorId);
+            //when
+            await page
+                .getByRole("button", { name: "Следующий трек", exact: true })
+                .click();
+            await vi.waitFor(async () =>
+                expect(await current.textContent()).toContain("Alex"),
+            );
+            await page.locator(".track-attribution > summary").click();
+            const history = page.locator(
+                '[aria-label="Предыдущие треки"] .queue-contributor',
+            );
+
+            //then
+            expect(await current.getAttribute("title")).toBe("Alex");
+            expect(await history.getAttribute("title")).toBe(
+                "Участник Discord",
+            );
+            expect(await page.getByText(/ID участника/).count()).toBe(0);
+            expect(
+                await page.locator(".track-summary").innerText(),
+            ).not.toContain(sessionRequest.actorId);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .history[0]!.addedBy!.userId,
+            ).toBe(sessionRequest.actorId);
+        }, 25_000);
+        it("should_keep_current_playback_and_show_rejected_reason_while_import_verification_runs", async () => {
+            //given
+            const gate = deferred<undefined>();
+            const plan = youtubePlan("playlist");
+            const library = new YoutubeLibrary(
+                async (_url, _mode, _signal, limit) => ({
+                    ...plan,
+                    preview: { ...plan.preview, limit },
+                }),
+                Date.now,
+                async (track) => {
+                    await gate.promise;
+
+                    return track === plan.tracks[1]
+                        ? "YOUTUBE_VIDEO_UNAVAILABLE"
+                        : undefined;
+                },
+            );
+
+            onTestFinished(() => gate.resolve(undefined));
+            const page = await openVisual({ youtube: library });
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+
+            //when
+            await search(page, "Плейлист");
+            await page
+                .getByText("Проверяем доступность: 0 из 2…", { exact: true })
+                .waitFor();
+            //then
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toHaveLength(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .currentItemId,
+            ).toBe(before.currentItemId);
+            expect(auth!.playback.controls.starts).toBe(1);
+            //when
+            gate.resolve(undefined);
+            await page
+                .getByText("Видео недоступно в YouTube", { exact: true })
+                .waitFor();
+            await page
+                .getByRole("heading", { name: "Далее (1/150)", exact: true })
+                .waitFor();
+            //then
+            expect(
+                await page
+                    .getByRole("checkbox", {
+                        name: "Выбрать позицию 2: YouTube track 2",
+                        exact: true,
+                    })
+                    .isDisabled(),
+            ).toBe(true);
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .currentItemId,
+            ).toBe(before.currentItemId);
+        }, 25_000);
+        it("should_keep_stopped_session_when_automatic_preview_finishes_after_stop", async () => {
+            //given
+            const gate = deferred<PlaylistPreview>();
+            const page = await openVisual({
+                playlistPreview: async () => gate.promise,
+            });
+
+            onTestFinished(() => gate.resolve({ ...playlistPlan, limit: 150 }));
+            //when
+            await search(page, "Плейлист");
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .click();
+            await page
+                .getByText("Воспроизведение остановлено", { exact: true })
+                .waitFor();
+            gate.resolve({ ...playlistPlan, limit: 150 });
+            await page
+                .getByText(
+                    "Сеанс или канал изменился во время поиска. Проверьте список и добавьте треки вручную.",
+                    { exact: true },
+                )
+                .waitFor();
+            //then
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+            ).toBe("stopped");
+        }, 25_000);
+        it("should_start_selected_playlist_on_first_search_when_queue_is_idle", async () => {
+            //given
+            auth!.reset(sessionTrack, {
+                playlistPreview: async (_url, _signal, limit = 50) => ({
+                    ...playlistPlan,
+                    limit,
+                }),
+            });
+            auth!.playback.controls.autoPlaying = true;
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            await page.goto(origin);
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            await selectGuild(page, sessionRequest.guildId);
+            await selectChannel(page, sessionRequest.voiceChannelId);
+            //when
+            await search(page, "Плейлист");
+            await page
+                .getByText("Запуск принят. Треков: 2.", { exact: true })
+                .waitFor();
+            //then
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toHaveLength(1);
+        }, 25_000);
+    });
     it("should_start_selected_playlist_without_prior_track_and_transition_with_one_session", async () => {
         //given
         const page = await openInitialPlaylist();
@@ -523,6 +994,9 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
         await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
+        await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
@@ -770,6 +1244,14 @@ describe("production web page through the actual HTTP adapter", () => {
             .click();
         await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
 
+        await vi.waitFor(async () =>
+            expect(
+                await page
+                    .getByRole("button", { name: "Пауза", exact: true })
+                    .isEnabled(),
+            ).toBe(true),
+        );
+
         return page;
     }
     it("should_render_move_and_remove_full_150_entry_queue_when_capacity_is_reached", async () => {
@@ -964,6 +1446,9 @@ describe("production web page through the actual HTTP adapter", () => {
         //when
         await input.fill("https://www.youtube.com/playlist?list=PLKoUDBO0HxQM");
         await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
+        await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
@@ -1039,6 +1524,9 @@ describe("production web page through the actual HTTP adapter", () => {
 
         //when
         await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
+        await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1));
@@ -1084,6 +1572,9 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
+        await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
         await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
@@ -1171,6 +1662,9 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
         await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
+        await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
         await page
@@ -1217,6 +1711,9 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
+        await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
         await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
@@ -1267,6 +1764,9 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
             .fill(playlistUrl);
+        await page
+            .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+            .uncheck();
         await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
@@ -1423,6 +1923,9 @@ describe("production web page through the actual HTTP adapter", () => {
                     { exact: true },
                 )
                 .fill(sourceUrl);
+            await page
+                .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+                .uncheck();
             await page
                 .getByRole("button", { name: "Показать треки", exact: true })
                 .click();
@@ -1654,6 +2157,9 @@ describe("production web page through the actual HTTP adapter", () => {
             await page
                 .getByLabel("Ссылка на радиомикс YouTube", { exact: true })
                 .fill(sourceUrl);
+            await page
+                .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+                .uncheck();
             await page
                 .getByRole("button", { name: "Показать треки", exact: true })
                 .click();
@@ -1934,6 +2440,9 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByLabel("Ссылка на плейлист YouTube", { exact: true })
                 .fill(playlistUrl);
             await page
+                .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+                .uncheck();
+            await page
                 .getByRole("button", { name: "Показать треки", exact: true })
                 .click();
             await page
@@ -1941,9 +2450,15 @@ describe("production web page through the actual HTTP adapter", () => {
                 .waitFor();
             expect(await geometry(page)).toEqual(before);
             pending.resolve(playlistPlan);
-            await page.getByRole("checkbox").first().waitFor();
+            await page
+                .locator(".playlist-preview-items input")
+                .first()
+                .waitFor();
             expect(await geometry(page)).toEqual(before);
             failed = true;
+            await page
+                .getByRole("checkbox", { name: "Добавлять сразу", exact: true })
+                .uncheck();
             await page
                 .getByRole("button", { name: "Показать треки", exact: true })
                 .click();

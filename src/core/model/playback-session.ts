@@ -21,6 +21,8 @@ export type SessionErrorCode =
     | "VOICE_ACCESS_REVOKED"
     | "SERVER_MUTED"
     | "SOURCE_UNAVAILABLE"
+    | "SOURCE_AUTH_REQUIRED"
+    | "NO_PLAYABLE_TRACKS"
     | "PLAYBACK_FAILED"
     | "DISCORD_UNAVAILABLE"
     | "CLEANUP_INCOMPLETE";
@@ -28,12 +30,17 @@ export interface SessionError {
     readonly code: SessionErrorCode;
     readonly message: string;
 }
+export interface QueueContributor {
+    readonly userId: string;
+    readonly displayName: string;
+}
 export interface QueueItem {
     readonly itemId: string;
     readonly trackReference: string;
+    readonly addedBy?: QueueContributor;
 }
 export interface QueueHistory extends QueueItem {
-    readonly outcome: "completed" | "skipped";
+    readonly outcome: "completed" | "skipped" | "unavailable";
     readonly positionMs: number;
 }
 export interface PlaybackSession {
@@ -42,6 +49,7 @@ export interface PlaybackSession {
     readonly revision: number;
     readonly controlVersion: number;
     readonly currentItemId: string | null;
+    readonly currentAddedBy?: QueueContributor | undefined;
     readonly queueVersion: number;
     readonly pauseRequested: boolean;
     readonly upcoming: readonly QueueItem[];
@@ -57,6 +65,7 @@ export interface PlaybackSession {
 }
 export interface StartSessionRequest {
     readonly actorId: string;
+    readonly addedBy?: QueueContributor;
     readonly guildId: string;
     readonly voiceChannelId: string;
     readonly trackReference: string;
@@ -137,5 +146,6 @@ export type PlaybackAccess =
           readonly canView: boolean;
           readonly canConnect: boolean;
           readonly botCanPlay: boolean;
+          readonly actorDisplayName?: string;
       }
     | SessionRejection;

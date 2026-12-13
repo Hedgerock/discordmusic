@@ -1,4 +1,5 @@
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     StartPlaylistRequest,
@@ -57,6 +58,8 @@ export class StartPlaylistPlayback {
             trackReferences: Object.freeze([...request.trackReferences]),
         });
 
+        let contributor;
+
         try {
             const access = await this.access.check(
                 accepted.guildId,
@@ -83,10 +86,18 @@ export class StartPlaylistPlayback {
             if (!access.botCanPlay) {
                 return { status: "rejected", code: "BOT_PERMISSIONS" };
             }
+
+            contributor = queueContributor(
+                accepted.actorId,
+                access.actorDisplayName,
+            );
         } catch {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        return this.sessions.startPlaylist(accepted);
+        return this.sessions.startPlaylist({
+            ...accepted,
+            addedBy: contributor,
+        });
     }
 }

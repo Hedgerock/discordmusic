@@ -18,12 +18,17 @@ export type PlaybackState =
     | "completed"
     | "stopped"
     | "failed";
+export interface BrowserContributor {
+    readonly userId: string;
+    readonly displayName: string;
+}
 export interface BrowserQueueItem {
     readonly itemId: string;
     readonly trackReference: string;
+    readonly addedBy?: BrowserContributor;
 }
 export interface BrowserHistory extends BrowserQueueItem {
-    readonly outcome: "completed" | "skipped";
+    readonly outcome: "completed" | "skipped" | "unavailable";
     readonly positionMs: number;
 }
 export interface BrowserPlayback {
@@ -32,6 +37,7 @@ export interface BrowserPlayback {
     readonly revision: number;
     readonly controlVersion: number;
     readonly currentItemId: string | null;
+    readonly currentAddedBy?: BrowserContributor;
     readonly queueVersion: number;
     readonly pauseRequested: boolean;
     readonly upcoming: readonly BrowserQueueItem[];
@@ -71,6 +77,8 @@ const errorCodes = new Set([
     "VOICE_ACCESS_REVOKED",
     "SERVER_MUTED",
     "SOURCE_UNAVAILABLE",
+    "SOURCE_AUTH_REQUIRED",
+    "NO_PLAYABLE_TRACKS",
     "PAUSE_EXPIRED",
     "PLAYBACK_FAILED",
     "DISCORD_UNAVAILABLE",
@@ -81,6 +89,23 @@ export const isPublicTrackReference = (value: unknown): value is string =>
     value === "audius:B0aN9" ||
     (typeof value === "string" &&
         /^youtube:[\w-]{11}:[a-f0-9]{64}$/.test(value));
+
+function contributor(value: unknown): BrowserContributor | undefined {
+    if (value === undefined) {
+        return;
+    }
+
+    if (
+        !object(value) ||
+        !id(value.userId) ||
+        !text(value.displayName, 128) ||
+        !value.displayName.trim()
+    ) {
+        throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return { userId: value.userId, displayName: value.displayName };
+}
 
 function track(value: unknown): BrowserTrack {
     if (
@@ -177,6 +202,11 @@ export function parsePlayback(value: unknown): BrowserPlayback {
     }
 
     const currentTrack = idle ? null : track(value.track);
+    const currentAddedBy = contributor(value.currentAddedBy);
+
+    if (idle && currentAddedBy) {
+        throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+    }
 
     if (
         !Number.isSafeInteger(value.queueVersion) ||
@@ -225,6 +255,9 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         return {
             itemId: item.itemId,
             trackReference: item.trackReference as string,
+            ...(item.addedBy === undefined
+                ? {}
+                : { addedBy: contributor(item.addedBy)! }),
         };
     };
     const upcoming = value.upcoming.map(decodeItem);
@@ -233,7 +266,9 @@ export function parsePlayback(value: unknown): BrowserPlayback {
 
         if (
             !object(item) ||
-            !["completed", "skipped"].includes(item.outcome as string) ||
+            !["completed", "skipped", "unavailable"].includes(
+                item.outcome as string,
+            ) ||
             !Number.isSafeInteger(item.positionMs) ||
             (item.positionMs as number) < 0 ||
             (item.positionMs as number) >
@@ -246,7 +281,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
 
         return {
             ...parsed,
-            outcome: item.outcome as "completed" | "skipped",
+            outcome: item.outcome as BrowserHistory["outcome"],
             positionMs: item.positionMs as number,
         };
     });
@@ -287,6 +322,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         positionMs: value.positionMs as number,
         controlVersion: value.controlVersion as number,
         currentItemId: value.currentItemId as string | null,
+        ...(currentAddedBy ? { currentAddedBy } : {}),
         queueVersion: value.queueVersion as number,
         pauseRequested: value.pauseRequested,
         upcoming,
@@ -811,6 +847,10 @@ export const playbackError = (code: string): string =>
             "Воспроизведение завершено после потери голосовых разрешений.",
         SERVER_MUTED: "Бот заглушён на сервере. Воспроизведение завершено.",
         SOURCE_UNAVAILABLE: "Источник трека временно недоступен.",
+        NO_PLAYABLE_TRACKS:
+            "В очереди не осталось доступных записей для продолжения. Добавьте другой трек и запустите воспроизведение.",
+        SOURCE_AUTH_REQUIRED:
+            "Запись требует авторизации в YouTube и недоступна текущему источнику. Выберите другую запись.",
         RATE_LIMITED: "Слишком много команд. Подождите минуту.",
         DISCORD_UNAVAILABLE: "Discord временно недоступен. Попробуйте позже.",
         AUTH_REQUIRED: "Срок входа истёк. Войдите снова.",

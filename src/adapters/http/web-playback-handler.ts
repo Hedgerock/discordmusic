@@ -86,7 +86,9 @@ export interface PlaybackHttpContext {
 export const playbackPath = (path: string) =>
     path === "/api/catalog" ||
     /^\/api\/guilds\/[^/]+\/playback\/(?:playlist|source)$/.test(path) ||
-    /^\/api\/guilds\/[^/]+\/playback\/playlist-preview$/.test(path) ||
+    /^\/api\/guilds\/[^/]+\/playback\/playlist-preview(?:\/[^/]+\/verify)?$/.test(
+        path,
+    ) ||
     /^\/api\/guilds\/[^/]+\/playback\/[^/]+\/queue\/(?:playlist|source)$/.test(
         path,
     ) ||
@@ -148,6 +150,10 @@ class PlaybackFailure extends Error {
 }
 export class WebPlaybackRoutes {
     private readonly previewRunning = new Set<string>();
+    private readonly verificationLimits = new Map<
+        string,
+        { until: number; count: number }
+    >();
     private readonly previewLimits = new Map<
         string,
         { until: number; count: number }
@@ -169,10 +175,20 @@ export class WebPlaybackRoutes {
         this.options?.youtube?.close();
         this.limits.clear();
         this.previewLimits.clear();
+        this.verificationLimits.clear();
     }
-    private charge(actorId: string, guildId: string, preview = false) {
+    private charge(
+        actorId: string,
+        guildId: string,
+        preview = false,
+        verification = false,
+    ) {
         const now = (this.options?.now ?? Date.now)();
-        const limits = preview ? this.previewLimits : this.limits;
+        const limits = verification
+            ? this.verificationLimits
+            : preview
+              ? this.previewLimits
+              : this.limits;
 
         for (const [key, value] of limits) {
             if (value.until <= now) {
@@ -181,10 +197,21 @@ export class WebPlaybackRoutes {
         }
 
         const pairs = [
-            [`user:${actorId}`, preview ? 4 : (this.options?.userLimit ?? 12)],
+            [
+                `user:${actorId}`,
+                verification
+                    ? 180
+                    : preview
+                      ? 4
+                      : (this.options?.userLimit ?? 12),
+            ],
             [
                 `guild:${guildId}`,
-                preview ? 10 : (this.options?.guildLimit ?? 30),
+                verification
+                    ? 360
+                    : preview
+                      ? 10
+                      : (this.options?.guildLimit ?? 30),
             ],
         ] as const;
 
@@ -233,6 +260,7 @@ export class WebPlaybackRoutes {
                 const conflict = [
                     "SOURCE_PREVIEW_EXPIRED",
                     "SOURCE_PREVIEW_MISMATCH",
+                    "SOURCE_PREVIEW_PENDING",
                     "PLAYLIST_CHANGED",
                 ].includes(cause.code);
 
@@ -347,6 +375,99 @@ export class WebPlaybackRoutes {
             }
 
             throw cause;
+        } finally {
+            this.previewRunning.delete(actorId);
+        }
+    }
+    private async verifyPreview(
+        request: IncomingMessage,
+        response: ServerResponse,
+        guildId: string,
+        previewId: string,
+        context: PlaybackHttpContext,
+    ) {
+        if (request.method !== "POST") {
+            response.writeHead(405, { Allow: "POST" }).end();
+
+            return;
+        }
+
+        context.assertMutation();
+
+        if (
+            !isDiscordId(guildId) ||
+            !uuid(previewId) ||
+            !this.options?.youtube
+        ) {
+            throw new PlaybackFailure("INVALID_REQUEST", 400);
+        }
+
+        const actorId = context.session.user.id;
+
+        this.charge(actorId, guildId, false, true);
+
+        if (this.previewRunning.has(actorId) || this.previewRunning.size >= 4) {
+            throw new PlaybackFailure("SOURCE_BUSY", 429);
+        }
+
+        this.previewRunning.add(actorId);
+
+        try {
+            const result = await context.invoke(async (signal) => {
+                const body = await playbackBody(request, signal);
+
+                if (
+                    Object.keys(body).length !== 1 ||
+                    typeof body.url !== "string" ||
+                    body.url.length > 2048 ||
+                    !body.url.trim()
+                ) {
+                    throw new PlaybackFailure("INVALID_REQUEST", 400);
+                }
+
+                const authorize = async () => {
+                    const access = await this.options!.commands(
+                        signal,
+                        context.assertCurrent,
+                    ).read.execute({ actorId, guildId });
+
+                    context.assertCurrent();
+                    signal.throwIfAborted();
+
+                    if (access.status === "rejected") {
+                        throw new PlaybackFailure(
+                            access.code,
+                            statusFor(access.code),
+                        );
+                    }
+                };
+
+                await authorize();
+                const preview = await this.options!.youtube!.verify(
+                    `${context.session.key}:${guildId}`,
+                    body.url.trim(),
+                    previewId,
+                    signal,
+                    context.assertCurrent,
+                );
+
+                await authorize();
+
+                return preview;
+            }, context.signal);
+
+            context.assertCurrent();
+            const json = JSON.stringify(result);
+
+            if (Buffer.byteLength(json, "utf8") > playlistPreviewLimitBytes) {
+                throw new PlaybackFailure("PLAYLIST_RESPONSE_TOO_LARGE", 503);
+            }
+
+            response
+                .writeHead(200, {
+                    "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(json);
         } finally {
             this.previewRunning.delete(actorId);
         }
@@ -747,6 +868,22 @@ export class WebPlaybackRoutes {
     ) {
         if (!this.options || !this.streams) {
             throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
+        }
+
+        const verification = path.match(
+            /^\/api\/guilds\/([^/]+)\/playback\/playlist-preview\/([^/]+)\/verify$/,
+        );
+
+        if (verification) {
+            await this.verifyPreview(
+                request,
+                response,
+                verification[1]!,
+                verification[2]!,
+                context,
+            );
+
+            return;
         }
 
         const preview = path.match(

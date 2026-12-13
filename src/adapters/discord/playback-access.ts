@@ -118,6 +118,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
 
                 return {
                     status: "available",
+                    actorDisplayName: member.displayName,
                     canView,
                     canConnect,
                     botCanPlay,

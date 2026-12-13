@@ -1,0 +1,164 @@
+"use client";
+
+import { useLayoutEffect, useRef } from "react";
+import type { RefObject } from "react";
+
+interface Row {
+    readonly node: HTMLElement;
+    readonly rect: DOMRect;
+}
+
+export function useQueueMotion(
+    container: RefObject<HTMLDivElement | null>,
+    identity: string,
+    version: number,
+) {
+    const previous = useRef<{
+        identity: string;
+        rows: Map<string, Row>;
+    } | null>(null);
+
+    const running = useRef<(() => void)[]>([]);
+
+    useLayoutEffect(() => {
+        const clear = () => {
+            for (const dispose of running.current.splice(0)) {
+                dispose();
+            }
+        };
+
+        clear();
+        const rows = new Map<string, Row>();
+
+        for (const node of container.current?.querySelectorAll<HTMLElement>(
+            "[data-queue-motion-id]",
+        ) ?? []) {
+            rows.set(node.dataset.queueMotionId!, {
+                node,
+                rect: node.getBoundingClientRect(),
+            });
+        }
+
+        const before = previous.current;
+        const viewport = container.current
+            ?.querySelector(".queue-scroll")
+            ?.getBoundingClientRect();
+
+        previous.current = { identity, rows };
+
+        if (
+            !before ||
+            before.identity !== identity ||
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ) {
+            return clear;
+        }
+
+        const membershipChanged =
+            rows.size !== before.rows.size ||
+            [...rows.keys()].some((id) => !before.rows.has(id));
+
+        if (!membershipChanged) {
+            return clear;
+        }
+
+        let budget = 24;
+        const animate = (node: HTMLElement, frames: Keyframe[]) => {
+            const animation = node.animate(frames, {
+                duration: 180,
+                easing: "ease-out",
+            });
+
+            running.current.push(() => animation.cancel());
+        };
+
+        for (const [id, row] of rows) {
+            if (budget-- <= 0) {
+                break;
+            }
+
+            const old = before.rows.get(id);
+
+            if (!old) {
+                animate(row.node, [{ opacity: 0 }, { opacity: 1 }]);
+            } else {
+                budget++;
+            }
+        }
+
+        for (const [id, old] of before.rows) {
+            if (
+                rows.has(id) ||
+                budget <= 0 ||
+                (viewport &&
+                    (old.rect.bottom <= viewport.top ||
+                        old.rect.top >= viewport.bottom))
+            ) {
+                continue;
+            }
+
+            budget--;
+            const layer = document.createElement("div");
+
+            layer.className = "queue-panel queue-motion-layer";
+            layer.inert = true;
+            layer.setAttribute("aria-hidden", "true");
+            Object.assign(layer.style, {
+                top: `${old.rect.top}px`,
+                left: `${old.rect.left}px`,
+                width: `${old.rect.width}px`,
+                ...(viewport
+                    ? {
+                          clipPath: `inset(${Math.max(0, viewport.top - old.rect.top)}px 0 ${Math.max(0, old.rect.bottom - viewport.bottom)}px 0)`,
+                      }
+                    : {}),
+            });
+            const ghost = old.node.cloneNode(true) as HTMLElement;
+
+            ghost.removeAttribute("data-queue-motion-id");
+            ghost.removeAttribute("data-item-id");
+            layer.append(ghost);
+            document.body.append(layer);
+            const animation = layer.animate(
+                [{ opacity: 1 }, { opacity: 0, transform: "translateX(8px)" }],
+                { duration: 160, easing: "ease-out" },
+            );
+
+            animation.onfinish = () => layer.remove();
+            running.current.push(() => {
+                animation.cancel();
+                layer.remove();
+            });
+        }
+
+        return clear;
+    }, [container, identity, version]);
+
+    useLayoutEffect(() => {
+        const reset = () => {
+            previous.current = null;
+
+            for (const dispose of running.current.splice(0)) {
+                dispose();
+            }
+        };
+        const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const node = container.current;
+
+        node?.addEventListener("scroll", reset, {
+            capture: true,
+            passive: true,
+        });
+        window.addEventListener("resize", reset);
+        document.addEventListener("visibilitychange", reset);
+        media.addEventListener("change", reset);
+
+        return () => {
+            node?.removeEventListener("scroll", reset, true);
+            window.removeEventListener("resize", reset);
+            document.removeEventListener("visibilitychange", reset);
+            media.removeEventListener("change", reset);
+            reset();
+        };
+    }, [container]);
+}

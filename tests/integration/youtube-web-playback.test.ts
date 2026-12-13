@@ -18,7 +18,10 @@ import {
     youtubeSelection,
 } from "../support/youtube-plan.js";
 
-async function setup(plan: YoutubePlan = youtubePlan()) {
+async function setup(
+    plan: YoutubePlan = youtubePlan(),
+    verify?: ConstructorParameters<typeof YoutubeLibrary>[2],
+) {
     const playback = createWebPlayback();
     const store = new WebSessions();
     const attempt = store.begin();
@@ -31,7 +34,7 @@ async function setup(plan: YoutubePlan = youtubePlan()) {
     });
     let now = 0;
     const read = vi.fn().mockResolvedValue(plan);
-    const library = new YoutubeLibrary(read, () => now);
+    const library = new YoutubeLibrary(read, () => now, verify);
     const publicOrigin = "http://127.0.0.1:3000";
     const routes = new WebAuthRoutes({
         config: {
@@ -371,5 +374,48 @@ describe("frozen YouTube source through HTTP admission", () => {
         expect(new Set(snapshot.upcoming.map((item) => item.itemId)).size).toBe(
             149,
         );
+    });
+    it("should_block_pending_import_and_exclude_bad_video_when_verified_through_http", async () => {
+        //given
+        const plan = youtubePlan("playlist");
+        const app = await setup(plan, async (track) =>
+            track === plan.tracks[1] ? "YOUTUBE_VIDEO_UNAVAILABLE" : undefined,
+        );
+        const preview = await (await app.preview()).json();
+        //when / then
+        const pending = await app.post(
+            app.base + "/source",
+            app.startBody(preview.previewId),
+        );
+
+        expect(pending.status).toBe(409);
+        expect((await pending.json()).error.code).toBe(
+            "SOURCE_PREVIEW_PENDING",
+        );
+        expect(app.playback.controls.starts).toBe(0);
+        const response = await app.post(
+            app.base + `/playlist-preview/${preview.previewId}/verify`,
+            { url: sourceUrl },
+        );
+
+        expect(response.status).toBe(200);
+        const final = await response.json();
+
+        expect(final.verification).toEqual({
+            checked: 2,
+            total: 2,
+            complete: true,
+        });
+        expect(final.items[1]).toMatchObject({
+            status: "unavailable",
+            code: "YOUTUBE_VIDEO_UNAVAILABLE",
+        });
+        const body = app.startBody(preview.previewId);
+
+        body.items = body.items.slice(0, 1);
+        expect((await app.post(app.base + "/source", body)).status).toBe(202);
+        expect(
+            app.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toEqual([]);
     });
 });

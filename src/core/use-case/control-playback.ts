@@ -1,4 +1,5 @@
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type { PlaybackSessionsPort } from "@discordmusic/core/port/playback-sessions-port.js";
 import type {
     PauseSessionRequest,
@@ -67,20 +68,21 @@ export class StartPlayback {
             return { status: "rejected", code: "INVALID_REQUEST" };
         }
 
+        const accepted = Object.freeze({ ...request });
         let context: PlaybackAccess;
 
         try {
             context = await this.access.check(
-                request.guildId,
-                request.actorId,
-                request.voiceChannelId,
+                accepted.guildId,
+                accepted.actorId,
+                accepted.voiceChannelId,
                 "start",
             );
         } catch {
             return unavailable;
         }
 
-        const rejection = denied(context, request.voiceChannelId, true);
+        const rejection = denied(context, accepted.voiceChannelId, true);
 
         if (rejection) {
             return rejection;
@@ -90,7 +92,15 @@ export class StartPlayback {
             return { status: "rejected", code: "BOT_PERMISSIONS" };
         }
 
-        return this.sessions.start(request);
+        return this.sessions.start({
+            ...accepted,
+            addedBy: queueContributor(
+                accepted.actorId,
+                context.status === "available"
+                    ? context.actorDisplayName
+                    : undefined,
+            ),
+        });
     }
 }
 

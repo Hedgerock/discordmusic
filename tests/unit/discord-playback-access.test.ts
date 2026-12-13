@@ -85,6 +85,28 @@ function setup() {
 }
 describe("fresh Discord playback access", () => {
     afterEach(() => vi.useRealTimers());
+    it("should_return_verified_server_nickname_when_member_is_fetched_for_control", async () => {
+        //given
+        const context = setup();
+
+        Object.defineProperty(context.member, "displayName", {
+            value: "Server nickname",
+        });
+
+        //when
+        const result = await context.check();
+
+        //then
+        expect(result).toMatchObject({
+            status: "available",
+            actorDisplayName: "Server nickname",
+        });
+        expect(context.guild.members.fetch).toHaveBeenCalledWith({
+            user: request.actorId,
+            force: true,
+        });
+        await context.client.destroy();
+    });
     it("should_fetch_member_and_channel_for_each_action_when_user_is_eligible", async () => {
         //given
         const context = setup();

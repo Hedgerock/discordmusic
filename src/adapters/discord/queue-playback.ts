@@ -7,6 +7,7 @@ import type { SessionTrack } from "@discordmusic/core/model/playback-session.js"
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
     DiagnosticLog,
+    DiagnosticTrace,
     FinishDiagnostic,
 } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { diagnosticOutcome } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
@@ -240,7 +241,10 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             onSnapshot?: (snapshot: QueueSnapshot) => void;
             verify?: typeof verifyFfmpeg;
             analysis?: Pick<AnalysisPool, "open">;
-            createSource?: (track: SessionTrack) => MusicSource | undefined;
+            createSource?: (
+                track: SessionTrack,
+                trace?: DiagnosticTrace,
+            ) => MusicSource | undefined;
         },
     ) {}
     diagnostics() {
@@ -319,6 +323,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         let playingItemId = queue.snapshot().currentItemId;
         let failure: { cause: unknown } | undefined;
         let complete = true;
+        let unavailableCount = 0;
         const emit = () => {
             try {
                 this.options.onSnapshot?.(queue.snapshot());
@@ -412,7 +417,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                 const selectedSource =
                     track.trackReference === sessionTrack.trackReference
                         ? source
-                        : this.options.createSource?.(track);
+                        : this.options.createSource?.(track, trace);
 
                 if (!selectedSource) {
                     throw new MusicPilotFailure("track source admission");
@@ -455,6 +460,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                               ),
                     onState: (state) => {
                         if (state === "playing" && queue.playing(itemId)) {
+                            unavailableCount = 0;
                             startup?.("ok");
                             emit();
                         }
@@ -488,6 +494,35 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                         !controller.signal.aborted
                     ) {
                         continue;
+                    }
+
+                    if (
+                        cause instanceof MusicPilotFailure &&
+                        track.trackReference.startsWith("youtube:") &&
+                        [
+                            "track YouTube unavailable",
+                            "track YouTube authentication required",
+                        ].includes(cause.phase) &&
+                        !playback.cleanupIncomplete &&
+                        !controller.signal.aborted &&
+                        !this.itemCancellation.signal.aborted &&
+                        queue.unavailable(
+                            itemId,
+                            unavailableCount < upcomingQueueLimit,
+                        )
+                    ) {
+                        unavailableCount++;
+                        trace?.emit("queue.unavailable", { outcome: "failed" });
+                        emit();
+
+                        if (
+                            queue.snapshot().state === "transitioning" &&
+                            unavailableCount <= upcomingQueueLimit
+                        ) {
+                            continue;
+                        }
+
+                        throw new MusicPilotFailure("queue no playable tracks");
                     }
 
                     throw cause;

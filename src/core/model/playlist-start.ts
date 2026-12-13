@@ -1,10 +1,12 @@
 import type {
+    QueueContributor,
     SessionActor,
     SessionRejection,
     SessionTrack,
 } from "@discordmusic/core/model/playback-session.js";
 
 export interface StartPlaylistRequest extends SessionActor {
+    readonly addedBy?: QueueContributor;
     readonly voiceChannelId: string;
     readonly requestId: string;
     readonly expectedRuntimeId: string;

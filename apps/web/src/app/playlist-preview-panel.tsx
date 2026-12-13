@@ -3,6 +3,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import ActionButton from "@discordmusic/web/app/action-button";
+import {
+    automaticImport,
+    hasActiveQueue,
+    sameImportContext,
+} from "@discordmusic/web/lib/automatic-import";
 
 import {
     playlistPageSize,
@@ -60,6 +65,16 @@ export default function PlaylistPreviewPanel({
 
     const [url, setUrl] = useState("");
 
+    const [autoAdd, setAutoAdd] = useState(true);
+
+    const [excluded, setExcluded] = useState<BrowserPlaylistPreview["items"]>(
+        [],
+    );
+
+    const latest = useRef({ playback, online, channelId });
+
+    latest.current = { playback, online, channelId };
+
     const [mode, setMode] = useState<SourceMode>("playlist");
 
     const [result, setResult] = useState<BrowserPlaylistPreview | null>(null);
@@ -67,6 +82,8 @@ export default function PlaylistPreviewPanel({
     const [message, setMessage] = useState("");
 
     const [loading, setLoading] = useState(false);
+
+    const [progress, setProgress] = useState<string | null>(null);
 
     const [chosen, setChosen] = useState<readonly number[]>([]);
 
@@ -94,10 +111,12 @@ export default function PlaylistPreviewPanel({
         setLoading(false);
     };
     const preview = async (extend = false) => {
-        if (activeImport.current) {
+        if (activeImport.current || active.current) {
             return;
         }
 
+        const searchOrigin = latest.current.playback;
+        const searchChannel = latest.current.channelId;
         const previous = extend ? result : null;
         const limit =
             mode === "track"
@@ -109,7 +128,9 @@ export default function PlaylistPreviewPanel({
                           previous.limit + playlistPageSize,
                           playlistPreviewLimit,
                       )
-                    : playlistPageSize;
+                    : autoAdd
+                      ? playlistPreviewLimit
+                      : playlistPageSize;
 
         if (
             extend &&
@@ -128,11 +149,13 @@ export default function PlaylistPreviewPanel({
         if (!previous) {
             setResult(null);
             setChosen([]);
+            setExcluded([]);
         }
 
         setMessage("");
         setImportMessage("");
         setLoading(true);
+        setProgress(null);
 
         try {
             const next = await readPlaylistPreview(
@@ -142,6 +165,16 @@ export default function PlaylistPreviewPanel({
                 controller.signal,
                 limit,
                 mode,
+                (checked, total) => {
+                    if (
+                        active.current === controller &&
+                        !controller.signal.aborted
+                    ) {
+                        setProgress(
+                            `Проверяем доступность: ${checked} из ${total}…`,
+                        );
+                    }
+                },
             );
 
             if (active.current === controller && !controller.signal.aborted) {
@@ -165,6 +198,25 @@ export default function PlaylistPreviewPanel({
                     setChosen((current) =>
                         previous ? [...current, ...added] : added,
                     );
+
+                    if (autoAdd && !extend) {
+                        active.current = null;
+                        setLoading(false);
+
+                        if (
+                            !sameImportContext(
+                                searchOrigin,
+                                latest.current.playback,
+                            ) ||
+                            searchChannel !== latest.current.channelId
+                        ) {
+                            setImportMessage(
+                                "Сеанс или канал изменился во время поиска. Проверьте список и добавьте треки вручную.",
+                            );
+                        } else {
+                            await append(next, added, true);
+                        }
+                    }
                 }
             }
         } catch (cause: unknown) {
@@ -202,31 +254,75 @@ export default function PlaylistPreviewPanel({
     const remaining = canAppend
         ? upcomingQueueLimit - (playback?.upcoming.length ?? 0)
         : upcomingQueueLimit + 1;
-    const append = async () => {
+    const append = async (
+        selection = result,
+        positions = chosen,
+        automatic = false,
+    ) => {
+        const {
+            playback: current,
+            online: connected,
+            channelId: channel,
+        } = latest.current;
+        const adding = hasActiveQueue(current);
+        const starting = Boolean(
+            current &&
+            channel &&
+            (current.state === "idle" ||
+                (["completed", "stopped", "failed"].includes(current.state) &&
+                    current.cleanupComplete === true)),
+        );
+
         if (
-            !result ||
-            loading ||
-            !playback ||
-            (!canAppend && !canStart) ||
-            !online ||
-            !chosen.length ||
-            chosen.length > remaining ||
+            !selection ||
+            (!automatic && loading) ||
+            !current ||
+            (!adding && !starting) ||
+            !connected ||
             activeImport.current
         ) {
+            if (automatic) {
+                setImportMessage(
+                    "Добавление не выполнено. Подтвердите доступ и выберите голосовой канал.",
+                );
+            }
+
             return;
         }
 
-        const origin = playback;
-        const starting = !canAppend && canStart;
-        const items = result.items.flatMap((item) =>
-            chosen.includes(item.position) &&
+        const origin = current;
+        const plan = automatic
+            ? automaticImport(selection, current, upcomingQueueLimit)
+            : null;
+        const selected = plan?.selected ?? positions;
+        const capacity = adding
+            ? upcomingQueueLimit - current.upcoming.length
+            : upcomingQueueLimit + 1;
+
+        if (plan) {
+            setExcluded(plan.excluded);
+            setChosen(plan.selected);
+        }
+
+        if (!selected.length || selected.length > capacity) {
+            setImportMessage(
+                plan?.excluded.length
+                    ? `Очередь заполнена. Не добавлено: ${plan.excluded.length}.`
+                    : "Доступных позиций для добавления нет.",
+            );
+
+            return;
+        }
+
+        const items = selection.items.flatMap((item) =>
+            selected.includes(item.position) &&
             item.status === "admitted" &&
             item.videoId
                 ? [
                       {
                           position: item.position,
                           videoId: item.videoId,
-                          ...(result.previewId
+                          ...(selection.previewId
                               ? { trackReference: item.trackReference }
                               : {}),
                       },
@@ -239,30 +335,31 @@ export default function PlaylistPreviewPanel({
         activeImport.current = controller;
         setImporting(true);
         setImportMessage(
-            starting
+            !adding && starting
                 ? "Проверяем выбранные позиции и запускаем плейлист…"
                 : "Проверяем выбранные позиции и добавляем пакет…",
         );
 
         try {
-            const receipt = starting
-                ? await startPlaylistItems(
-                      origin,
-                      channelId,
-                      url.trim(),
-                      items,
-                      csrfToken,
-                      controller.signal,
-                      result.previewId,
-                  )
-                : await addPlaylistItems(
-                      origin,
-                      url.trim(),
-                      items,
-                      csrfToken,
-                      controller.signal,
-                      result.previewId,
-                  );
+            const receipt =
+                !adding && starting
+                    ? await startPlaylistItems(
+                          origin,
+                          channel,
+                          url.trim(),
+                          items,
+                          csrfToken,
+                          controller.signal,
+                          selection.previewId,
+                      )
+                    : await addPlaylistItems(
+                          origin,
+                          url.trim(),
+                          items,
+                          csrfToken,
+                          controller.signal,
+                          selection.previewId,
+                      );
 
             if (activeImport.current !== controller) {
                 return;
@@ -270,7 +367,7 @@ export default function PlaylistPreviewPanel({
 
             setChosen([]);
             const confirmed = await (
-                starting && "sessionId" in receipt
+                !adding && starting && "sessionId" in receipt
                     ? onStartResult(
                           origin,
                           receipt as { sessionId: string; revision: number },
@@ -282,7 +379,7 @@ export default function PlaylistPreviewPanel({
             if (activeImport.current === controller) {
                 setImportMessage(
                     confirmed
-                        ? starting
+                        ? !adding && starting
                             ? `Запуск принят. Треков: ${receipt.itemIds.length}.`
                             : `Добавлено в очередь: ${receipt.itemIds.length}.`
                         : "Пакет принят. Сеанс изменился или состояние ещё не подтверждено; проверьте очередь.",
@@ -317,7 +414,7 @@ export default function PlaylistPreviewPanel({
                     : playbackError((cause as PlaybackApiFailure).code),
             );
             const recovered = await (
-                starting
+                !adding && starting
                     ? onStartResult(origin, null, controller.signal)
                     : onQueueResult(origin, null, controller.signal)
             ).catch(() => false);
@@ -433,8 +530,22 @@ export default function PlaylistPreviewPanel({
                     />
                 </div>
             </form>
+            <label className="playlist-auto-add">
+                <input
+                    type="checkbox"
+                    aria-label="Добавлять сразу"
+                    checked={autoAdd}
+                    disabled={loading || importing}
+                    onChange={(event) => setAutoAdd(event.target.checked)}
+                />
+                Добавлять сразу
+                <span className="sr-only">
+                    : после поиска добавляются доступные треки, которые
+                    помещаются в очередь
+                </span>
+            </label>
             <div className="playlist-feedback" role="status" aria-live="polite">
-                {loading && <p>Получаем список треков…</p>}
+                {loading && <p>{progress ?? "Получаем список треков…"}</p>}
                 {message && <p>{message}</p>}
                 {importMessage && <p>{importMessage}</p>}
                 {chosen.length > remaining ? (
@@ -452,7 +563,36 @@ export default function PlaylistPreviewPanel({
             <div className="playlist-result-area">
                 {result ? (
                     <>
+                        {excluded.length > 0 && (
+                            <details className="playlist-capacity-report">
+                                <summary>
+                                    Не добавлено: недостаточно места (
+                                    {excluded.length})
+                                </summary>
+                                <ol>
+                                    {excluded.map((item) => (
+                                        <li key={item.position}>
+                                            {item.position + 1}. {item.title}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </details>
+                        )}
                         <div className="playlist-result-summary">
+                            {result.items.some(
+                                (item) => item.status === "unavailable",
+                            ) && (
+                                <p>
+                                    Исключено до добавления:{" "}
+                                    {
+                                        result.items.filter(
+                                            (item) =>
+                                                item.status === "unavailable",
+                                        ).length
+                                    }
+                                    . Причина указана у каждой записи ниже.
+                                </p>
+                            )}
                             <p>
                                 Позиций: {result.items.length}. Доступно:{" "}
                                 {
@@ -558,8 +698,11 @@ export default function PlaylistPreviewPanel({
                             <summary>Условия добавления</summary>
                             <p>
                                 В пакет попадут только выбранные показанные
-                                позиции. Доступность аудио дополнительно
-                                проверяется при воспроизведении.
+                                позиции, прошедшие предварительную проверку.
+                                Если принятая запись станет недоступна перед
+                                запуском, очередь перейдёт к следующей. Проверка
+                                метаданных не гарантирует непрерывность будущего
+                                аудиопотока.
                             </p>
                         </details>
                     </>

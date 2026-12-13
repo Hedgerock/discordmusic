@@ -11,6 +11,9 @@ export class PlaylistPreviewFailure extends Error {
 
 export const unavailableReasons = {
     YOUTUBE_VIDEO_UNAVAILABLE: "Видео недоступно в YouTube",
+    YOUTUBE_AUTH_REQUIRED: "Запись требует авторизации в YouTube",
+    YOUTUBE_CHECK_FAILED:
+        "Не удалось подтвердить доступность. Повторите поиск позднее",
     UNMAPPED_VIDEO: "Проверенная запись в аудиокаталоге пока не найдена",
     MAPPED_TITLE_CHANGED: "Название записи изменилось; требуется проверка",
     MAPPED_DURATION_UNKNOWN: "Не удалось проверить длительность записи",
@@ -23,6 +26,11 @@ export const playlistPreviewLimit = 150;
 export const playlistPreviewLimitBytes = 512 * 1024;
 
 export interface BrowserPlaylistPreview {
+    readonly verification?: {
+        readonly checked: number;
+        readonly total: number;
+        readonly complete: boolean;
+    };
     readonly previewId?: string;
     readonly kind?: SourceMode;
     readonly schema: 2;
@@ -97,6 +105,24 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
                       typeof item.code === "string" &&
                       Object.hasOwn(unavailableReasons, item.code)),
         )
+    ) {
+        throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
+    }
+
+    if (
+        value.verification !== undefined &&
+        (!value.previewId ||
+            !object(value.verification) ||
+            !Number.isSafeInteger(value.verification.checked) ||
+            !Number.isSafeInteger(value.verification.total) ||
+            (value.verification.checked as number) < 0 ||
+            (value.verification.total as number) < 0 ||
+            (value.verification.total as number) > value.items.length ||
+            (value.verification.checked as number) >
+                (value.verification.total as number) ||
+            typeof value.verification.complete !== "boolean" ||
+            value.verification.complete !==
+                (value.verification.checked === value.verification.total))
     ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
     }
@@ -193,6 +219,7 @@ export async function readPlaylistPreview(
     parent: AbortSignal,
     limit: number = playlistPageSize,
     mode: SourceMode = "playlist",
+    onProgress?: (checked: number, total: number) => void,
 ): Promise<BrowserPlaylistPreview> {
     if (
         !(mode === "track"
@@ -239,13 +266,118 @@ export async function readPlaylistPreview(
         throw new PlaylistPreviewFailure(response.status, code);
     }
 
-    const parsed = parsePlaylistPreview(value);
+    let parsed = parsePlaylistPreview(value);
 
     if (
         parsed.limit !== limit ||
         (mode !== "playlist" && parsed.kind !== mode)
     ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
+    }
+
+    for (
+        let steps = 0;
+        parsed.verification && !parsed.verification.complete;
+        steps++
+    ) {
+        if (steps >= 50 || !parsed.previewId) {
+            throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
+        }
+
+        const before = parsed;
+
+        onProgress?.(before.verification!.checked, before.verification!.total);
+        const endpoint = `/api/guilds/${encodeURIComponent(guildId)}/playback/playlist-preview/${encodeURIComponent(parsed.previewId)}/verify`;
+        let response: Response | undefined;
+        let next: unknown;
+
+        for (let busy = 0; busy <= 60; busy++) {
+            const stepSignal = AbortSignal.any([
+                parent,
+                AbortSignal.timeout(25_000),
+            ]);
+
+            response = await fetch(endpoint, {
+                method: "POST",
+                signal: stepSignal,
+                cache: "no-store",
+                credentials: "same-origin",
+                redirect: "error",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrfToken,
+                },
+                body: JSON.stringify({ url }),
+            });
+            next = await boundedPreviewJson(response, stepSignal);
+
+            if (response.ok) {
+                break;
+            }
+
+            const code =
+                object(next) &&
+                object(next.error) &&
+                typeof next.error.code === "string"
+                    ? next.error.code
+                    : "REQUEST_FAILED";
+
+            if (
+                response.status !== 429 ||
+                code !== "SOURCE_BUSY" ||
+                busy === 60
+            ) {
+                throw new PlaylistPreviewFailure(response.status, code);
+            }
+
+            await new Promise<void>((resolve, reject) => {
+                const abort = () => {
+                    clearTimeout(timer);
+                    reject(parent.reason);
+                };
+                const timer = setTimeout(() => {
+                    parent.removeEventListener("abort", abort);
+                    resolve();
+                }, 500);
+
+                parent.addEventListener("abort", abort, { once: true });
+
+                if (parent.aborted) {
+                    parent.removeEventListener("abort", abort);
+                    abort();
+                }
+            });
+        }
+
+        parent.throwIfAborted();
+        const updated = parsePlaylistPreview(next);
+
+        if (
+            updated.previewId !== before.previewId ||
+            updated.kind !== before.kind ||
+            updated.playlistId !== before.playlistId ||
+            updated.limit !== before.limit ||
+            !updated.verification ||
+            updated.verification.total !== before.verification!.total ||
+            updated.verification.checked <= before.verification!.checked ||
+            updated.items.length !== before.items.length ||
+            updated.items.some(
+                (item, index) =>
+                    item.position !== before.items[index]!.position ||
+                    item.videoId !== before.items[index]!.videoId ||
+                    item.title !== before.items[index]!.title,
+            )
+        ) {
+            throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
+        }
+
+        parsed = updated;
+    }
+
+    parent.throwIfAborted();
+
+    if (parsed.verification) {
+        onProgress?.(parsed.verification.checked, parsed.verification.total);
     }
 
     return parsed;
@@ -269,9 +401,13 @@ export function playlistPreviewError(cause: unknown): string {
                     "Нужна ссылка на радиомикс RD выбранного видео.",
                 SOURCE_PROCESS_FAILED:
                     "Не удалось получить запись YouTube. Повторите запрос.",
-                SOURCE_TIMEOUT: "YouTube не ответил вовремя. Повторите запрос.",
+                SOURCE_VIDEO_UNAVAILABLE:
+                    "Видео недоступно в YouTube. Запись не добавлена.",
                 UNAVAILABLE_VIDEO:
-                    "Видео недоступно или не подходит для воспроизведения.",
+                    "Запись недоступна текущему источнику и не добавлена.",
+                SOURCE_PREVIEW_PENDING:
+                    "Дождитесь завершения проверки записей.",
+                SOURCE_TIMEOUT: "YouTube не ответил вовремя. Повторите запрос.",
                 INVALID_RADIO_QUEUE: "Не удалось получить очередь радиомикса.",
                 RADIO_SEED_MISMATCH: "Радиомикс изменился. Повторите запрос.",
                 INVALID_PLAYLIST_URL:

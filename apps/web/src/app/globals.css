@@ -1676,6 +1676,50 @@ main,
 .playlist-feedback {
     scrollbar-gutter: stable;
 }
+
+.auth-card .queue-contributor,
+.queue-motion-layer .queue-contributor {
+    min-width: 0;
+    margin: 3px 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #9db4a4;
+    font-size: 10px;
+    line-height: 16px;
+}
+.queue-motion-layer {
+    position: fixed;
+    z-index: 20;
+    pointer-events: none;
+    margin: 0;
+}
+.playlist-auto-add {
+    display: flex;
+    align-items: center;
+    flex: 0 0 24px;
+    gap: 7px;
+    min-height: 24px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.playlist-auto-add input {
+    accent-color: #b9e9ac;
+    margin: 0;
+}
+.playlist-capacity-report {
+    margin: 4px 0 8px;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+.playlist-capacity-report summary {
+    cursor: pointer;
+    color: #e4cfa1;
+}
+.playlist-capacity-report ol {
+    list-style: none;
+    padding-left: 8px;
+}
 .account-profile {
     order: 1;
 }

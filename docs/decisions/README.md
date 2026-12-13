@@ -130,4 +130,18 @@
 - **Номер:** ADR-0033 **Решение:** [Изложение технических результатов и
   редакционная история][adr-0033]
 
+- **Номер:** ADR-0034 **Решение:** [Участники общей очереди и автоматическое
+  добавление][adr-0034]
+
+[adr-0034]: records/ADR-0034-shared-queue-contributors-and-import.md
 [adr-0033]: records/ADR-0033-evidence-focused-documentation.md
+
+- **Номер:** ADR-0035 **Решение:** [Проверка источника перед импортом и пропуск
+  недоступных записей][source-review]
+
+[source-review]: records/ADR-0035-source-verification-and-unavailable-entries.md
+
+- **Номер:** ADR-0036 **Решение:** [Представление участника без служебных
+  идентификаторов][contributor-presentation]
+
+[contributor-presentation]: records/ADR-0036-contributor-presentation.md

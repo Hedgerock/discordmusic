@@ -42,6 +42,13 @@ export function publicFailure(cause: unknown): SessionError {
     }
 
     if (cause instanceof MusicPilotFailure) {
+        if (cause.phase === "queue no playable tracks") {
+            return {
+                code: "NO_PLAYABLE_TRACKS",
+                message: "No playable tracks remain in the queue.",
+            };
+        }
+
         if (cause.phase === "pause (timeout)") {
             return {
                 code: "PAUSE_EXPIRED",
@@ -60,6 +67,13 @@ export function publicFailure(cause: unknown): SessionError {
             return {
                 code: "VOICE_ACCESS_REVOKED",
                 message: "The bot lost access to voice playback.",
+            };
+        }
+
+        if (cause.phase === "track YouTube authentication required") {
+            return {
+                code: "SOURCE_AUTH_REQUIRED",
+                message: "The source requires YouTube authentication.",
             };
         }
 

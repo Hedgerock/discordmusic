@@ -1,6 +1,8 @@
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type {
     PlaybackSession,
+    QueueContributor,
     QueueItem,
     SessionError,
     SessionRejectionCode,
@@ -49,6 +51,19 @@ const rejected = (code: QueueRejectionCode): QueueMutation => ({
 });
 const validId = (value: string): boolean =>
     typeof value === "string" && value.trim().length > 0 && value.length <= 128;
+const copyItem = (item: QueueItem): QueueItem =>
+    Object.freeze({
+        itemId: item.itemId,
+        trackReference: item.trackReference,
+        ...(item.addedBy
+            ? {
+                  addedBy: queueContributor(
+                      item.addedBy.userId,
+                      item.addedBy.displayName,
+                  ),
+              }
+            : {}),
+    });
 
 /** Pure state transitions. Callers own authentication, fresh IDs and audio resources. */
 export class PlaybackQueue {
@@ -118,12 +133,13 @@ export class PlaybackQueue {
             controlVersion: 0,
             state: "starting",
             currentItemId: input.first.itemId,
+            ...(input.first.addedBy
+                ? { currentAddedBy: copyItem(input.first).addedBy }
+                : {}),
             pauseRequested: false,
             track,
             positionMs: 0,
-            upcoming: Object.freeze(
-                upcoming.map((item) => Object.freeze({ ...item })),
-            ),
+            upcoming: Object.freeze(upcoming.map(copyItem)),
             history: Object.freeze([]),
             tracks: Object.freeze(
                 [...references].map((reference) =>
@@ -202,8 +218,12 @@ export class PlaybackQueue {
         trackReference: string,
         itemId: string,
         version: number,
+        addedBy?: QueueContributor,
     ): QueueMutation {
-        return this.addMany([{ itemId, trackReference }], version);
+        return this.addMany(
+            [{ itemId, trackReference, ...(addedBy ? { addedBy } : {}) }],
+            version,
+        );
     }
     addMany(
         items: readonly QueueItem[],
@@ -283,9 +303,7 @@ export class PlaybackQueue {
             {
                 upcoming: Object.freeze([
                     ...this.value.upcoming,
-                    ...items.map(({ itemId, trackReference }) =>
-                        Object.freeze({ itemId, trackReference }),
-                    ),
+                    ...items.map(copyItem),
                 ]),
             },
             true,
@@ -406,7 +424,10 @@ export class PlaybackQueue {
             return denied;
         }
 
-        const previous = this.value.history.at(-1);
+        const previousIndex = this.value.history.findLastIndex(
+            (item) => item.outcome !== "unavailable",
+        );
+        const previous = this.value.history[previousIndex];
 
         if (!previous) {
             return rejected("NO_PREVIOUS_TRACK");
@@ -429,6 +450,7 @@ export class PlaybackQueue {
         return this.update(
             {
                 currentItemId,
+                currentAddedBy: previous.addedBy,
                 track: this.catalog.get(previous.trackReference)!,
                 positionMs: 0,
                 state: "transitioning",
@@ -437,21 +459,33 @@ export class PlaybackQueue {
                     Object.freeze({
                         itemId: returnedItemId,
                         trackReference: this.value.track.trackReference,
+                        ...(this.value.currentAddedBy
+                            ? { addedBy: this.value.currentAddedBy }
+                            : {}),
                     }),
                     ...this.value.upcoming,
                 ]),
-                history: Object.freeze(this.value.history.slice(0, -1)),
+                history: Object.freeze(
+                    this.value.history.filter(
+                        (_, index) => index !== previousIndex,
+                    ),
+                ),
             },
             true,
             true,
         );
     }
-    private advance(outcome: "completed" | "skipped"): QueueMutation {
+    private advance(
+        outcome: "completed" | "skipped" | "unavailable",
+    ): QueueMutation {
         this.lastPause = undefined;
         const next = this.value.upcoming[0]!;
         const previous = Object.freeze({
             itemId: this.value.currentItemId,
             trackReference: this.value.track.trackReference,
+            ...(this.value.currentAddedBy
+                ? { addedBy: this.value.currentAddedBy }
+                : {}),
             outcome,
             positionMs: this.value.positionMs,
         });
@@ -459,11 +493,12 @@ export class PlaybackQueue {
         return this.update(
             {
                 currentItemId: next.itemId,
+                currentAddedBy: next.addedBy,
                 track: this.catalog.get(next.trackReference)!,
                 positionMs: 0,
                 state: "transitioning",
                 pauseRequested:
-                    outcome === "completed" && this.value.pauseRequested,
+                    outcome !== "skipped" && this.value.pauseRequested,
                 upcoming: Object.freeze(this.value.upcoming.slice(1)),
                 history: Object.freeze(
                     [...this.value.history, previous].slice(-20),
@@ -472,6 +507,22 @@ export class PlaybackQueue {
             true,
             true,
         );
+    }
+    unavailable(itemId: string, continueQueue = true): boolean {
+        if (
+            itemId !== this.value.currentItemId ||
+            !["starting", "transitioning"].includes(this.value.state)
+        ) {
+            return false;
+        }
+
+        if (continueQueue && this.value.upcoming.length) {
+            this.advance("unavailable");
+        } else {
+            this.update({ state: "stopping" });
+        }
+
+        return true;
     }
     complete(itemId: string): boolean {
         if (

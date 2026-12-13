@@ -35,6 +35,28 @@ export type CloseReason =
     | "server_shutdown"
     | "socket_closed";
 export interface DiagnosticFields {
+    readonly videoId?: string | undefined;
+    readonly metadataAvailability?:
+        | "public"
+        | "unlisted"
+        | "needs_auth"
+        | "private"
+        | "premium_only"
+        | "subscriber_only"
+        | "unknown"
+        | undefined;
+    readonly metadataReason?:
+        | "VERIFIED"
+        | "AUTH_REQUIRED"
+        | "UNAVAILABLE"
+        | "DURATION_MISMATCH"
+        | "IDENTITY_MISMATCH"
+        | "INVALID_METADATA"
+        | "EXTRACTOR_FAILURE"
+        | undefined;
+    readonly expectedDurationMs?: number | undefined;
+    readonly actualDurationMs?: number | undefined;
+    readonly metadataIdMatches?: boolean | undefined;
     readonly gatewayEvent?:
         | "client_ready"
         | "client_error"
@@ -82,6 +104,8 @@ export interface DiagnosticFields {
     readonly method?: "GET" | "POST" | "DELETE" | "OTHER" | undefined;
 }
 type DiagnosticEvent =
+    | "source.metadata"
+    | "queue.unavailable"
     | "playback.failure"
     | "phase.start"
     | "phase.end"
@@ -165,6 +189,13 @@ export class DiagnosticLog {
                 }
             }
 
+            if (
+                typeof fields.videoId === "string" &&
+                /^[a-zA-Z0-9_-]{11}$/.test(fields.videoId)
+            ) {
+                record.videoId = fields.videoId;
+            }
+
             for (const [key, values] of [
                 [
                     "gatewayEvent",
@@ -180,11 +211,28 @@ export class DiagnosticLog {
                         (
                             "ECONNRESET ETIMEDOUT ECONNREFUSED ENOTFOUND EAI_AGAIN EPIPE ABORT_ERR " +
                             Object.values(playbackFailureCodes).join(" ") +
+                            " SOURCE_BUSY SOURCE_TIMEOUT SOURCE_PROCESS_FAILED SOURCE_ARGUMENTS_FAILED SOURCE_ABORTED SOURCE_OUTPUT_LIMIT SOURCE_CLEANUP_FAILED SOURCE_VIDEO_UNAVAILABLE INVALID_SOURCE_METADATA UNAVAILABLE_VIDEO" +
                             " OTHER_PLAYBACK_FAILURE"
                         ).split(" "),
                     ),
                 ],
                 ["phase", phases],
+                [
+                    "metadataAvailability",
+                    new Set(
+                        "public unlisted needs_auth private premium_only subscriber_only unknown".split(
+                            " ",
+                        ),
+                    ),
+                ],
+                [
+                    "metadataReason",
+                    new Set(
+                        "VERIFIED AUTH_REQUIRED UNAVAILABLE DURATION_MISMATCH IDENTITY_MISMATCH INVALID_METADATA EXTRACTOR_FAILURE".split(
+                            " ",
+                        ),
+                    ),
+                ],
                 ["outcome", outcomes],
                 ["reason", reasons],
                 ["route", routes],
@@ -199,6 +247,8 @@ export class DiagnosticLog {
 
             for (const key of [
                 "durationMs",
+                "expectedDurationMs",
+                "actualDurationMs",
                 "positionMs",
                 "status",
                 "revision",
@@ -219,6 +269,7 @@ export class DiagnosticLog {
 
             for (const key of [
                 "opened",
+                "metadataIdMatches",
                 "graceful",
                 "ready",
                 "sdkReady",
@@ -257,6 +308,9 @@ const playbackFailureCodes: Readonly<Record<string, string>> = Object.freeze({
     "track YouTube format unavailable": "YOUTUBE_FORMAT_UNAVAILABLE",
     "track YouTube process interrupted": "YOUTUBE_PROCESS_INTERRUPTED",
     "track YouTube metadata": "YOUTUBE_METADATA_FAILURE",
+    "track YouTube authentication required": "YOUTUBE_AUTH_REQUIRED",
+    "track YouTube unavailable": "YOUTUBE_VIDEO_UNAVAILABLE",
+    "queue no playable tracks": "NO_PLAYABLE_TRACKS",
     "audio open YouTube first byte (timeout)": "SOURCE_FIRST_BYTE_TIMEOUT",
     "track source byte limit": "SOURCE_BYTE_LIMIT",
     "track source deadline": "SOURCE_DEADLINE",

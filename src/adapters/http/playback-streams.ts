@@ -51,18 +51,44 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
         positionMs: snapshot.positionMs,
         controlVersion: snapshot.controlVersion,
         currentItemId: snapshot.currentItemId,
+        ...(snapshot.currentAddedBy
+            ? {
+                  currentAddedBy: {
+                      userId: snapshot.currentAddedBy.userId,
+                      displayName: snapshot.currentAddedBy.displayName,
+                  },
+              }
+            : {}),
         queueVersion: snapshot.queueVersion,
         pauseRequested: snapshot.pauseRequested,
-        upcoming: snapshot.upcoming.map(({ itemId, trackReference }) => ({
-            itemId,
-            trackReference,
-        })),
+        upcoming: snapshot.upcoming.map(
+            ({ itemId, trackReference, addedBy }) => ({
+                itemId,
+                trackReference,
+                ...(addedBy
+                    ? {
+                          addedBy: {
+                              userId: addedBy.userId,
+                              displayName: addedBy.displayName,
+                          },
+                      }
+                    : {}),
+            }),
+        ),
         history: snapshot.history.map(
-            ({ itemId, trackReference, outcome, positionMs }) => ({
+            ({ itemId, trackReference, outcome, positionMs, addedBy }) => ({
                 itemId,
                 trackReference,
                 outcome,
                 positionMs,
+                ...(addedBy
+                    ? {
+                          addedBy: {
+                              userId: addedBy.userId,
+                              displayName: addedBy.displayName,
+                          },
+                      }
+                    : {}),
             }),
         ),
         tracks: snapshot.tracks.map(

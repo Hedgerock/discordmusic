@@ -28,6 +28,9 @@ import {
 import { PlaybackQueue } from "@discordmusic/core/model/playback-queue.js";
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 import { youtubePlan } from "../support/youtube-plan.js";
+import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
+import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
+import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { DiscordQueuePlayback } from "@discordmusic/adapters/discord/queue-playback.js";
 import {
@@ -103,6 +106,7 @@ function setup(
     analysis?: AnalysisPool,
     diagnosticLog?: DiagnosticLog,
     tracks?: readonly SessionTrack[],
+    sourceCleanup?: (track: SessionTrack) => Promise<void>,
 ) {
     const controller = new AbortController();
     const trace: string[] = [];
@@ -246,6 +250,7 @@ function setup(
                       inputFormat: "auto" as const,
                       close: async () => {
                           trace.push("extractor-close-" + track.trackReference);
+                          await sourceCleanup?.(track);
                       },
                   }),
               }
@@ -372,6 +377,121 @@ function analysisPool(
 }
 
 describe("one voice connection across queue item lifecycles", () => {
+    it.each([
+        ["manual", "public"],
+        ["automatic", "public"],
+        ["manual", "needs_auth"],
+        ["automatic", "needs_auth"],
+    ] as const)(
+        "should_preserve_metadata_policy_when_%s_transition_uses_fixed_pair_with_%s_second_video",
+        async (transition, availability) => {
+            //given
+            const plan = youtubePlan();
+            const records: Record<string, unknown>[] = [];
+            const diagnostics = new DiagnosticLog((line) =>
+                records.push(JSON.parse(line)),
+            );
+            const app = setup(2, undefined, diagnostics, plan.tracks);
+            const extractor = new YoutubeExtractor({
+                executable: "never-spawned.exe",
+            });
+            const metadata = vi
+                .spyOn(extractor, "metadata")
+                .mockImplementation(async (url) => {
+                    const id = new URL(url).searchParams.get("v")!;
+
+                    return {
+                        id,
+                        title: "Fixture",
+                        duration: 2,
+                        is_live: false,
+                        availability:
+                            id === "abcdefghijk" ? "public" : availability,
+                    };
+                });
+            const sources: YoutubeMusicSource[] = [];
+
+            source.resolve.mockImplementation((id, signal) => {
+                const card = plan.tracks.find(
+                    (track) => track.trackReference.split(":")[1] === id,
+                )!;
+                const selected = new YoutubeMusicSource(
+                    extractor,
+                    card,
+                    diagnostics.scope(),
+                );
+
+                sources.push(selected);
+
+                return selected.resolve(id, signal);
+            });
+            const running = app.execute();
+
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await running;
+                await Promise.all(sources.map((selected) => selected.close()));
+            });
+            await app.ready(0);
+
+            //when
+            if (transition === "manual") {
+                const current = app.snapshots.at(-1)!;
+
+                expect(
+                    app.adapter.transition(
+                        "next",
+                        {
+                            currentItemId: current.currentItemId,
+                            expectedQueueVersion: current.queueVersion,
+                            expectedControlVersion: current.controlVersion,
+                        },
+                        "unused-first",
+                        "unused-returned",
+                    ).status,
+                ).toBe("applied");
+            } else {
+                app.finish(0);
+            }
+
+            if (availability === "public") {
+                await app.ready(1);
+                app.finish(1);
+            }
+
+            const result = await running;
+
+            //then
+            expect(result.cleanupComplete).toBe(true);
+            expect(joinVoiceChannel).toHaveBeenCalledOnce();
+            expect(
+                metadata.mock.calls.map((call) =>
+                    new URL(call[0]).searchParams.get("v"),
+                ),
+            ).toEqual(["abcdefghijk", "lmnopqrstuv"]);
+            expect(
+                records.filter((record) => record.event === "source.metadata"),
+            ).toMatchObject([
+                { videoId: "abcdefghijk", metadataReason: "VERIFIED" },
+                {
+                    videoId: "lmnopqrstuv",
+                    metadataReason:
+                        availability === "public"
+                            ? "VERIFIED"
+                            : "AUTH_REQUIRED",
+                },
+            ]);
+            expect(result.state).toBe(
+                availability === "public" ? "completed" : "failed",
+            );
+
+            if (availability === "needs_auth") {
+                expect(result.error?.code).toBe("NO_PLAYABLE_TRACKS");
+                expect(source.open).toHaveBeenCalledOnce();
+                expect(transcodeAudio).toHaveBeenCalledOnce();
+            }
+        },
+    );
     it("should_play_two_youtube_cards_in_one_voice_connection_and_close_each_extractor_before_next", async () => {
         //given
         const plan = youtubePlan();
@@ -1418,5 +1538,219 @@ describe("one voice connection across queue item lifecycles", () => {
         });
         expect(source.open).toHaveBeenCalledOnce();
         expect(joinVoiceChannel).toHaveBeenCalledOnce();
+    });
+    function configureMetadata(
+        plan: ReturnType<typeof youtubePlan>,
+        failure: string,
+        rejectedIds: readonly string[],
+    ) {
+        const extractor = new YoutubeExtractor({
+            executable: "never-spawned.exe",
+        });
+        const sources: YoutubeMusicSource[] = [];
+
+        vi.spyOn(extractor, "metadata").mockImplementation(async (url) => {
+            const id = new URL(url).searchParams.get("v")!;
+
+            if (rejectedIds.includes(id) && failure !== "needs_auth") {
+                throw new YoutubeProbeFailure(failure);
+            }
+
+            return {
+                id,
+                duration: 2,
+                is_live: false,
+                availability: rejectedIds.includes(id)
+                    ? "needs_auth"
+                    : "public",
+            };
+        });
+        source.resolve.mockImplementation((id, signal) => {
+            const selected = new YoutubeMusicSource(
+                extractor,
+                plan.tracks.find(
+                    (track) => track.trackReference.split(":")[1] === id,
+                )!,
+            );
+
+            sources.push(selected);
+
+            return selected.resolve(id, signal);
+        });
+        onTestFinished(async () => {
+            await Promise.all(sources.map((selected) => selected.close()));
+        });
+    }
+
+    it.each(["manual", "automatic"] as const)(
+        "should_continue_in_same_voice_connection_when_%s_transition_reaches_confirmed_unavailable_video",
+        async (mode) => {
+            //given
+            const plan = youtubePlan("playlist", [
+                "abcdefghijk",
+                "hIkeKUVzjdI",
+                "zyxwvutsrqp",
+            ]);
+            const app = setup(2, undefined, undefined, plan.tracks);
+
+            configureMetadata(plan, "SOURCE_VIDEO_UNAVAILABLE", [
+                "hIkeKUVzjdI",
+            ]);
+            const running = app.execute();
+
+            onTestFinished(async () => {
+                app.controller.abort(new SessionStop());
+                await running;
+            });
+            await app.ready(0);
+
+            //when
+            if (mode === "manual") {
+                const current = app.snapshots.at(-1)!;
+
+                expect(
+                    app.adapter.transition(
+                        "next",
+                        {
+                            currentItemId: current.currentItemId,
+                            expectedQueueVersion: current.queueVersion,
+                            expectedControlVersion: current.controlVersion,
+                        },
+                        "unused",
+                        "unused-return",
+                    ).status,
+                ).toBe("applied");
+            } else {
+                app.finish(0);
+            }
+
+            await app.ready(1);
+            app.finish(1);
+            const result = await running;
+
+            //then
+            expect(result).toMatchObject({
+                state: "completed",
+                cleanupComplete: true,
+                error: null,
+            });
+            expect(result.track.trackReference).toBe(
+                plan.tracks[2]!.trackReference,
+            );
+            expect(result.history).toMatchObject([
+                { outcome: mode === "manual" ? "skipped" : "completed" },
+                {
+                    trackReference: plan.tracks[1]!.trackReference,
+                    outcome: "unavailable",
+                    positionMs: 0,
+                },
+            ]);
+            expect(joinVoiceChannel).toHaveBeenCalledOnce();
+            expect(source.open).toHaveBeenCalledTimes(2);
+            expect(transcodeAudio).toHaveBeenCalledTimes(2);
+            expect(
+                app.trace.indexOf(
+                    "extractor-close-" + plan.tracks[1]!.trackReference,
+                ),
+            ).toBeLessThan(app.trace.indexOf("source-open-1"));
+        },
+    );
+    it.each(["SOURCE_VIDEO_UNAVAILABLE", "needs_auth"])(
+        "should_end_with_actionable_error_when_all_remaining_entries_report_%s",
+        async (failure) => {
+            //given
+            const plan = youtubePlan();
+            const app = setup(2, undefined, undefined, plan.tracks);
+
+            configureMetadata(plan, failure, ["abcdefghijk", "lmnopqrstuv"]);
+            //when
+            const result = await app.execute();
+
+            //then
+            expect(result).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+                upcoming: [],
+                error: { code: "NO_PLAYABLE_TRACKS" },
+                history: [{ outcome: "unavailable" }],
+            });
+            expect(source.resolve).toHaveBeenCalledTimes(2);
+            expect(source.open).not.toHaveBeenCalled();
+            expect(transcodeAudio).not.toHaveBeenCalled();
+            expect(app.connection.destroy).toHaveBeenCalledTimes(
+                app.adapter.diagnostics().connections,
+            );
+        },
+    );
+    it.each([
+        "SOURCE_PROCESS_FAILED",
+        "SOURCE_TIMEOUT",
+        "INVALID_SOURCE_METADATA",
+    ])(
+        "should_stop_without_skipping_when_metadata_failure_is_%s",
+        async (failure) => {
+            //given
+            const plan = youtubePlan();
+            const app = setup(2, undefined, undefined, plan.tracks);
+
+            configureMetadata(plan, failure, ["abcdefghijk"]);
+            //when
+            const result = await app.execute();
+
+            //then
+            expect(result).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+                history: [],
+                error: { code: "SOURCE_UNAVAILABLE" },
+            });
+            expect(result.upcoming).toHaveLength(1);
+            expect(source.resolve).toHaveBeenCalledOnce();
+            expect(source.open).not.toHaveBeenCalled();
+        },
+    );
+    it("should_stop_without_advancing_when_unavailable_source_cleanup_is_incomplete", async () => {
+        //given
+        const plan = youtubePlan();
+        const app = setup(2, undefined, undefined, plan.tracks, async () => {
+            throw new Error("cleanup fixture");
+        });
+
+        configureMetadata(plan, "SOURCE_VIDEO_UNAVAILABLE", ["abcdefghijk"]);
+        //when
+        const result = await app.execute();
+
+        //then
+        expect(result).toMatchObject({
+            state: "failed",
+            cleanupComplete: false,
+            history: [],
+        });
+        expect(result.upcoming).toHaveLength(1);
+        expect(source.resolve).toHaveBeenCalledOnce();
+    });
+    it("should_preserve_stop_when_unavailable_result_arrives_after_cancellation", async () => {
+        //given
+        const plan = youtubePlan();
+        const app = setup(2, undefined, undefined, plan.tracks);
+        const gate = deferred<never>();
+
+        source.resolve.mockReturnValue(gate.promise);
+        const running = app.execute();
+
+        await vi.waitFor(() => expect(source.resolve).toHaveBeenCalledOnce());
+        //when
+        app.controller.abort(new SessionStop());
+        gate.reject(new MusicPilotFailure("track YouTube unavailable"));
+        const result = await running;
+
+        //then
+        expect(result).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+            history: [],
+            error: null,
+        });
+        expect(source.resolve).toHaveBeenCalledOnce();
     });
 });

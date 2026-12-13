@@ -11,12 +11,28 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- Queue occurrences now retain the adding Discord account ID and nickname,
+  including the current track and playback history. Confirmed row changes use
+  bounded animations with reduced-motion support.
+- The enabled-by-default automatic import option adds a track or the fitting
+  available portion of a playlist or radio preview on search. Capacity
+  exclusions are listed explicitly; manual selection remains available.
+
 - Added the project MIT license with the supplied 2026 copyright notice,
   consistent package metadata, and third-party licensing notes.
 
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- Recorded successful manual acceptance of contributor presentation. The next
+  interface iteration preserves the existing layout and tunnel proportions, with
+  secondary information revealed on request.
+
+- Contributor tooltips and track details now show names without technical
+  Discord identifiers. Missing display names use a neutral label while account
+  identity remains in queue data. Readability improvements and YouTube Shorts
+  support have dedicated plans; the broader page redesign remains a proposal.
 
 - Documentation now uses impersonal, evidence-focused reporting and describes
   development through iterations and component changes. Historical wording is
@@ -31,6 +47,18 @@ revisions are tracked through checksum history.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- YouTube playlist and radio imports now verify source access in cancellable
+  batches before adding entries. Excluded records retain explicit reasons and
+  the player keeps running while verification progresses. Confirmed unavailable
+  queued records are marked in history and skipped after successful cleanup; an
+  exhausted playable remainder receives an actionable error. Unknown source
+  failures and Discord access failures still stop the session.
+
+- YouTube metadata marked as requiring authentication now produces an explicit
+  source-access message. Bounded metadata diagnostics identify the video,
+  availability and duration checks, separating source admission from transition
+  timing without weakening playback validation.
 
 - [Fixed: part 1][doc-3]
 

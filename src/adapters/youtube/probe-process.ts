@@ -3,6 +3,8 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import { youtubeMetadataUnavailable } from "@discordmusic/adapters/youtube/metadata-failure.js";
+
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 
 export type ProbeCommand = { executable: string; prefix?: readonly string[] };
@@ -103,7 +105,11 @@ async function capture(
     command: ProbeCommand,
     args: readonly string[],
     signal: AbortSignal,
-    limits: { bytes: number; timeoutMs: number } = {
+    limits: {
+        bytes: number;
+        timeoutMs: number;
+        videoId?: string | undefined;
+    } = {
         bytes: 2 * 1024 * 1024,
         timeoutMs: 45_000,
     },
@@ -117,6 +123,7 @@ async function capture(
     const chunks: Buffer[] = [];
     let bytes = 0;
     let stderr = Buffer.alloc(0);
+    let stderrTruncated = false;
     let failure: YoutubeProbeFailure | undefined;
     let stopping: Promise<void> | undefined;
     let rejectFailure: (error: Error) => void = () => undefined;
@@ -134,9 +141,11 @@ async function capture(
 
     signal.addEventListener("abort", abort, { once: true });
 
-    if (argumentCheck) {
+    if (argumentCheck || limits.videoId) {
         process.child.stderr.on("data", (chunk: Buffer) => {
             const remaining = 4096 - stderr.length;
+
+            stderrTruncated ||= chunk.length > remaining;
 
             if (remaining > 0) {
                 stderr = Buffer.concat([stderr, chunk.subarray(0, remaining)]);
@@ -176,7 +185,15 @@ async function capture(
             throw new YoutubeProbeFailure(
                 code === 2
                     ? "SOURCE_ARGUMENTS_FAILED"
-                    : "SOURCE_PROCESS_FAILED",
+                    : code === 1 &&
+                        !stderrTruncated &&
+                        limits.videoId &&
+                        youtubeMetadataUnavailable(
+                            stderr.toString("utf8"),
+                            limits.videoId,
+                        )
+                      ? "SOURCE_VIDEO_UNAVAILABLE"
+                      : "SOURCE_PROCESS_FAILED",
             );
         }
 
@@ -192,7 +209,7 @@ export async function captureYoutubeProbe(
     command: ProbeCommand,
     args: readonly string[],
     signal: AbortSignal,
-    limits?: { bytes: number; timeoutMs: number },
+    limits?: { bytes: number; timeoutMs: number; videoId?: string | undefined },
 ): Promise<Buffer> {
     return capture(command, args, signal, limits);
 }

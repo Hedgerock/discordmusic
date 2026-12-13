@@ -72,8 +72,8 @@ export class YoutubeExtractor {
     ) {
         this.args = Object.freeze([...args]);
     }
-    claim(): () => void {
-        if (this.active >= 8) {
+    claim(reserved: 0 | 2 = 0): () => void {
+        if (this.active >= 8 - reserved) {
             throw new YoutubeProbeFailure("SOURCE_BUSY");
         }
 
@@ -91,8 +91,9 @@ export class YoutubeExtractor {
         url: string,
         signal: AbortSignal,
         radio = false,
+        reserved: 0 | 2 = 0,
     ): Promise<unknown> {
-        const release = this.claim();
+        const release = this.claim(reserved);
         let incomplete = false;
 
         try {
@@ -114,7 +115,17 @@ export class YoutubeExtractor {
                     url,
                 ],
                 signal,
-                { bytes: 2 * 1024 * 1024, timeoutMs: 15_000 },
+                {
+                    bytes: 2 * 1024 * 1024,
+                    timeoutMs: 15_000,
+                    ...(!radio
+                        ? {
+                              videoId:
+                                  new URL(url).searchParams.get("v") ??
+                                  undefined,
+                          }
+                        : {}),
+                },
             );
 
             try {

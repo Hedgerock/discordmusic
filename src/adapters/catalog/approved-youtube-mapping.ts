@@ -14,6 +14,8 @@ export const approvedYoutubeMapping = Object.freeze({
 
 export type PlaylistMappingCode =
     | "YOUTUBE_VIDEO_UNAVAILABLE"
+    | "YOUTUBE_AUTH_REQUIRED"
+    | "YOUTUBE_CHECK_FAILED"
     | "UNMAPPED_VIDEO"
     | "MAPPED_TITLE_CHANGED"
     | "MAPPED_DURATION_UNKNOWN"
