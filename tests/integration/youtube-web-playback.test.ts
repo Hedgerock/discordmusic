@@ -419,3 +419,241 @@ describe("frozen YouTube source through HTTP admission", () => {
         ).toEqual([]);
     });
 });
+
+describe("progressive import HTTP lifecycle", () => {
+    async function progressive() {
+        const plan = youtubePlan("playlist", [
+            "abcdefghijk",
+            "lmnopqrstuv",
+            "zyxwvutsrqp",
+            "12345678901",
+            "22222222222",
+            "33333333333",
+        ]);
+        const rest = deferred<void>();
+        const app = await setup(plan, async (track, signal) => {
+            if (plan.tracks.indexOf(track) >= 3) {
+                await new Promise<void>((resolve, reject) => {
+                    const abort = () => reject(signal.reason);
+
+                    signal.addEventListener("abort", abort, { once: true });
+                    void rest.promise
+                        .then(resolve)
+                        .finally(() =>
+                            signal.removeEventListener("abort", abort),
+                        );
+
+                    if (signal.aborted) {
+                        abort();
+                    }
+                });
+            }
+        });
+
+        app.playback.controls.autoPlaying = true;
+        const snapshot = app.playback.sessions.read(sessionRequest.guildId)!;
+        const body = {
+            requestId: randomUUID(),
+            voiceChannelId: sessionRequest.voiceChannelId,
+            url: sourceUrl,
+            mode: "playlist",
+            limit: 50,
+            expectedRuntimeId: snapshot.runtimeId,
+            expectedSessionId: snapshot.sessionId,
+            expectedRevision: snapshot.revision,
+        };
+        const read = async () =>
+            (
+                await (
+                    await fetch(app.origin + app.base + "/imports", {
+                        headers: app.headers,
+                    })
+                ).json()
+            ).operation;
+
+        return { ...app, plan, rest, body, report: read };
+    }
+    it("should_continue_after_the_admitting_http_client_disconnects_and_replay_without_duplicates", async () => {
+        //given
+        const app = await progressive();
+        const request = new AbortController();
+        const admitted = await fetch(app.origin + app.base + "/imports", {
+            method: "POST",
+            headers: app.headers,
+            body: JSON.stringify(app.body),
+            signal: request.signal,
+        });
+        const accepted = await admitted.json();
+
+        expect(admitted.status).toBe(202);
+        //when
+        request.abort();
+        await vi.waitFor(async () =>
+            expect((await app.report()).addedPositions).toEqual([0, 1, 2]),
+        );
+
+        //then
+        expect(app.playback.sessions.read(sessionRequest.guildId)!.state).toBe(
+            "playing",
+        );
+        expect((await app.post(app.base + "/imports", app.body)).status).toBe(
+            202,
+        );
+        expect((await app.report()).id).toBe(accepted.operation.id);
+
+        //when
+        app.rest.resolve();
+        await vi.waitFor(async () =>
+            expect((await app.report()).state).toBe("completed"),
+        );
+
+        //then
+        expect((await app.report()).addedPositions).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(
+            app.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(5);
+        expect(app.read).toHaveBeenCalledOnce();
+    });
+    it("should_cancel_remaining_work_on_logout_without_stopping_already_queued_audio", async () => {
+        //given
+        const app = await progressive();
+
+        await app.post(app.base + "/imports", app.body);
+        await vi.waitFor(async () =>
+            expect((await app.report()).addedPositions).toHaveLength(3),
+        );
+        //when
+        app.store.logout(app.session.session);
+        app.rest.resolve();
+        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+
+        //then
+        expect(
+            (
+                await fetch(app.origin + app.base + "/imports", {
+                    headers: app.headers,
+                })
+            ).status,
+        ).toBe(401);
+        expect(
+            app.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(2);
+        expect(app.playback.sessions.read(sessionRequest.guildId)!.state).toBe(
+            "playing",
+        );
+    });
+    it("should_require_csrf_and_reauthorize_cancel_then_preserve_the_inserted_prefix", async () => {
+        //given
+        const app = await progressive();
+        const noCsrf = { ...app.headers, "X-CSRF-Token": "wrong" };
+
+        //when
+        const denied = await fetch(app.origin + app.base + "/imports", {
+            method: "POST",
+            headers: noCsrf,
+            body: JSON.stringify(app.body),
+        });
+
+        //then
+        expect(denied.status).toBe(403);
+        expect(app.read).not.toHaveBeenCalled();
+        await app.post(app.base + "/imports", app.body);
+        await vi.waitFor(async () =>
+            expect((await app.report()).addedPositions).toHaveLength(3),
+        );
+        const operation = await app.report();
+
+        //when
+        const cancelled = await app.post(
+            app.base + "/imports/" + operation.id + "/cancel",
+            {},
+        );
+
+        app.rest.resolve();
+        await vi.waitFor(async () =>
+            expect((await app.report()).state).toBe("cancelled"),
+        );
+
+        //then
+        expect(cancelled.status).toBe(202);
+        expect(
+            app.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+        ).toHaveLength(2);
+    });
+});
+
+describe("selected queue card through HTTP", () => {
+    it("should_replay_activation_receipt_and_keep_other_occurrences_when_selected_from_pause", async () => {
+        //given
+        const plan = youtubePlan("playlist", [
+            "abcdefghijk",
+            "lmnopqrstuv",
+            "zyxwvutsrqp",
+            "12345678901",
+        ]);
+        const app = await setup(plan);
+
+        app.playback.controls.autoPlaying = true;
+        const preview = await (await app.preview()).json();
+
+        expect(
+            (
+                await app.post(
+                    app.base + "/source",
+                    app.startBody(preview.previewId),
+                )
+            ).status,
+        ).toBe(202);
+        await vi.waitFor(() =>
+            expect(
+                app.playback.sessions.read(sessionRequest.guildId)!.state,
+            ).toBe("playing"),
+        );
+        const origin = app.playback.sessions.read(sessionRequest.guildId)!;
+
+        expect(
+            app.playback.sessions.setPaused({
+                ...sessionRequest,
+                sessionId: origin.sessionId!,
+                currentItemId: origin.currentItemId!,
+                expectedControlVersion: origin.controlVersion,
+                paused: true,
+            }).status,
+        ).toBe("applied");
+        const paused = app.playback.sessions.read(sessionRequest.guildId)!;
+        const selected = paused.upcoming[1]!.itemId;
+        const body = {
+            requestId: randomUUID(),
+            itemId: selected,
+            currentItemId: paused.currentItemId,
+            expectedQueueVersion: paused.queueVersion,
+            expectedControlVersion: paused.controlVersion,
+        };
+        const path = app.base + "/" + paused.sessionId + "/activate";
+
+        //when
+        const response = await app.post(path, body);
+        const replay = await app.post(path, body);
+
+        //then
+        expect(response.status).toBe(202);
+        expect(replay.status).toBe(202);
+        expect(await replay.json()).toEqual(await response.json());
+        await vi.waitFor(() =>
+            expect(
+                app.playback.sessions.read(sessionRequest.guildId)!.state,
+            ).toBe("playing"),
+        );
+        const current = app.playback.sessions.read(sessionRequest.guildId)!;
+
+        expect(current.currentItemId).toBe(selected);
+        expect(current.upcoming.map((item) => item.itemId)).toEqual(
+            paused.upcoming
+                .filter((item) => item.itemId !== selected)
+                .map((item) => item.itemId),
+        );
+        expect(current.history).toHaveLength(1);
+        expect(current.pauseRequested).toBe(false);
+        expect(app.playback.controls.starts).toBe(2);
+    });
+});

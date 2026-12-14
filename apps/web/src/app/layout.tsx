@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "@discordmusic/web/app/globals.css";
+import "@discordmusic/web/app/workspace.css";
 
 export const metadata: Metadata = {
     title: "Discord Music — слушайте вместе",

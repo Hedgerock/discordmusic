@@ -99,6 +99,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
             visualization?: boolean;
             playlistPreview?: WebPlaybackOptions["playlistPreview"];
             youtube?: WebPlaybackOptions["youtube"];
+            playbackNow?: () => number;
         } = {},
     ) => {
         clearInterval(visualClock);
@@ -187,6 +188,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
             provider,
             playback: {
                 ...playback.options,
+                ...(options.playbackNow ? { now: options.playbackNow } : {}),
                 ...(options.youtube ? { youtube: options.youtube } : {}),
                 ...(options.playlistPreview
                     ? { playlistPreview: options.playlistPreview }

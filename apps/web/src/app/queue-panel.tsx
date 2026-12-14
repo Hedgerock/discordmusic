@@ -3,51 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
+import TooltipButton from "@discordmusic/web/app/tooltip-button";
+import { ActionIcon } from "@discordmusic/web/app/action-button";
 import { useQueueMotion } from "@discordmusic/web/hooks/use-queue-motion";
-
+import { usePointerQueue } from "@discordmusic/web/hooks/use-pointer-queue";
 import type {
     BrowserPlayback,
     BrowserQueueItem,
     QueueOperation,
 } from "@discordmusic/web/lib/playback";
-import {
-    formatPlaybackTime,
-    upcomingQueueLimit,
-} from "@discordmusic/web/lib/playback";
+import { formatPlaybackTime } from "@discordmusic/web/lib/playback";
 
-function Icon({
-    kind,
-}: {
-    readonly kind: "move" | "remove" | "up" | "down" | "confirm";
-}) {
-    return (
-        <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-            focusable="false"
-        >
-            {kind === "move" ? (
-                <>
-                    <path
-                        d="M9 5h1m4 0h1M9 12h1m4 0h1M9 19h1m4 0h1"
-                        strokeLinecap="round"
-                    />
-                </>
-            ) : kind === "remove" ? (
-                <path d="m6 6 12 12M6 18 18 6" />
-            ) : kind === "confirm" ? (
-                <path d="m5 12 4 4L19 6" />
-            ) : (
-                <path d={kind === "up" ? "m6 14 6-6 6 6" : "m6 10 6 6 6-6"} />
-            )}
-        </svg>
-    );
-}
 interface Draft {
     itemId: string;
     version: number;
@@ -55,6 +21,7 @@ interface Draft {
     index: number;
     keyboard: boolean;
 }
+
 export default function QueuePanel({
     snapshot,
     disabled,
@@ -68,43 +35,42 @@ export default function QueuePanel({
 }) {
     const [draft, setDraft] = useState<Draft | null>(null);
 
-    const motion = useRef<HTMLDivElement | null>(null);
-
-    useQueueMotion(
-        motion,
-        `${snapshot.runtimeId}:${snapshot.sessionId}`,
-        snapshot.queueVersion,
-    );
-
     const draftRef = useRef<Draft | null>(null);
 
-    const updateDraft = (value: Draft | null) => {
-        draftRef.current = value;
-        setDraft(value);
-    };
+    const motion = useRef<HTMLDivElement | null>(null);
 
     const [notice, setNotice] = useState("");
-
-    const handles = useRef(new Map<string, HTMLButtonElement>());
 
     const pendingFocus = useRef<string | null>(null);
 
     const heading = useRef<HTMLHeadingElement | null>(null);
 
+    useQueueMotion(
+        motion,
+        `${snapshot.runtimeId}:${snapshot.sessionId}`,
+        `${snapshot.queueVersion}:${draft?.itemId}:${draft?.index}`,
+    );
+
+    const updateDraft = (value: Draft | null) => {
+        draftRef.current = value;
+        setDraft(value);
+    };
     const restoreFocus = () => {
         const id = pendingFocus.current;
 
-        if (!id) {
+        if (!id || disabled) {
             return;
         }
 
-        const target = handles.current.get(id);
+        const target = motion.current?.querySelector<HTMLButtonElement>(
+            `[data-move-id="${id}"]`,
+        );
 
         if (target && !target.disabled) {
-            target.focus();
+            target.focus({ preventScroll: true });
             pendingFocus.current = null;
-        } else if (!target && !disabled) {
-            heading.current?.focus();
+        } else if (!target) {
+            heading.current?.focus({ preventScroll: true });
             pendingFocus.current = null;
         }
     };
@@ -128,9 +94,7 @@ export default function QueuePanel({
     }, [draft, online, snapshot.queueVersion, snapshot.sessionId]);
 
     useEffect(() => {
-        if (!disabled) {
-            restoreFocus();
-        }
+        restoreFocus();
     }, [disabled, snapshot.queueVersion]);
 
     const begin = (itemId: string, keyboard: boolean) => {
@@ -148,351 +112,317 @@ export default function QueuePanel({
         setNotice("");
     };
     const cancel = () => {
-        const id = draft?.itemId;
+        const id = draftRef.current?.itemId;
 
         updateDraft(null);
         setNotice("Перемещение отменено.");
 
         if (id) {
-            handles.current.get(id)?.focus();
+            pendingFocus.current = id;
+            restoreFocus();
         }
     };
     const choose = (index: number) => {
         const current = draftRef.current;
+        const next = Math.max(0, Math.min(snapshot.upcoming.length - 1, index));
 
-        if (current) {
-            updateDraft({
-                ...current,
-                index: Math.max(
-                    0,
-                    Math.min(snapshot.upcoming.length - 1, index),
-                ),
-            });
+        if (current && current.index !== next) {
+            updateDraft({ ...current, index: next });
         }
     };
     const commit = async () => {
-        const draft = draftRef.current;
+        const current = draftRef.current;
 
         if (
-            !draft ||
+            !current ||
             disabled ||
-            draft.version !== snapshot.queueVersion ||
-            draft.sessionId !== snapshot.sessionId
+            current.version !== snapshot.queueVersion ||
+            current.sessionId !== snapshot.sessionId
         ) {
             return;
         }
 
-        const id = draft.itemId;
+        const id = current.itemId;
         const rest = snapshot.upcoming.filter((x) => x.itemId !== id);
-        const beforeItemId = rest[draft.index]?.itemId ?? null;
 
         updateDraft(null);
+
+        if (
+            snapshot.upcoming.findIndex((x) => x.itemId === id) ===
+            current.index
+        ) {
+            return;
+        }
+
         setNotice("Ожидаем подтверждённый порядок…");
         const accepted = await onCommand({
             action: "move",
             itemId: id,
-            beforeItemId,
-            expectedQueueVersion: draft.version,
+            beforeItemId: rest[current.index]?.itemId ?? null,
+            expectedQueueVersion: current.version,
         });
 
         setNotice(
             accepted
-                ? "Команда принята. Показан порядок сервера."
+                ? "Порядок обновлён."
                 : "Порядок не подтверждён. Проверьте состояние очереди.",
         );
         pendingFocus.current = id;
         restoreFocus();
     };
+
+    const pointerStart = usePointerQueue(
+        motion,
+        `${snapshot.runtimeId}:${snapshot.sessionId}:${snapshot.queueVersion}`,
+        !disabled && active && online,
+        {
+            start: (id) => begin(id, false),
+            move: choose,
+            drop: () => {
+                void commit();
+            },
+            cancel,
+        },
+    );
+
     const metadata = (item: BrowserQueueItem) =>
         snapshot.tracks.find((x) => x.trackReference === item.trackReference)!;
-    const rowText = (item: BrowserQueueItem) => {
-        const track = metadata(item);
+    const order = snapshot.upcoming.filter((x) => x.itemId !== draft?.itemId);
 
-        return (
-            <div className="queue-metadata">
-                <p className="queue-title">{track.title}</p>
-                <p className="queue-artist">{track.artist}</p>
-                <QueueContributor contributor={item.addedBy} />
-                <details>
-                    <summary>Подробнее</summary>
-                    <p>{track.title}</p>
-                    <p>{track.artist}</p>
-                </details>
-            </div>
-        );
+    if (draft) {
+        const moving = snapshot.upcoming.find((x) => x.itemId === draft.itemId);
+
+        if (moving) {
+            order.splice(draft.index, 0, moving);
+        }
+    }
+
+    const activate = (itemId: string) => {
+        if (snapshot.currentItemId) {
+            void onCommand({ action: "activate", itemId });
+        }
     };
 
     return (
         <div className="queue-panel" ref={motion}>
+            <h4 className="sr-only" ref={heading} tabIndex={-1}>
+                Следующие треки
+            </h4>
             <div className="queue-scroll">
-                <h4 ref={heading} tabIndex={-1}>
-                    {snapshot.state === "failed" ? "Не проиграно" : "Далее"}{" "}
-                    <span>
-                        ({snapshot.upcoming.length}/{upcomingQueueLimit})
-                    </span>
-                </h4>
                 {!snapshot.upcoming.length ? (
                     <p className="queue-empty">Следующих треков пока нет.</p>
                 ) : (
                     <ol className="queue-list" aria-label="Следующие треки">
-                        {snapshot.upcoming.map((item, index) => (
-                            <li
-                                key={item.itemId}
-                                data-item-id={item.itemId}
-                                data-queue-motion-id={`upcoming:${item.itemId}`}
-                                className={
-                                    draft &&
-                                    snapshot.upcoming.filter(
-                                        (x) => x.itemId !== draft.itemId,
-                                    )[draft.index]?.itemId === item.itemId
-                                        ? "queue-row drop-before"
-                                        : "queue-row"
-                                }
-                                onDragOver={(event) => {
-                                    if (!draft || draft.keyboard || disabled) {
-                                        return;
-                                    }
+                        {snapshot.upcoming.map((item, index) => {
+                            const track = metadata(item);
+                            const moving = draft?.itemId === item.itemId;
 
-                                    event.preventDefault();
-                                    event.dataTransfer.dropEffect = "move";
-                                    const rest = snapshot.upcoming.filter(
-                                        (x) => x.itemId !== draft.itemId,
-                                    );
-                                    const at = rest.findIndex(
-                                        (x) => x.itemId === item.itemId,
-                                    );
-
-                                    if (at >= 0) {
-                                        choose(at);
-                                    }
-                                }}
-                                onDrop={(event) => {
-                                    event.preventDefault();
-
-                                    if (
-                                        draft &&
-                                        !draft.keyboard &&
-                                        event.dataTransfer.getData(
-                                            "application/x-discord-music-item",
-                                        ) === draft.itemId
-                                    ) {
-                                        void commit();
-                                    }
-                                }}
-                            >
-                                <span
-                                    className="queue-number"
-                                    aria-hidden="true"
+                            return (
+                                <li
+                                    key={item.itemId}
+                                    data-item-id={item.itemId}
+                                    data-queue-motion-id={`upcoming:${item.itemId}`}
+                                    className={`queue-row${moving ? " queue-drag-slot" : ""}`}
+                                    style={{
+                                        order: order.findIndex(
+                                            (x) => x.itemId === item.itemId,
+                                        ),
+                                    }}
                                 >
-                                    {index + 1}
-                                </span>
-                                {rowText(item)}
-                                <span className="queue-duration">
-                                    {formatPlaybackTime(
-                                        metadata(item).durationSeconds * 1000,
-                                    )}
-                                </span>
-                                <div className="queue-row-actions">
-                                    <button
-                                        className="queue-button"
-                                        aria-label={`Переместить трек ${index + 1}: ${metadata(item).title}`}
-                                        title="Переместить"
-                                        disabled={
-                                            disabled ||
-                                            !active ||
-                                            snapshot.upcoming.length < 2
-                                        }
-                                        ref={(element) => {
-                                            if (element) {
-                                                handles.current.set(
-                                                    item.itemId,
-                                                    element,
-                                                );
-                                            } else {
-                                                handles.current.delete(
-                                                    item.itemId,
-                                                );
+                                    <div className="queue-row-leading">
+                                        <TooltipButton
+                                            label={`Включить трек ${index + 1}: ${track.title}`}
+                                            className="queue-button queue-play"
+                                            disabled={
+                                                disabled ||
+                                                !active ||
+                                                !["playing", "paused"].includes(
+                                                    snapshot.state,
+                                                ) ||
+                                                Boolean(draft)
                                             }
-                                        }}
-                                        draggable={
-                                            !disabled &&
-                                            active &&
-                                            snapshot.upcoming.length > 1
-                                        }
-                                        onDragStart={(event) => {
-                                            begin(item.itemId, false);
-                                            event.dataTransfer.setData(
-                                                "application/x-discord-music-item",
-                                                item.itemId,
-                                            );
-                                            event.dataTransfer.effectAllowed =
-                                                "move";
-                                        }}
-                                        onDragEnd={() => {
-                                            if (!draftRef.current?.keyboard) {
-                                                updateDraft(null);
+                                            onClick={() =>
+                                                activate(item.itemId)
                                             }
-                                        }}
-                                        onClick={() => begin(item.itemId, true)}
-                                        onKeyDown={(event) => {
-                                            if (
-                                                !draft?.keyboard ||
-                                                draft.itemId !== item.itemId
-                                            ) {
-                                                return;
+                                        >
+                                            <ActionIcon kind="play" />
+                                        </TooltipButton>
+                                        <span
+                                            className="queue-number"
+                                            aria-hidden="true"
+                                        >
+                                            {order.findIndex(
+                                                (x) => x.itemId === item.itemId,
+                                            ) + 1}
+                                        </span>
+                                    </div>
+                                    <div className="queue-metadata">
+                                        <TooltipButton
+                                            label={track.title}
+                                            className="queue-title"
+                                            disabled={
+                                                disabled ||
+                                                !active ||
+                                                !["playing", "paused"].includes(
+                                                    snapshot.state,
+                                                ) ||
+                                                Boolean(draft)
                                             }
+                                            onClick={() =>
+                                                activate(item.itemId)
+                                            }
+                                        >
+                                            {track.title}
+                                        </TooltipButton>
+                                        <p
+                                            className="queue-artist"
+                                            title={track.artist}
+                                        >
+                                            {track.artist}
+                                        </p>
+                                        <QueueContributor
+                                            contributor={item.addedBy}
+                                        />
+                                        <details>
+                                            <summary>Подробнее</summary>
+                                            <p>{track.attribution}</p>
+                                        </details>
+                                    </div>
+                                    <span className="queue-duration">
+                                        {formatPlaybackTime(
+                                            track.durationSeconds * 1000,
+                                        )}
+                                    </span>
+                                    <div className="queue-row-actions">
+                                        <TooltipButton
+                                            label={`Переместить трек ${index + 1}: ${track.title}`}
+                                            className="queue-button queue-grip"
+                                            data-move-id={item.itemId}
+                                            disabled={
+                                                disabled ||
+                                                !active ||
+                                                snapshot.upcoming.length < 2
+                                            }
+                                            aria-pressed={moving}
+                                            onPointerDown={(event) =>
+                                                pointerStart(event, item.itemId)
+                                            }
+                                            onClick={(event) => {
+                                                if (event.detail === 0) {
+                                                    begin(item.itemId, true);
+                                                }
+                                            }}
+                                            onKeyDown={(event) => {
+                                                if (
+                                                    !draft?.keyboard ||
+                                                    draft.itemId !== item.itemId
+                                                ) {
+                                                    return;
+                                                }
 
-                                            if (
-                                                [
-                                                    "ArrowUp",
-                                                    "ArrowDown",
-                                                    "Home",
-                                                    "End",
-                                                    "Enter",
-                                                    "Escape",
-                                                ].includes(event.key)
-                                            ) {
-                                                event.preventDefault();
-                                            }
+                                                if (
+                                                    [
+                                                        "ArrowUp",
+                                                        "ArrowDown",
+                                                        "Home",
+                                                        "End",
+                                                        "Enter",
+                                                        "Escape",
+                                                        " ",
+                                                    ].includes(event.key)
+                                                ) {
+                                                    event.preventDefault();
+                                                }
 
-                                            if (event.key === "ArrowUp") {
-                                                choose(draft.index - 1);
-                                            } else if (
-                                                event.key === "ArrowDown"
-                                            ) {
-                                                choose(draft.index + 1);
-                                            } else if (event.key === "Home") {
-                                                choose(0);
-                                            } else if (event.key === "End") {
-                                                choose(
-                                                    snapshot.upcoming.length -
-                                                        1,
-                                                );
-                                            } else if (event.key === "Escape") {
-                                                cancel();
-                                            } else if (event.key === "Enter") {
-                                                void commit();
+                                                if (event.key === "ArrowUp") {
+                                                    choose(draft.index - 1);
+                                                } else if (
+                                                    event.key === "ArrowDown"
+                                                ) {
+                                                    choose(draft.index + 1);
+                                                } else if (
+                                                    event.key === "Home"
+                                                ) {
+                                                    choose(0);
+                                                } else if (
+                                                    event.key === "End"
+                                                ) {
+                                                    choose(
+                                                        snapshot.upcoming
+                                                            .length - 1,
+                                                    );
+                                                } else if (
+                                                    event.key === "Escape"
+                                                ) {
+                                                    cancel();
+                                                } else if (
+                                                    event.key === "Enter" ||
+                                                    event.key === " "
+                                                ) {
+                                                    void commit();
+                                                }
+                                            }}
+                                        >
+                                            <svg
+                                                viewBox="0 0 24 24"
+                                                width="20"
+                                                height="20"
+                                                fill="currentColor"
+                                                aria-hidden="true"
+                                            >
+                                                <path d="M8 4h3v3H8zm5 0h3v3h-3zM8 10h3v3H8zm5 0h3v3h-3zM8 16h3v3H8zm5 0h3v3h-3z" />
+                                            </svg>
+                                        </TooltipButton>
+                                        <TooltipButton
+                                            label={`Удалить трек ${index + 1}: ${track.title}`}
+                                            className="queue-button"
+                                            disabled={
+                                                disabled ||
+                                                !active ||
+                                                Boolean(draft)
                                             }
-                                        }}
-                                    >
-                                        <Icon kind="move" />
-                                    </button>
-                                    <button
-                                        className="queue-button"
-                                        aria-label={`Удалить трек ${index + 1}: ${metadata(item).title}`}
-                                        title="Удалить"
-                                        disabled={disabled || !active}
-                                        onClick={() => {
-                                            void onCommand({
-                                                action: "remove",
-                                                itemId: item.itemId,
-                                            });
-                                        }}
-                                    >
-                                        <Icon kind="remove" />
-                                    </button>
-                                </div>
-                            </li>
-                        ))}
-                    </ol>
-                )}
-                {draft && !draft.keyboard && (
-                    <div
-                        className="queue-drop-end"
-                        onDragOver={(event) => {
-                            event.preventDefault();
-                            choose(snapshot.upcoming.length - 1);
-                        }}
-                        onDrop={(event) => {
-                            event.preventDefault();
-
-                            if (
-                                event.dataTransfer.getData(
-                                    "application/x-discord-music-item",
-                                ) === draft.itemId
-                            ) {
-                                void commit();
-                            }
-                        }}
-                    >
-                        В конец очереди
-                    </div>
-                )}
-                {draft?.keyboard && (
-                    <div className="queue-move" aria-label="Перемещение трека">
-                        <p aria-live="polite">
-                            Предварительная позиция {draft.index + 1} из{" "}
-                            {snapshot.upcoming.length}. Стрелки — выбор, Enter —
-                            подтвердить, Escape — отменить.
-                        </p>
-                        <div className="queue-row-actions">
-                            <button
-                                className="queue-button"
-                                aria-label="Выше"
-                                disabled={disabled || draft.index === 0}
-                                onClick={() => choose(draft.index - 1)}
-                            >
-                                <Icon kind="up" />
-                            </button>
-                            <button
-                                className="queue-button"
-                                aria-label="Ниже"
-                                disabled={
-                                    disabled ||
-                                    draft.index === snapshot.upcoming.length - 1
-                                }
-                                onClick={() => choose(draft.index + 1)}
-                            >
-                                <Icon kind="down" />
-                            </button>
-                            <button
-                                className="queue-button"
-                                aria-label="Подтвердить перемещение"
-                                disabled={disabled}
-                                onClick={() => {
-                                    void commit();
-                                }}
-                            >
-                                <Icon kind="confirm" />
-                            </button>
-                            <button
-                                className="queue-button"
-                                aria-label="Отменить перемещение"
-                                onClick={cancel}
-                            >
-                                <Icon kind="remove" />
-                            </button>
-                        </div>
-                    </div>
-                )}
-                <h4>
-                    Ранее <span>({snapshot.history.length}/20)</span>
-                </h4>
-                {!snapshot.history.length ? (
-                    <p className="queue-empty">Предыдущих треков пока нет.</p>
-                ) : (
-                    <ol className="queue-list" aria-label="Предыдущие треки">
-                        {[...snapshot.history].reverse().map((item) => (
-                            <li
-                                className="queue-row queue-history"
-                                key={item.itemId}
-                                data-queue-motion-id={`history:${item.itemId}`}
-                            >
-                                {rowText(item)}
-                                <span className="queue-duration">
-                                    {item.outcome === "completed"
-                                        ? "Завершён"
-                                        : item.outcome === "unavailable"
-                                          ? "Недоступен"
-                                          : "Пропущен"}
-                                </span>
-                            </li>
-                        ))}
+                                            onClick={() => {
+                                                void onCommand({
+                                                    action: "remove",
+                                                    itemId: item.itemId,
+                                                });
+                                            }}
+                                        >
+                                            <ActionIcon kind="clear" />
+                                        </TooltipButton>
+                                    </div>
+                                </li>
+                            );
+                        })}
                     </ol>
                 )}
             </div>
-            <div className="queue-feedback" role="status" aria-live="polite">
-                {notice && <p className="queue-notice">{notice}</p>}
+            {draft?.keyboard && (
+                <div className="queue-move" aria-label="Перемещение трека">
+                    <p aria-live="polite">
+                        Предварительная позиция {draft.index + 1} из{" "}
+                        {snapshot.upcoming.length}. Стрелки — выбор, Enter —
+                        подтвердить, Escape — отменить.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            void commit();
+                        }}
+                    >
+                        Подтвердить перемещение
+                    </button>
+                    <button type="button" onClick={cancel}>
+                        Отменить перемещение
+                    </button>
+                </div>
+            )}
+            <div
+                className="queue-feedback sr-only"
+                role="status"
+                aria-live="polite"
+            >
+                {notice}
             </div>
         </div>
     );

@@ -23,3 +23,7 @@
 [entry-6]: web-playback-api.md
 [entry-7]: youtube-source-api.md
 [navigation]: ../README.md
+
+- [Фоновое добавление проверяемого источника][progressive]
+
+[progressive]: progressive-playlist-import.md

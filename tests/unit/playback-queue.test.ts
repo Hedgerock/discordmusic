@@ -597,3 +597,83 @@ describe("pure bounded playback queue", () => {
         },
     );
 });
+
+describe("selected occurrence activation", () => {
+    it("should_replay_a_completed_occurrence_from_pause_without_consuming_the_future_queue", () => {
+        //given
+        const queue = setup();
+
+        ["b", "c", "d"].forEach((id) => add(queue, id));
+        queue.playing("a");
+        queue.complete("a");
+        queue.playing("b");
+        queue.setPaused("b", queue.snapshot().controlVersion, true);
+        const before = queue.snapshot();
+
+        //when
+        const result = queue.activate(
+            { ...transition(queue), itemId: "a" },
+            "a-replay",
+        );
+
+        //then
+        const after = queue.snapshot();
+
+        expect(result.status).toBe("applied");
+        expect(after.currentItemId).toBe("a-replay");
+        expect(after.upcoming).toEqual(before.upcoming);
+        expect(after.positionMs).toBe(0);
+        expect(after.pauseRequested).toBe(false);
+        expect(
+            after.history.map(({ itemId, outcome }) => [itemId, outcome]),
+        ).toEqual([
+            ["a", "completed"],
+            ["b", "skipped"],
+        ]);
+        expect(queue.playing("a-replay")).toBe(true);
+    });
+    it("should_play_only_the_selected_occurrence_from_pause_and_keep_other_items_in_order", () => {
+        //given
+        const queue = setup();
+
+        ["b", "c", "d"].forEach((id) => add(queue, id));
+        queue.playing("a");
+        queue.setPaused("a", queue.snapshot().controlVersion, true);
+        const before = transition(queue);
+
+        //when
+        const result = queue.activate({ ...before, itemId: "c" });
+
+        //then
+        expect(result.status).toBe("applied");
+        expect(queue.snapshot().currentItemId).toBe("c");
+        expect(queue.snapshot().upcoming.map((item) => item.itemId)).toEqual([
+            "b",
+            "d",
+        ]);
+        expect(queue.snapshot().pauseRequested).toBe(false);
+        expect(
+            queue.snapshot().history.map((item) => [item.itemId, item.outcome]),
+        ).toEqual([["a", "skipped"]]);
+        expect(queue.playing("c")).toBe(true);
+        expect(queue.snapshot().state).toBe("playing");
+    });
+    it("should_reject_stale_activation_without_mutating_the_queue", () => {
+        //given
+        const queue = setup();
+
+        add(queue, "b");
+        queue.playing("a");
+        const stale = transition(queue);
+
+        add(queue, "c");
+        const before = queue.snapshot();
+
+        //when
+        const result = queue.activate({ ...stale, itemId: "b" });
+
+        //then
+        expect(result).toMatchObject({ code: "STALE_QUEUE" });
+        expect(queue.snapshot()).toEqual(before);
+    });
+});

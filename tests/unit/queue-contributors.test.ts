@@ -61,6 +61,7 @@ describe("queue contributor identity", () => {
     it("should_use_fresh_discord_identity_and_ignore_supplied_contributor_when_start_and_add_are_authorized", async () => {
         //given
         const app = createWebPlayback();
+        const avatarUrl = `https://cdn.discordapp.com/avatars/${request.actorId}/${"a".repeat(32)}.png?size=64`;
         const access = {
             check: async () => ({
                 status: "available" as const,
@@ -69,6 +70,7 @@ describe("queue contributor identity", () => {
                 canConnect: true,
                 botCanPlay: true,
                 actorDisplayName: "Verified nickname",
+                actorAvatarUrl: avatarUrl,
             }),
         };
 
@@ -96,6 +98,7 @@ describe("queue contributor identity", () => {
             expect(snapshot.currentAddedBy).toEqual({
                 userId: request.actorId,
                 displayName: "Verified nickname",
+                avatarUrl,
             });
             expect(snapshot.upcoming[0]!.addedBy).toEqual(
                 snapshot.currentAddedBy,
@@ -166,5 +169,45 @@ describe("queue contributor identity", () => {
         } finally {
             await app.sessions.close();
         }
+    });
+});
+
+describe("bounded contributor avatar", () => {
+    it("should_accept_only_the_same_account_public_discord_avatar_and_keep_it_in_queue_copies", () => {
+        //given
+        const avatarUrl = `https://cdn.discordapp.com/avatars/${request.actorId}/${"a".repeat(32)}.png?size=64`;
+        const contributor = queueContributor(
+            request.actorId,
+            "Listener",
+            avatarUrl,
+        );
+        const queue = new PlaybackQueue({
+            runtimeId: "runtime",
+            sessionId: "session",
+            guildId: "guild",
+            voiceChannelId: "voice",
+            first: {
+                itemId: "one",
+                trackReference: sessionTrack.trackReference,
+                addedBy: contributor,
+            },
+            tracks: [sessionTrack],
+        });
+
+        //when
+        const copied = queue.snapshot().currentAddedBy;
+
+        //then
+        expect(copied?.avatarUrl).toBe(avatarUrl);
+        expect(
+            queueContributor(
+                request.actorId,
+                "Listener",
+                "https://attacker.invalid/avatar.png",
+            ).avatarUrl,
+        ).toBeUndefined();
+        expect(
+            queueContributor(second.userId, "Listener", avatarUrl).avatarUrl,
+        ).toBeUndefined();
     });
 });

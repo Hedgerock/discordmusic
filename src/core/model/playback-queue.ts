@@ -60,6 +60,7 @@ const copyItem = (item: QueueItem): QueueItem =>
                   addedBy: queueContributor(
                       item.addedBy.userId,
                       item.addedBy.displayName,
+                      item.addedBy.avatarUrl,
                   ),
               }
             : {}),
@@ -67,6 +68,7 @@ const copyItem = (item: QueueItem): QueueItem =>
 
 /** Pure state transitions. Callers own authentication, fresh IDs and audio resources. */
 export class PlaybackQueue {
+    private awaitingItem: string | undefined;
     private value: QueueSnapshot;
     private catalog: Map<string, SessionTrack>;
     private readonly permanent: ReadonlySet<string>;
@@ -413,6 +415,47 @@ export class PlaybackQueue {
 
         return this.advance("skipped");
     }
+    activate(
+        request: QueueTransition & { readonly itemId: string },
+        replayItemId?: string,
+    ): QueueMutation {
+        const denied = this.transitionCheck(request);
+
+        if (denied) {
+            return denied;
+        }
+
+        if (!validId(request.itemId)) {
+            return rejected("INVALID_REQUEST");
+        }
+
+        const index = this.value.upcoming.findIndex(
+            (item) => item.itemId === request.itemId,
+        );
+
+        if (index >= 0) {
+            return this.advance("skipped", index);
+        }
+
+        const played = this.value.history.find(
+            (item) =>
+                item.itemId === request.itemId && item.outcome === "completed",
+        );
+
+        if (!played) {
+            return rejected("STALE_ITEM");
+        }
+
+        if (!replayItemId || !this.fresh(replayItemId)) {
+            return rejected("INVALID_REQUEST");
+        }
+
+        return this.switchTo(
+            copyItem({ ...played, itemId: replayItemId }),
+            "skipped",
+            this.value.upcoming,
+        );
+    }
     previous(
         request: QueueTransition,
         currentItemId: string,
@@ -477,9 +520,22 @@ export class PlaybackQueue {
     }
     private advance(
         outcome: "completed" | "skipped" | "unavailable",
+        index = 0,
+    ): QueueMutation {
+        return this.switchTo(
+            this.value.upcoming[index]!,
+            outcome,
+            Object.freeze(
+                this.value.upcoming.filter((_, position) => position !== index),
+            ),
+        );
+    }
+    private switchTo(
+        next: QueueItem,
+        outcome: "completed" | "skipped" | "unavailable",
+        upcoming: readonly QueueItem[],
     ): QueueMutation {
         this.lastPause = undefined;
-        const next = this.value.upcoming[0]!;
         const previous = Object.freeze({
             itemId: this.value.currentItemId,
             trackReference: this.value.track.trackReference,
@@ -499,7 +555,7 @@ export class PlaybackQueue {
                 state: "transitioning",
                 pauseRequested:
                     outcome !== "skipped" && this.value.pauseRequested,
-                upcoming: Object.freeze(this.value.upcoming.slice(1)),
+                upcoming,
                 history: Object.freeze(
                     [...this.value.history, previous].slice(-20),
                 ),
@@ -524,7 +580,7 @@ export class PlaybackQueue {
 
         return true;
     }
-    complete(itemId: string): boolean {
+    awaitingItems(itemId: string): boolean {
         if (
             itemId !== this.value.currentItemId ||
             !["playing", "paused"].includes(this.value.state)
@@ -532,6 +588,27 @@ export class PlaybackQueue {
             return false;
         }
 
+        this.awaitingItem = itemId;
+        this.update({
+            state: "transitioning",
+            positionMs: Math.floor(this.value.track.durationSeconds * 1000),
+        });
+
+        return true;
+    }
+    complete(itemId: string): boolean {
+        if (
+            itemId !== this.value.currentItemId ||
+            (!["playing", "paused"].includes(this.value.state) &&
+                !(
+                    this.value.state === "transitioning" &&
+                    this.awaitingItem === itemId
+                ))
+        ) {
+            return false;
+        }
+
+        this.awaitingItem = undefined;
         this.value = Object.freeze({
             ...this.value,
             positionMs: Math.floor(this.value.track.durationSeconds * 1000),

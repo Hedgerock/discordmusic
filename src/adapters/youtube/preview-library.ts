@@ -151,8 +151,9 @@ export class YoutubeLibrary {
             this.check && mode !== "track"
                 ? new YoutubePreviewReview(plan, this.check)
                 : undefined;
+        const visible = review?.snapshot() ?? plan;
         const preview = Object.freeze({
-            ...plan.preview,
+            ...visible.preview,
             previewId,
             ...(review ? { verification: review.progress() } : {}),
         });
@@ -161,7 +162,7 @@ export class YoutubeLibrary {
             owner,
             url,
             expires: this.now() + 600_000,
-            plan: { preview, tracks: plan.tracks },
+            plan: { preview, tracks: visible.tracks },
             ...(review ? { review } : {}),
         });
 
@@ -206,14 +207,12 @@ export class YoutubeLibrary {
 
             entry.expires = this.now() + 600_000;
 
-            if (entry.review.progress().complete) {
-                const result = entry.review.result();
+            const result = entry.review.snapshot();
 
-                entry.plan = {
-                    tracks: result.tracks,
-                    preview: Object.freeze({ ...result.preview, previewId }),
-                };
-            }
+            entry.plan = {
+                tracks: result.tracks,
+                preview: Object.freeze({ ...result.preview, previewId }),
+            };
 
             return {
                 ...entry.plan.preview,
@@ -236,11 +235,20 @@ export class YoutubeLibrary {
             throw new YoutubeProbeFailure("SOURCE_PREVIEW_MISMATCH");
         }
 
-        if (entry?.review && !entry.plan.preview.verification?.complete) {
+        const selection = parseYoutubeSelection(items);
+
+        if (
+            entry &&
+            selection.some((selected) =>
+                entry.plan.preview.items.some(
+                    (item) =>
+                        item.position === selected.position &&
+                        item.status === "pending",
+                ),
+            )
+        ) {
             throw new YoutubeProbeFailure("SOURCE_PREVIEW_PENDING");
         }
-
-        const selection = parseYoutubeSelection(items);
 
         if (
             entry &&

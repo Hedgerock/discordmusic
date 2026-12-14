@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export default function TooltipButton({
     label,
     children,
+    tooltipContent,
+    tooltipClassName = "",
     ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { readonly label: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+    readonly label: string;
+    readonly tooltipContent?: ReactNode;
+    readonly tooltipClassName?: string;
+}) {
     const id = useId();
 
     const anchor = useRef<HTMLButtonElement | null>(null);
@@ -140,16 +146,16 @@ export default function TooltipButton({
                         ref={tooltip}
                         id={id}
                         role="tooltip"
-                        className="action-tooltip"
+                        className={`action-tooltip ${tooltipClassName}`}
                         style={{
                             left: position?.left ?? 0,
                             top: position?.top ?? 0,
                             visibility: position ? "visible" : "hidden",
                         }}
                     >
-                        {label}
+                        {tooltipContent ?? label}
                     </span>,
-                    document.body,
+                    anchor.current?.closest("dialog") ?? document.body,
                 )}
         </>
     );

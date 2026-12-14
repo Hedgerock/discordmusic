@@ -71,3 +71,7 @@
 [entry-28]: youtube-source-probe-testing.md
 [entry-29]: youtube-web-playback-testing.md
 [navigation]: ../README.md
+
+- [Рабочая панель и фоновое добавление][progressive]
+
+[progressive]: progressive-player-testing.md

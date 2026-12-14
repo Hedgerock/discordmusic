@@ -25,6 +25,10 @@ export async function installVisualMetrics(
     } = {},
 ) {
     await page.addInitScript((options) => {
+        if (window.top !== window || location.protocol !== "http:") {
+            return;
+        }
+
         if (!window.name) {
             localStorage.removeItem("discord-music:visualization:v1");
             window.name = "visualization-test";

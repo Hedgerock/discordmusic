@@ -1,5 +1,41 @@
 export type SourceMode = "track" | "playlist" | "radio";
 
+export function resolvePlaylistMode(
+    input: string,
+    mode: SourceMode,
+): SourceMode {
+    if (mode !== "playlist") {
+        return mode;
+    }
+
+    try {
+        const url = new URL(input);
+        const host = url.hostname;
+        const allowedPath =
+            host === "youtu.be"
+                ? /^\/[\w-]{11}$/.test(url.pathname)
+                : [
+                      "youtube.com",
+                      "www.youtube.com",
+                      "m.youtube.com",
+                      "music.youtube.com",
+                  ].includes(host) &&
+                  ["/watch", "/playlist"].includes(url.pathname);
+
+        if (
+            url.protocol === "https:" &&
+            allowedPath &&
+            url.searchParams.get("list")?.startsWith("RD")
+        ) {
+            return "radio";
+        }
+    } catch {
+        return mode;
+    }
+
+    return mode;
+}
+
 export class PlaylistPreviewFailure extends Error {
     constructor(
         readonly status: number,
@@ -44,6 +80,7 @@ export interface BrowserPlaylistPreview {
         readonly title: string;
     } & (
         | { readonly status: "admitted"; readonly trackReference: string }
+        | { readonly status: "pending" }
         | {
               readonly status: "unavailable";
               readonly code: keyof typeof unavailableReasons;
@@ -101,9 +138,14 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
                                 item.trackReference,
                             )) &&
                       item.videoId !== null
-                    : item.status === "unavailable" &&
-                      typeof item.code === "string" &&
-                      Object.hasOwn(unavailableReasons, item.code)),
+                    : item.status === "pending"
+                      ? Boolean(value.previewId) &&
+                        item.videoId !== null &&
+                        !Object.hasOwn(item, "trackReference") &&
+                        !Object.hasOwn(item, "code")
+                      : item.status === "unavailable" &&
+                        typeof item.code === "string" &&
+                        Object.hasOwn(unavailableReasons, item.code)),
         )
     ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
@@ -123,6 +165,13 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
             typeof value.verification.complete !== "boolean" ||
             value.verification.complete !==
                 (value.verification.checked === value.verification.total))
+    ) {
+        throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
+    }
+
+    if (
+        value.items.some((item) => object(item) && item.status === "pending") &&
+        (!object(value.verification) || value.verification.complete !== false)
     ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
     }
@@ -150,13 +199,15 @@ export function samePlaylistPrefix(
                 (item.status === "admitted"
                     ? current.status === "admitted" &&
                       item.trackReference === current.trackReference
-                    : current.status === "unavailable" &&
-                      item.code === current.code)
+                    : item.status === "pending"
+                      ? current.status === "pending"
+                      : current.status === "unavailable" &&
+                        item.code === current.code)
             );
         })
     );
 }
-async function boundedPreviewJson(
+export async function boundedPreviewJson(
     response: Response,
     signal: AbortSignal,
 ): Promise<unknown> {
@@ -398,7 +449,7 @@ export function playlistPreviewError(cause: unknown): string {
                 INVALID_YOUTUBE_URL:
                     "Нужна ссылка на конкретное видео YouTube.",
                 UNSUPPORTED_RADIO_URL:
-                    "Нужна ссылка на радиомикс RD выбранного видео.",
+                    "Нужна ссылка на радиомикс YouTube с параметром list=RD…",
                 SOURCE_PROCESS_FAILED:
                     "Не удалось получить запись YouTube. Повторите запрос.",
                 SOURCE_VIDEO_UNAVAILABLE:

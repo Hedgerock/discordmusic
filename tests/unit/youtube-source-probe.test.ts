@@ -74,6 +74,41 @@ describe("bounded YouTube source probe contract", () => {
         expect(parseYoutubeProbeLink(radio, "track").url).toBe(video);
     });
 
+    it("should_open_the_original_radio_seed_when_the_link_points_to_a_later_video", () => {
+        //given
+        const laterId = "lmnopqrstuv";
+        const laterVideo = `https://www.youtube.com/watch?v=${laterId}`;
+        const url = `${laterVideo}&list=RD${id}&index=4&start_radio=1`;
+
+        //then
+        expect(parseYoutubeProbeLink(url, "radio")).toEqual({
+            kind: "radio",
+            videoId: id,
+            url: `${video}&list=RD${id}`,
+        });
+        expect(parseYoutubeProbeLink(url, "track")).toEqual({
+            kind: "track",
+            videoId: laterId,
+            url: laterVideo,
+        });
+    });
+
+    it("should_open_a_shared_radio_playlist_without_a_watch_video", () => {
+        //given
+        const shared = `https://youtube.com/playlist?list=RD${id}&playnext=1&si=share`;
+
+        //then
+        expect(parseYoutubeProbeLink(shared)).toEqual(
+            parseYoutubeProbeLink(radio),
+        );
+        expect(parseYoutubeProbeLink(shared, "radio")).toEqual(
+            parseYoutubeProbeLink(radio),
+        );
+        expect(() => parseYoutubeProbeLink(shared, "track")).toThrow(
+            "INVALID_YOUTUBE_URL",
+        );
+    });
+
     it.each([
         "",
         "http://youtube.com/watch?v=lrSV2JAAOG8",
@@ -84,6 +119,9 @@ describe("bounded YouTube source probe contract", () => {
         `https://youtube.com/watch?v=${id}&v=${id}`,
         `https://youtube.com/watch?v=${id}&list=RD${id}&list=PLabc`,
         "https://youtube.com/playlist?list=PLabc",
+        `https://evil.test/playlist?list=RD${id}`,
+        `https://youtube.com/playlist?list=RD${id}&list=RD${id}`,
+        `https://youtube.com/playlist?list=RD${id}&v=${id}`,
         `https://youtu.be/${id}/x`,
         "https://youtube.com/watch?v=--help",
         "file:///tmp/video",

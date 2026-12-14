@@ -107,6 +107,7 @@ function setup(
     diagnosticLog?: DiagnosticLog,
     tracks?: readonly SessionTrack[],
     sourceCleanup?: (track: SessionTrack) => Promise<void>,
+    waitForUpcoming?: (signal: AbortSignal) => Promise<void>,
 ) {
     const controller = new AbortController();
     const trace: string[] = [];
@@ -225,6 +226,7 @@ function setup(
         ffmpegPath: "approved-ffmpeg.exe",
         verify,
         signal: controller.signal,
+        ...(waitForUpcoming ? { waitForUpcoming } : {}),
         onSnapshot: (value) => snapshots.push(value),
         ...(analysis ? { analysis } : {}),
         ...(diagnosticLog ? { diagnosticLog } : {}),
@@ -1752,5 +1754,49 @@ describe("one voice connection across queue item lifecycles", () => {
             error: null,
         });
         expect(source.resolve).toHaveBeenCalledOnce();
+    });
+});
+
+describe("voice retention while progressive import is pending", () => {
+    it("should_clean_the_finished_audio_before_waiting_and_close_voice_only_after_release", async () => {
+        //given
+        vi.clearAllMocks();
+        const release = deferred<void>();
+        const waiting = vi.fn(async () => release.promise);
+        const app = setup(
+            1,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            waiting,
+        );
+        const running = app.execute();
+
+        onTestFinished(async () => {
+            release.resolve();
+            app.controller.abort(new SessionStop());
+            await running;
+        });
+        await app.ready(0);
+        //when
+        app.finish(0);
+        await vi.waitFor(() => expect(waiting).toHaveBeenCalledOnce());
+
+        //then
+        expect(app.trace).toContain("process-close-0");
+        expect(app.trace).toContain("message-close-0");
+        expect(app.connection.destroy).not.toHaveBeenCalled();
+        //when
+        release.resolve();
+        const result = await running;
+
+        //then
+        expect(result).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
     });
 });

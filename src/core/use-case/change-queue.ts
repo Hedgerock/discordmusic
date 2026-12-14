@@ -15,9 +15,15 @@ export class ChangeQueue {
     ) {}
     async execute(request: QueueCommandRequest): Promise<QueueCommandResult> {
         if (
-            !["add", "addMany", "remove", "move", "next", "previous"].includes(
-                request.action,
-            )
+            ![
+                "add",
+                "addMany",
+                "remove",
+                "move",
+                "next",
+                "previous",
+                "activate",
+            ].includes(request.action)
         ) {
             return { status: "rejected", code: "INVALID_REQUEST" };
         }
@@ -120,6 +126,7 @@ export class ChangeQueue {
             contributor = queueContributor(
                 accepted.actorId,
                 context.actorDisplayName,
+                context.actorAvatarUrl,
             );
         } catch {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };

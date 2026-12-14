@@ -11,6 +11,14 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- Server-owned progressive imports start and append verified source batches
+  before the full playlist finishes checking. Jobs survive page closure, expose
+  bounded progress and exclusion reports, and support explicit cancellation.
+- Queue cards can activate a selected occurrence, resume from pause, and show a
+  whole-card drag preview with a marked insertion slot and keyboard fallback.
+- Completed tracks can be replayed from history. Replay during an active session
+  keeps the remaining queue in order.
+
 - Queue occurrences now retain the adding Discord account ID and nickname,
   including the current track and playback history. Confirmed row changes use
   bounded animations with reduced-motion support.
@@ -24,6 +32,11 @@ revisions are tracked through checksum history.
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- The player workspace combines source input and queue, moves history into a
+  separate drawer, increases readable card text, and preserves the existing
+  tunnel renderer. Compact nickname tooltips show validated Discord avatars or
+  initials without exposing account IDs or intercepting the pointer.
 
 - Recorded successful manual acceptance of contributor presentation. The next
   interface iteration preserves the existing layout and tunnel proportions, with
@@ -48,6 +61,17 @@ revisions are tracked through checksum history.
 
 ### Fixed
 
+- YouTube Mix links from the Share menu open in Radio mode from the playlist
+  tab. Radio previews the server's selection before adding by default.
+- Radio links copied from later positions load the original mix from its seed.
+  Playlist and radio imports keep source order as verification progresses.
+- Queue scrolling follows the wheel and accelerates gradually near the edges
+  during dragging. Collapsed track details fit below the visualization.
+- The player and history dialog keep their geometry as feedback changes. Drag
+  previews stay inside the queue, and dropping outside cancels the move.
+- Queue contributor tooltips show available Discord avatars and fall back to
+  initials when an image is unavailable.
+
 - YouTube playlist and radio imports now verify source access in cancellable
   batches before adding entries. Excluded records retain explicit reasons and
   the player keeps running while verification progresses. Confirmed unavailable
@@ -65,6 +89,12 @@ revisions are tracked through checksum history.
 ## Earlier unreleased entries
 
 ### Added
+
+- Server-owned progressive imports start and append verified source batches
+  before the full playlist finishes checking. Jobs survive page closure, expose
+  bounded progress and exclusion reports, and support explicit cancellation.
+- Queue cards can activate a selected occurrence, resume from pause, and show a
+  whole-card drag preview with a marked insertion slot and keyboard fallback.
 
 - [Added: part 2][doc-4]
 

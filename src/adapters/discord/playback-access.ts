@@ -119,6 +119,12 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
                 return {
                     status: "available",
                     actorDisplayName: member.displayName,
+                    ...(member.user?.avatar &&
+                    /^(?:a_)?[a-f0-9]{32}$/.test(member.user.avatar)
+                        ? {
+                              actorAvatarUrl: `https://cdn.discordapp.com/avatars/${actorId}/${member.user.avatar}.png?size=64`,
+                          }
+                        : {}),
                     canView,
                     canConnect,
                     botCanPlay,

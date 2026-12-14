@@ -33,6 +33,7 @@ export interface SessionError {
 export interface QueueContributor {
     readonly userId: string;
     readonly displayName: string;
+    readonly avatarUrl?: string;
 }
 export interface QueueItem {
     readonly itemId: string;
@@ -147,5 +148,6 @@ export type PlaybackAccess =
           readonly canConnect: boolean;
           readonly botCanPlay: boolean;
           readonly actorDisplayName?: string;
+          readonly actorAvatarUrl?: string;
       }
     | SessionRejection;

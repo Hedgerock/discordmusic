@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+const nativeContinuity = "tests/integration/youtube-http-continuity.test.ts";
 
 export default defineConfig({
     resolve: {
@@ -19,7 +21,25 @@ export default defineConfig({
     },
     test: {
         environment: "node",
-        include: ["tests/**/*.test.ts"],
         testTimeout: 10_000,
+        projects: [
+            {
+                extends: true,
+                test: {
+                    name: "native-http-continuity",
+                    include: [nativeContinuity],
+                    sequence: { groupOrder: 0 },
+                },
+            },
+            {
+                extends: true,
+                test: {
+                    name: "repository",
+                    include: ["tests/**/*.test.ts"],
+                    exclude: [...configDefaults.exclude, nativeContinuity],
+                    sequence: { groupOrder: 1 },
+                },
+            },
+        ],
     },
 });

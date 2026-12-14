@@ -1,3 +1,4 @@
+import ParticipantName from "@discordmusic/web/app/participant-name";
 import type { BrowserContributor } from "@discordmusic/web/lib/playback";
 
 export default function QueueContributor({
@@ -14,11 +15,14 @@ export default function QueueContributor({
         <p
             className="queue-contributor"
             data-contributor-id={contributor?.userId}
-            title={contributor ? displayName : undefined}
         >
             {contributor ? (
                 <>
-                    Добавил: <bdi>{displayName}</bdi>
+                    Добавил:{" "}
+                    <ParticipantName
+                        name={displayName}
+                        avatarUrl={contributor.avatarUrl}
+                    />
                 </>
             ) : (
                 "Участник не указан"

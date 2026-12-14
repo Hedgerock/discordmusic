@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
-import ActionButton from "@discordmusic/web/app/action-button";
+import QueueHistory from "@discordmusic/web/app/queue-history";
+import type { ImportHistory } from "@discordmusic/web/lib/import-history";
 import PlaylistPreviewPanel from "@discordmusic/web/app/playlist-preview-panel";
 import VisualizationPanel from "@discordmusic/web/app/visualization-panel";
 import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
@@ -24,7 +25,6 @@ import {
     setPlaybackPaused,
     startPlayback,
     stopPlayback,
-    upcomingQueueLimit,
 } from "@discordmusic/web/lib/playback";
 import type {
     BrowserPlayback,
@@ -118,6 +118,10 @@ export default function PlaybackPanel({
     const [message, setMessage] = useState("");
 
     const [pending, setPending] = useState(false);
+
+    const [importReport, setImportReport] = useState<ImportHistory | null>(
+        null,
+    );
 
     const latest = useRef<BrowserPlayback | null>(null);
 
@@ -424,17 +428,21 @@ export default function PlaybackPanel({
     const run = async (
         action: "start" | "stop" | "pause" | "resume" | "queue",
         operation?: QueueOperation,
+        requestedTrack?: string,
     ) => {
         if (command.current || connection !== "live") {
             return false;
         }
 
         const current = latest.current;
+        const startReference =
+            requestedTrack ??
+            current?.track?.trackReference ??
+            catalog?.trackReference;
 
         if (
             !current ||
-            (action === "start" &&
-                (!(current.track ?? catalog) || !channelId)) ||
+            (action === "start" && (!startReference || !channelId)) ||
             (action !== "start" && !current.sessionId)
         ) {
             return false;
@@ -458,7 +466,7 @@ export default function PlaybackPanel({
                 await startPlayback(
                     guildId,
                     channelId,
-                    current.track?.trackReference ?? catalog!.trackReference,
+                    startReference!,
                     crypto.randomUUID(),
                     session.csrfToken,
                     controller.signal,
@@ -636,6 +644,34 @@ export default function PlaybackPanel({
         );
     const confirmed = connection === "live";
     const selected = snapshot?.track ?? catalog;
+    const canReplay = Boolean(
+        confirmed &&
+        !pending &&
+        channelId &&
+        snapshot &&
+        snapshot.cleanupComplete !== false &&
+        (busy
+            ? channelId === snapshot.voiceChannelId &&
+              ["playing", "paused"].includes(snapshot.state)
+            : snapshot.cleanupComplete === true),
+    );
+    const replay = (itemId: string, trackReference: string) => {
+        const current = latest.current;
+
+        if (
+            !canReplay ||
+            !current ||
+            current.sessionId !== snapshot?.sessionId
+        ) {
+            return;
+        }
+
+        if (["playing", "paused"].includes(current.state)) {
+            void run("queue", { action: "activate", itemId });
+        } else if (current.cleanupComplete === true) {
+            void run("start", undefined, trackReference);
+        }
+    };
 
     return (
         <section className="playback-card" aria-labelledby="playback-heading">
@@ -665,8 +701,6 @@ export default function PlaybackPanel({
                                 </p>
                                 <details className="track-attribution">
                                     <summary>Источник и атрибуция</summary>
-                                    <p>Название: {selected.title}</p>
-                                    <p>Исполнитель: {selected.artist}</p>
                                     <p>{selected.attribution}</p>
                                 </details>
                                 <QueueContributor
@@ -682,7 +716,7 @@ export default function PlaybackPanel({
                         )}
                     </div>
                     <div
-                        className="playback-status"
+                        className={`playback-status${confirmed && ["playing", "paused", "completed", "stopped", "idle"].includes(snapshot?.state ?? "") ? " playback-status-compact" : ""}`}
                         role="status"
                         aria-live="polite"
                         data-playback-state={snapshot?.state ?? "unknown"}
@@ -706,51 +740,48 @@ export default function PlaybackPanel({
                             </p>
                         )}
                     </div>
-                    {selected && (
-                        <div
-                            className="playback-progress"
-                            data-moving={
-                                confirmed && snapshot?.state === "playing"
-                            }
-                        >
-                            <progress
-                                aria-label="Позиция воспроизведения"
-                                aria-valuetext={
-                                    formatPlaybackTime(
-                                        snapshot?.positionMs ?? 0,
-                                    ) +
-                                    " из " +
-                                    formatPlaybackTime(
-                                        selected.durationSeconds * 1000,
-                                    )
+                    <div className="playback-progress-slot">
+                        {selected && (
+                            <div
+                                className="playback-progress"
+                                data-moving={
+                                    confirmed && snapshot?.state === "playing"
                                 }
-                                value={snapshot?.positionMs ?? 0}
-                                max={selected.durationSeconds * 1000}
-                            />
-                            <p className="playback-time">
-                                <span data-testid="playback-position">
-                                    {formatPlaybackTime(
-                                        snapshot?.positionMs ?? 0,
-                                    )}
-                                </span>
-                                <span>
-                                    {formatPlaybackTime(
-                                        selected.durationSeconds * 1000,
-                                    )}
-                                </span>
-                            </p>
-                            {!confirmed && (
-                                <p className="clock-note">
-                                    Позиция не подтверждена
+                            >
+                                <progress
+                                    aria-label="Позиция воспроизведения"
+                                    aria-valuetext={
+                                        formatPlaybackTime(
+                                            snapshot?.positionMs ?? 0,
+                                        ) +
+                                        " из " +
+                                        formatPlaybackTime(
+                                            selected.durationSeconds * 1000,
+                                        )
+                                    }
+                                    value={snapshot?.positionMs ?? 0}
+                                    max={selected.durationSeconds * 1000}
+                                />
+                                <p className="playback-time">
+                                    <span data-testid="playback-position">
+                                        {formatPlaybackTime(
+                                            snapshot?.positionMs ?? 0,
+                                        )}
+                                    </span>
+                                    <span>
+                                        {formatPlaybackTime(
+                                            selected.durationSeconds * 1000,
+                                        )}
+                                    </span>
                                 </p>
-                            )}
-                        </div>
-                    )}
-                    {!channelId && (
-                        <p>
-                            Выберите голосовой канал и войдите в него в Discord.
-                        </p>
-                    )}
+                                {!confirmed && (
+                                    <p className="clock-note">
+                                        Позиция не подтверждена
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </div>
                     <div className="playback-actions">
                         <TooltipButton
                             className="player-button"
@@ -776,6 +807,7 @@ export default function PlaybackPanel({
                         <TooltipButton
                             className="player-button"
                             label="Включить трек"
+                            hidden={busy}
                             disabled={
                                 !confirmed ||
                                 pending ||
@@ -792,6 +824,7 @@ export default function PlaybackPanel({
                         </TooltipButton>
                         <TooltipButton
                             className="player-button"
+                            hidden={!busy}
                             label={
                                 snapshot?.state === "paused"
                                     ? "Продолжить"
@@ -859,13 +892,15 @@ export default function PlaybackPanel({
                         role="status"
                         aria-live="polite"
                     >
-                        {message && (
+                        {message ? (
                             <p className="account-message">{message}</p>
-                        )}
-                        {snapshot && snapshot.upcoming.length > 0 && (
-                            <p className="clock-note">
-                                Остановка очищает следующие треки.
-                            </p>
+                        ) : (
+                            !channelId && (
+                                <p>
+                                    Выберите голосовой канал и войдите в него в
+                                    Discord.
+                                </p>
+                            )
                         )}
                     </div>
                 </div>
@@ -874,40 +909,27 @@ export default function PlaybackPanel({
                         className="player-queue"
                         aria-label="Очередь и история"
                     >
-                        <div className="queue-add">
-                            <div className="section-heading">
-                                <h3>Очередь</h3>
-                                <ActionButton
-                                    label="Добавить в очередь"
-                                    kind="add"
-                                    className="queue-add-action"
-                                    disabled={
-                                        !confirmed ||
-                                        pending ||
-                                        !snapshot ||
-                                        ![
-                                            "starting",
-                                            "transitioning",
-                                            "playing",
-                                            "paused",
-                                        ].includes(snapshot.state) ||
-                                        !catalog ||
-                                        snapshot.upcoming.length >=
-                                            upcomingQueueLimit
-                                    }
-                                    onClick={() => {
-                                        void run("queue", {
-                                            action: "add",
-                                            trackReference:
-                                                selected!.trackReference,
-                                        });
-                                    }}
-                                />
-                            </div>
-                            <p className="queue-start-hint">
-                                {!busy ? "Сначала включите трек." : ""}
-                            </p>
+                        <div className="section-heading queue-heading">
+                            <h3>Очередь</h3>
+                            <QueueHistory
+                                snapshot={snapshot}
+                                report={importReport}
+                                canReplay={canReplay}
+                                onReplay={replay}
+                            />
                         </div>
+                        <PlaylistPreviewPanel
+                            key={`${guildId}:${channelId}:${session.csrfToken}`}
+                            guildId={guildId}
+                            csrfToken={session.csrfToken}
+                            playback={snapshot}
+                            online={confirmed && !pending}
+                            channelId={channelId}
+                            onStartResult={reconcilePlaylistStart}
+                            onQueueResult={reconcileBatch}
+                            onAuthRequired={onAuthRequired}
+                            onReport={setImportReport}
+                        />
                         {snapshot && (
                             <QueuePanel
                                 snapshot={snapshot}
@@ -919,17 +941,6 @@ export default function PlaybackPanel({
                             />
                         )}
                     </aside>
-                    <PlaylistPreviewPanel
-                        key={`${guildId}:${channelId}:${session.csrfToken}`}
-                        guildId={guildId}
-                        csrfToken={session.csrfToken}
-                        playback={snapshot}
-                        online={confirmed && !pending}
-                        channelId={channelId}
-                        onStartResult={reconcilePlaylistStart}
-                        onQueueResult={reconcileBatch}
-                        onAuthRequired={onAuthRequired}
-                    />
                 </div>
             </div>
         </section>

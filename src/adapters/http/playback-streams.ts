@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type {
     CloseReason,
     DiagnosticTrace,
@@ -53,10 +54,11 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
         currentItemId: snapshot.currentItemId,
         ...(snapshot.currentAddedBy
             ? {
-                  currentAddedBy: {
-                      userId: snapshot.currentAddedBy.userId,
-                      displayName: snapshot.currentAddedBy.displayName,
-                  },
+                  currentAddedBy: queueContributor(
+                      snapshot.currentAddedBy.userId,
+                      snapshot.currentAddedBy.displayName,
+                      snapshot.currentAddedBy.avatarUrl,
+                  ),
               }
             : {}),
         queueVersion: snapshot.queueVersion,
@@ -67,10 +69,11 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
                 trackReference,
                 ...(addedBy
                     ? {
-                          addedBy: {
-                              userId: addedBy.userId,
-                              displayName: addedBy.displayName,
-                          },
+                          addedBy: queueContributor(
+                              addedBy.userId,
+                              addedBy.displayName,
+                              addedBy.avatarUrl,
+                          ),
                       }
                     : {}),
             }),
@@ -83,10 +86,11 @@ export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
                 positionMs,
                 ...(addedBy
                     ? {
-                          addedBy: {
-                              userId: addedBy.userId,
-                              displayName: addedBy.displayName,
-                          },
+                          addedBy: queueContributor(
+                              addedBy.userId,
+                              addedBy.displayName,
+                              addedBy.avatarUrl,
+                          ),
                       }
                     : {}),
             }),

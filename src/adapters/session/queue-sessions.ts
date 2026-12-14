@@ -39,10 +39,11 @@ export interface QueueRuntime {
     requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot>;
     setPaused(request: PauseSessionRequest): QueueMutation;
     transition(
-        action: "next" | "previous",
+        action: "next" | "previous" | "activate",
         request: QueueTransition,
         firstId: string,
         returnedId: string,
+        selectedItemId?: string,
     ): QueueMutation;
     position(): { itemId: string | undefined; positionMs: number };
     visualization?(
@@ -54,6 +55,7 @@ export type QueueRuntimeFactory = (
     queue: PlaybackQueue,
     signal: AbortSignal,
     changed: () => void,
+    waitForUpcoming?: (signal: AbortSignal) => Promise<void>,
 ) => QueueRuntime;
 interface Entry {
     queue: PlaybackQueue;
@@ -67,6 +69,7 @@ type Cached = {
     result: StartSessionResult | StartPlaylistResult | QueueCommandResult;
 };
 export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
+    private readonly retained = new Map<string, number>();
     private readonly runtimeId: string;
     private readonly entries = new Map<string, Entry>();
     private readonly commands = new Map<string, Cached>();
@@ -115,6 +118,82 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 this.listeners.delete(guildId);
             }
         };
+    }
+    retainQueue(guildId: string, sessionId: string): () => void {
+        const current = this.entries.get(guildId)?.queue.snapshot();
+
+        if (
+            this.closing ||
+            current?.sessionId !== sessionId ||
+            current.cleanupComplete !== null ||
+            !["starting", "transitioning", "playing", "paused"].includes(
+                current.state,
+            )
+        ) {
+            throw new Error("Queue retention is unavailable.");
+        }
+
+        this.retained.set(sessionId, (this.retained.get(sessionId) ?? 0) + 1);
+        let released = false;
+
+        return () => {
+            if (released) {
+                return;
+            }
+
+            released = true;
+            const remaining = (this.retained.get(sessionId) ?? 1) - 1;
+
+            if (remaining > 0) {
+                this.retained.set(sessionId, remaining);
+            } else {
+                this.retained.delete(sessionId);
+            }
+
+            this.publish(guildId);
+        };
+    }
+    private async waitForUpcoming(
+        queue: PlaybackQueue,
+        signal: AbortSignal,
+    ): Promise<void> {
+        const current = queue.snapshot();
+
+        signal.throwIfAborted();
+
+        if (!this.retained.has(current.sessionId) || current.upcoming.length) {
+            return;
+        }
+
+        queue.awaitingItems(current.currentItemId);
+        this.publish(current.guildId);
+        await new Promise<void>((resolve, reject) => {
+            let unsubscribe = () => {};
+            const check = () => {
+                const value = queue.snapshot();
+
+                if (
+                    signal.aborted ||
+                    !this.retained.has(current.sessionId) ||
+                    value.upcoming.length ||
+                    value.cleanupComplete !== null ||
+                    value.state === "stopping"
+                ) {
+                    unsubscribe();
+                    signal.removeEventListener("abort", check);
+
+                    if (signal.aborted) {
+                        reject(signal.reason);
+                    } else {
+                        resolve();
+                    }
+                }
+            };
+
+            unsubscribe = this.subscribe(current.guildId, check);
+            signal.addEventListener("abort", check, { once: true });
+            check();
+        });
     }
     read(guildId: string): PlaybackSession | undefined {
         if (!this.options.guildIds.includes(guildId)) {
@@ -373,6 +452,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 addedBy: queueContributor(
                     request.actorId,
                     request.addedBy?.displayName,
+                    request.addedBy?.avatarUrl,
                 ),
             }),
         );
@@ -389,8 +469,11 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         let runtime: QueueRuntime;
 
         try {
-            runtime = this.options.createRuntime(queue, controller.signal, () =>
-                this.publish(request.guildId),
+            runtime = this.options.createRuntime(
+                queue,
+                controller.signal,
+                () => this.publish(request.guildId),
+                (signal) => this.waitForUpcoming(queue, signal),
             );
         } catch {
             controller.abort();
@@ -511,9 +594,18 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                   ? [request.batchKey, ...request.trackReferences]
                   : request.action === "remove"
                     ? [request.itemId]
-                    : request.action === "move"
-                      ? [request.itemId, request.beforeItemId]
-                      : [request.currentItemId, request.expectedControlVersion];
+                    : request.action === "activate"
+                      ? [
+                            request.itemId,
+                            request.currentItemId,
+                            request.expectedControlVersion,
+                        ]
+                      : request.action === "move"
+                        ? [request.itemId, request.beforeItemId]
+                        : [
+                              request.currentItemId,
+                              request.expectedControlVersion,
+                          ];
         const fingerprint = JSON.stringify([
             request.action,
             request.sessionId,
@@ -544,6 +636,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     addedBy: queueContributor(
                         request.actorId,
                         request.addedBy?.displayName,
+                        request.addedBy?.avatarUrl,
                     ),
                 }));
 
@@ -564,6 +657,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     queueContributor(
                         request.actorId,
                         request.addedBy?.displayName,
+                        request.addedBy?.avatarUrl,
                     ),
                 );
                 break;
@@ -586,6 +680,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     request,
                     this.id(),
                     this.id(),
+                    request.action === "activate" ? request.itemId : undefined,
                 );
         }
 
@@ -657,6 +752,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     }
     private async closeOnce(timeoutMs: number) {
         this.closing = true;
+        this.retained.clear();
         this.cancelAll(new SessionStop());
         let timer: ReturnType<typeof setTimeout> | undefined;
         const settled = await Promise.race([

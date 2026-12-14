@@ -59,12 +59,25 @@ export class YoutubePreviewReview {
             this.busy = false;
         }
     }
-    result(): YoutubePlan {
-        if (!this.progress().complete) {
-            throw new YoutubeProbeFailure("SOURCE_PREVIEW_PENDING");
-        }
-
+    snapshot(): YoutubePlan {
+        const checked = new Set(
+            this.original.tracks
+                .slice(0, this.cursor)
+                .map((track) => track.trackReference),
+        );
         const items = this.original.preview.items.map((item) => {
+            if (
+                item.status === "admitted" &&
+                !checked.has(item.trackReference)
+            ) {
+                return Object.freeze({
+                    position: item.position,
+                    videoId: item.videoId,
+                    title: item.title,
+                    status: "pending" as const,
+                });
+            }
+
             const code =
                 item.status === "admitted"
                     ? this.rejected.get(item.trackReference)
@@ -89,9 +102,18 @@ export class YoutubePreviewReview {
             },
             tracks: Object.freeze(
                 this.original.tracks.filter(
-                    (track) => !this.rejected.has(track.trackReference),
+                    (track) =>
+                        checked.has(track.trackReference) &&
+                        !this.rejected.has(track.trackReference),
                 ),
             ),
         };
+    }
+    result(): YoutubePlan {
+        if (!this.progress().complete) {
+            throw new YoutubeProbeFailure("SOURCE_PREVIEW_PENDING");
+        }
+
+        return this.snapshot();
     }
 }

@@ -593,7 +593,8 @@ export class WebAuthRoutes {
     close(timeoutMs = 20_000): Promise<boolean> {
         this.closeResult ??= (async () => {
             this.lifecycle.abort();
-            this.playback.close();
+            const playbackClosing = this.playback.close();
+
             this.store.close();
             this.stopObserving();
 
@@ -601,15 +602,12 @@ export class WebAuthRoutes {
                 controller.abort();
             }
 
-            if (this.operations.size === 0) {
-                return true;
-            }
-
             let timer: ReturnType<typeof setTimeout> | undefined;
             const settled = await Promise.race([
-                Promise.allSettled([...this.operations.values()]).then(
-                    () => true,
-                ),
+                Promise.allSettled([
+                    ...this.operations.values(),
+                    playbackClosing,
+                ]).then(() => true),
                 new Promise<boolean>((resolve) => {
                     timer = setTimeout(() => resolve(false), timeoutMs);
                 }),

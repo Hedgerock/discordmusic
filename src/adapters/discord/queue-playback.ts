@@ -141,10 +141,11 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             : { ...result, snapshot: queue.snapshot() };
     }
     transition(
-        action: "next" | "previous",
+        action: "next" | "previous" | "activate",
         input: QueueTransition,
         firstId: string,
         returnedId: string,
+        selectedItemId?: string,
     ): QueueMutation {
         const queue = this.queue;
 
@@ -159,7 +160,12 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         const result =
             action === "next"
                 ? queue.next(input)
-                : queue.previous(input, firstId, returnedId);
+                : action === "activate"
+                  ? queue.activate(
+                        { ...input, itemId: selectedItemId ?? "" },
+                        firstId,
+                    )
+                  : queue.previous(input, firstId, returnedId);
 
         if (result.status === "applied") {
             clearTimeout(this.pauseTimer);
@@ -239,6 +245,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             apiKey?: string;
             signal: AbortSignal;
             onSnapshot?: (snapshot: QueueSnapshot) => void;
+            waitForUpcoming?: (signal: AbortSignal) => Promise<void>;
             verify?: typeof verifyFfmpeg;
             analysis?: Pick<AnalysisPool, "open">;
             createSource?: (
@@ -423,6 +430,8 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                     throw new MusicPilotFailure("track source admission");
                 }
 
+                let deferredCompletion = false;
+
                 playback = new MusicPlayback({
                     guildId: request.guildId,
                     voiceChannelId: request.voiceChannelId,
@@ -467,6 +476,15 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                     },
                     onComplete: () => {
                         if (
+                            !queue.snapshot().upcoming.length &&
+                            this.options.waitForUpcoming
+                        ) {
+                            deferredCompletion = true;
+
+                            return;
+                        }
+
+                        if (
                             !queue.complete(itemId) &&
                             queue.snapshot().currentItemId === itemId
                         ) {
@@ -486,6 +504,22 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                         voiceChannelId: request.voiceChannelId,
                         trackReference: track.trackReference,
                     });
+
+                    if (deferredCompletion) {
+                        await this.options.waitForUpcoming!(controller.signal);
+                        controller.signal.throwIfAborted();
+
+                        if (
+                            !queue.complete(itemId) &&
+                            queue.snapshot().currentItemId === itemId
+                        ) {
+                            throw new MusicPilotFailure(
+                                "queue completion ownership",
+                            );
+                        }
+
+                        emit();
+                    }
                 } catch (cause: unknown) {
                     if (
                         cause instanceof QueueItemSkip &&

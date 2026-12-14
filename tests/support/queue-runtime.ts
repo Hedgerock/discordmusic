@@ -14,6 +14,7 @@ export function queueRuntimeFromRunner(
     changed: () => void,
     run: SessionRunner,
     resetPosition: () => void = () => {},
+    waitForUpcoming?: (signal: AbortSignal) => Promise<void>,
 ): QueueRuntime {
     let child: AbortController | undefined;
     let itemId: string | undefined;
@@ -44,7 +45,7 @@ export function queueRuntimeFromRunner(
                 request.paused,
             );
         },
-        transition: (action, request, first, returned) => {
+        transition: (action, request, first, returned, selected) => {
             if (itemId) {
                 queue.position(itemId, control?.positionMs() ?? 0);
             }
@@ -52,7 +53,12 @@ export function queueRuntimeFromRunner(
             const result =
                 action === "next"
                     ? queue.next(request)
-                    : queue.previous(request, first, returned);
+                    : action === "activate"
+                      ? queue.activate(
+                            { ...request, itemId: selected ?? "" },
+                            first,
+                        )
+                      : queue.previous(request, first, returned);
 
             if (result.status === "applied") {
                 child?.abort(new Skip());
@@ -125,6 +131,18 @@ export function queueRuntimeFromRunner(
                         queue.snapshot().state === "transitioning"
                     ) {
                         queue.playing(current);
+                    }
+
+                    if (!queue.snapshot().upcoming.length && waitForUpcoming) {
+                        try {
+                            await waitForUpcoming(signal);
+                        } catch (cause: unknown) {
+                            if (signal.aborted) {
+                                break;
+                            }
+
+                            throw cause;
+                        }
                     }
 
                     queue.complete(current);

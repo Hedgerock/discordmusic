@@ -53,7 +53,7 @@ export function createWebPlayback(
         guildIds: settings.guildIds ?? [sessionRequest.guildId],
         tracks: [track],
         isReady: () => controls.ready,
-        createRuntime: (queue, parent, changed) => {
+        createRuntime: (queue, parent, changed, waitForUpcoming) => {
             const runtime = queueRuntimeFromRunner(
                 queue,
                 parent,
@@ -111,6 +111,7 @@ export function createWebPlayback(
                 () => {
                     controls.positionMs = 0;
                 },
+                waitForUpcoming,
             );
 
             return {
@@ -137,6 +138,8 @@ export function createWebPlayback(
             };
         });
     const options: WebPlaybackOptions = {
+        retainQueue: (guildId, sessionId) =>
+            sessions.retainQueue(guildId, sessionId),
         track,
         position: (guildId) => sessions.position(guildId),
         ...(settings.visualization

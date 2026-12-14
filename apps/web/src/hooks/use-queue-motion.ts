@@ -11,7 +11,7 @@ interface Row {
 export function useQueueMotion(
     container: RefObject<HTMLDivElement | null>,
     identity: string,
-    version: number,
+    version: number | string,
 ) {
     const previous = useRef<{
         identity: string;
@@ -58,10 +58,6 @@ export function useQueueMotion(
             rows.size !== before.rows.size ||
             [...rows.keys()].some((id) => !before.rows.has(id));
 
-        if (!membershipChanged) {
-            return clear;
-        }
-
         let budget = 24;
         const animate = (node: HTMLElement, frames: Keyframe[]) => {
             const animation = node.animate(frames, {
@@ -81,9 +77,23 @@ export function useQueueMotion(
 
             if (!old) {
                 animate(row.node, [{ opacity: 0 }, { opacity: 1 }]);
+            } else if (
+                Math.abs(old.rect.top - row.rect.top) > 1 ||
+                Math.abs(old.rect.left - row.rect.left) > 1
+            ) {
+                animate(row.node, [
+                    {
+                        transform: `translate(${old.rect.left - row.rect.left}px, ${old.rect.top - row.rect.top}px)`,
+                    },
+                    { transform: "translate(0,0)" },
+                ]);
             } else {
                 budget++;
             }
+        }
+
+        if (!membershipChanged) {
+            return clear;
         }
 
         for (const [id, old] of before.rows) {

@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { PlaylistImports } from "@discordmusic/adapters/session/playlist-imports.js";
+import { PlaylistImportFailure } from "@discordmusic/adapters/session/playlist-import-types.js";
+import { PlaylistImportRoutes } from "@discordmusic/adapters/http/playlist-import-routes.js";
+
 import { youtubeReferencePattern } from "@discordmusic/adapters/youtube/source-metadata.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 import { parseYoutubeSelection } from "@discordmusic/adapters/youtube/preview-library.js";
@@ -50,6 +54,7 @@ import {
 import type { PlaybackStreamOptions } from "@discordmusic/adapters/http/playback-streams.js";
 
 export interface WebPlaybackOptions extends PlaybackStreamOptions {
+    readonly retainQueue?: (guildId: string, sessionId: string) => () => void;
     readonly track: SessionTrack;
     readonly youtube?: YoutubeLibrary;
     readonly playlistPreview?: (
@@ -84,6 +89,9 @@ export interface PlaybackHttpContext {
     ) => Promise<T>;
 }
 export const playbackPath = (path: string) =>
+    /^\/api\/guilds\/[^/]+\/playback\/imports(?:\/[^/]+\/cancel)?$/.test(
+        path,
+    ) ||
     path === "/api/catalog" ||
     /^\/api\/guilds\/[^/]+\/playback\/(?:playlist|source)$/.test(path) ||
     /^\/api\/guilds\/[^/]+\/playback\/playlist-preview(?:\/[^/]+\/verify)?$/.test(
@@ -92,7 +100,7 @@ export const playbackPath = (path: string) =>
     /^\/api\/guilds\/[^/]+\/playback\/[^/]+\/queue\/(?:playlist|source)$/.test(
         path,
     ) ||
-    /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
+    /^\/api\/guilds\/[^/]+\/playback(?:\/events|\/[^/]+\/(?:stop|pause|resume|next|previous|activate|queue\/items(?:\/[^/]+(?:\/move)?)?))?$/.test(
         path,
     );
 const uuid = (value: unknown): value is string =>
@@ -149,6 +157,8 @@ class PlaybackFailure extends Error {
     }
 }
 export class WebPlaybackRoutes {
+    private readonly imports: PlaylistImports | undefined;
+    private readonly importRoutes: PlaylistImportRoutes | undefined;
     private readonly previewRunning = new Set<string>();
     private readonly verificationLimits = new Map<
         string,
@@ -165,17 +175,35 @@ export class WebPlaybackRoutes {
     >();
     constructor(private readonly options?: WebPlaybackOptions) {
         this.streams = options ? new PlaybackStreams(options) : undefined;
+        this.imports = options?.youtube
+            ? new PlaylistImports({
+                  youtube: options.youtube,
+                  commands: options.commands,
+                  ...(options.retainQueue
+                      ? { retainQueue: options.retainQueue }
+                      : {}),
+                  ...(options.now ? { now: options.now } : {}),
+              })
+            : undefined;
+        this.importRoutes = options
+            ? new PlaylistImportRoutes(options, this.imports)
+            : undefined;
     }
     revoke(sessionKey: string) {
+        this.imports?.revoke(sessionKey);
         this.streams?.revoke(sessionKey);
         this.options?.youtube?.revoke(sessionKey);
     }
     close() {
+        const closing = this.imports?.close() ?? Promise.resolve();
+
         this.streams?.close();
         this.options?.youtube?.close();
         this.limits.clear();
         this.previewLimits.clear();
         this.verificationLimits.clear();
+
+        return closing;
     }
     private charge(
         actorId: string,
@@ -248,6 +276,10 @@ export class WebPlaybackRoutes {
             await this.execute(request, response, path, context);
         } catch (cause: unknown) {
             let failure = cause;
+
+            if (cause instanceof PlaylistImportFailure) {
+                failure = new PlaybackFailure(cause.code, cause.status);
+            }
 
             if (cause instanceof YoutubeProbeFailure) {
                 const invalid = [
@@ -870,6 +902,26 @@ export class WebPlaybackRoutes {
             throw new PlaybackFailure("PLAYBACK_UNAVAILABLE", 503);
         }
 
+        const importPath = path.match(
+            /^\/api\/guilds\/([^/]+)\/playback\/imports(?:\/([^/]+)\/cancel)?$/,
+        );
+
+        if (importPath) {
+            if (request.method === "POST") {
+                this.charge(context.session.user.id, importPath[1]!);
+            }
+
+            await this.importRoutes!.route(
+                request,
+                response,
+                importPath[1]!,
+                importPath[2],
+                context,
+            );
+
+            return;
+        }
+
         const verification = path.match(
             /^\/api\/guilds\/([^/]+)\/playback\/playlist-preview\/([^/]+)\/verify$/,
         );
@@ -930,7 +982,7 @@ export class WebPlaybackRoutes {
         }
 
         const match = path.match(
-            /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume|next|previous|queue\/items)(?:\/([^/]+)(?:\/(move))?)?)?$/,
+            /^\/api\/guilds\/([^/]+)\/playback(?:\/(events)|\/([^/]+)\/(stop|pause|resume|next|previous|activate|queue\/items)(?:\/([^/]+)(?:\/(move))?)?)?$/,
         );
         const action =
             match?.[4] === "queue/items"
@@ -1082,8 +1134,14 @@ export class WebPlaybackRoutes {
                         ? ["trackReference"]
                         : action === "move"
                           ? ["beforeItemId"]
-                          : action === "next" || action === "previous"
-                            ? ["currentItemId", "expectedControlVersion"]
+                          : action === "next" ||
+                              action === "previous" ||
+                              action === "activate"
+                            ? [
+                                  "currentItemId",
+                                  "expectedControlVersion",
+                                  ...(action === "activate" ? ["itemId"] : []),
+                              ]
                             : [];
 
                 if (
@@ -1091,6 +1149,10 @@ export class WebPlaybackRoutes {
                     !uuid(body.requestId) ||
                     !version("expectedQueueVersion")
                 ) {
+                    throw new AuthFailure("INVALID_REQUEST", 400);
+                }
+
+                if (action === "activate" && !uuid(body.itemId)) {
                     throw new AuthFailure("INVALID_REQUEST", 400);
                 }
 
@@ -1123,7 +1185,9 @@ export class WebPlaybackRoutes {
                 }
 
                 if (
-                    (action === "next" || action === "previous") &&
+                    (action === "next" ||
+                        action === "previous" ||
+                        action === "activate") &&
                     (!uuid(body.currentItemId) ||
                         !version("expectedControlVersion"))
                 ) {
@@ -1185,6 +1249,7 @@ export class WebPlaybackRoutes {
                     );
                 }
 
+                this.imports?.cancelTarget(actor.guildId, sessionId!);
                 send(result.status === "accepted" ? 202 : 200, {
                     snapshot: publicSnapshot(result.snapshot),
                 });
@@ -1206,6 +1271,16 @@ export class WebPlaybackRoutes {
                             body.beforeItemId === null
                                 ? null
                                 : (body.beforeItemId as string).toLowerCase(),
+                    };
+                } else if (action === "activate") {
+                    operation = {
+                        action,
+                        itemId: (body.itemId as string).toLowerCase(),
+                        currentItemId: (
+                            body.currentItemId as string
+                        ).toLowerCase(),
+                        expectedControlVersion:
+                            body.expectedControlVersion as number,
                     };
                 } else {
                     operation = {
@@ -1236,7 +1311,9 @@ export class WebPlaybackRoutes {
                 send(
                     action === "add"
                         ? 201
-                        : action === "next" || action === "previous"
+                        : action === "next" ||
+                            action === "previous" ||
+                            action === "activate"
                           ? 202
                           : 200,
                     result.receipt,

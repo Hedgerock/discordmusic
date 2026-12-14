@@ -27,6 +27,7 @@ export type MappedPlaylistItem = {
     readonly title: string;
 } & (
     | { readonly status: "admitted"; readonly trackReference: string }
+    | { readonly status: "pending" }
     | { readonly status: "unavailable"; readonly code: PlaylistMappingCode }
 );
 

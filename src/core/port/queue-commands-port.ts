@@ -21,6 +21,12 @@ export type QueueAction =
           readonly beforeItemId: string | null;
       }
     | {
+          readonly action: "activate";
+          readonly itemId: string;
+          readonly currentItemId: string;
+          readonly expectedControlVersion: number;
+      }
+    | {
           readonly action: "next" | "previous";
           readonly currentItemId: string;
           readonly expectedControlVersion: number;

@@ -16,6 +16,7 @@ import type {
     BrowserSession,
 } from "@discordmusic/web/lib/auth";
 import ActionButton from "@discordmusic/web/app/action-button";
+import ParticipantName from "@discordmusic/web/app/participant-name";
 import AccountAvatar from "@discordmusic/web/app/account-avatar";
 import RoomPicker from "@discordmusic/web/app/room-picker";
 import PlaybackPanel from "@discordmusic/web/app/playback-panel";
@@ -441,12 +442,11 @@ export default function AuthPanel() {
                             name={view.session.user.displayName}
                             url={view.session.user.avatarUrl}
                         />
-                        <p
+                        <ParticipantName
+                            name={view.session.user.displayName}
+                            avatarUrl={view.session.user.avatarUrl}
                             className="account-name"
-                            title={view.session.user.displayName}
-                        >
-                            {view.session.user.displayName}
-                        </p>
+                        />
                     </div>
                 )}
                 <div

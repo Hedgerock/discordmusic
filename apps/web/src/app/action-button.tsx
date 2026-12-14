@@ -5,6 +5,7 @@ import type { ButtonHTMLAttributes } from "react";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 
 export type ActionKind =
+    | "history"
     | "reset"
     | "refresh"
     | "logout"
@@ -32,7 +33,11 @@ export function ActionIcon({ kind }: { readonly kind: ActionKind }) {
             aria-hidden="true"
             focusable="false"
         >
-            {kind === "reset" ? (
+            {kind === "history" ? (
+                <>
+                    <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2" />
+                </>
+            ) : kind === "reset" ? (
                 <path d="m9 4-5 5 5 5M4 9h9a7 7 0 0 1 7 7v3" />
             ) : kind === "refresh" ? (
                 <>

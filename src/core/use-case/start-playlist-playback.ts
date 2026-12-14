@@ -90,6 +90,7 @@ export class StartPlaylistPlayback {
             contributor = queueContributor(
                 accepted.actorId,
                 access.actorDisplayName,
+                access.actorAvatarUrl,
             );
         } catch {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };

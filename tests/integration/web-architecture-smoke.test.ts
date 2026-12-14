@@ -124,6 +124,7 @@ describe("production web page through the actual HTTP adapter", () => {
         context = await browser.newContext({
             viewport: { width: 1440, height: 1000 },
         });
+        context.setDefaultTimeout(10000);
         await context.route("**/*", async (route) => {
             if (new URL(route.request().url()).hostname === "127.0.0.1") {
                 await route.continue();
@@ -179,6 +180,23 @@ describe("production web page through the actual HTTP adapter", () => {
 
         return page;
     }
+    async function openExcluded(
+        page: import("playwright").Page,
+        count: number,
+    ) {
+        await page
+            .getByRole("button", {
+                name: "История и отчёт добавления",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole("button", {
+                name: `Не добавлено (${count})`,
+                exact: true,
+            })
+            .click();
+    }
     describe("automatic queue import and contributor presentation", () => {
         async function search(
             page: import("playwright").Page,
@@ -188,6 +206,16 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByRole("group", { name: "Источник музыки" })
                 .getByRole("button", { name: mode, exact: true })
                 .click();
+
+            if (mode === "Радио") {
+                await page
+                    .getByRole("checkbox", {
+                        name: "Добавлять сразу",
+                        exact: true,
+                    })
+                    .check();
+            }
+
             await page
                 .locator(".playlist-preview input[type=url]")
                 .fill(mode === "Плейлист" ? playlistUrl : sourceUrl);
@@ -215,6 +243,63 @@ describe("production web page through the actual HTTP adapter", () => {
                 }).status,
             ).toBe("applied");
         }
+        it("should_preview_a_shared_radio_from_the_playlist_tab_before_adding_in_source_order", async () => {
+            //given
+            const shared =
+                "https://youtube.com/playlist?list=RDabcdefghijk&playnext=1&si=share";
+            const plan = youtubePlan("radio");
+            const read = vi.fn(async () => plan);
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+            const checkbox = page.getByRole("checkbox", {
+                name: "Добавлять сразу",
+                exact: true,
+            });
+            const snapshot = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+            expect(await checkbox.isChecked()).toBe(true);
+            await page
+                .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+                .fill(shared);
+
+            //when
+            await page.getByRole("button", { name: "Показать треки" }).click();
+            await page.locator(".playlist-preview-items li").nth(1).waitFor();
+
+            //then
+            expect(await checkbox.isChecked()).toBe(false);
+            expect(
+                await page
+                    .getByRole("button", { name: "Радио", exact: true })
+                    .getAttribute("aria-pressed"),
+            ).toBe("true");
+            expect(read).toHaveBeenCalledWith(
+                shared,
+                "radio",
+                expect.anything(),
+                25,
+            );
+            expect(snapshot().upcoming).toEqual([]);
+            expect(
+                await page
+                    .getByText(
+                        "Подборка YouTube без учётной записи может отличаться от вашего микса.",
+                        { exact: true },
+                    )
+                    .count(),
+            ).toBe(1);
+
+            await page
+                .getByRole("button", { name: "Добавить выбранные в очередь" })
+                .click();
+            await vi.waitFor(() =>
+                expect(
+                    snapshot().upcoming.map((item) => item.trackReference),
+                ).toEqual(plan.tracks.map((track) => track.trackReference)),
+            );
+        }, 25000);
         it.each(["Трек", "Радио"] as const)(
             "should_append_%s_on_first_search_and_animate_confirmed_removal_when_automatic_option_is_enabled",
             async (mode) => {
@@ -275,7 +360,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 const count = mode === "Трек" ? 1 : 2;
 
                 await page
-                    .getByText(`Добавлено в очередь: ${count}.`, {
+                    .getByText(`Добавлено: ${count}. Не добавлено: 0.`, {
                         exact: true,
                     })
                     .waitFor();
@@ -295,27 +380,28 @@ describe("production web page through the actual HTTP adapter", () => {
                 ).toBe(sessionRequest.actorId);
                 expect(
                     await row
-                        .locator(".queue-contributor")
-                        .getAttribute("title"),
+                        .locator(".participant-name")
+                        .getAttribute("aria-label"),
                 ).toBe(
                     auth!.playback.sessions.read(sessionRequest.guildId)!
                         .upcoming[0]!.addedBy!.displayName,
                 );
                 expect(
                     await row
-                        .locator(".queue-contributor")
-                        .getAttribute("title"),
+                        .locator(".participant-name")
+                        .getAttribute("aria-label"),
                 ).not.toContain(sessionRequest.actorId);
                 expect(
                     await row.locator(".queue-contributor").textContent(),
                 ).toContain("<script>listener</script>");
                 expect(await row.locator("script").count()).toBe(0);
                 expect(
-                    await row
-                        .locator(".queue-contributor")
-                        .evaluate(
-                            (node) => node.scrollWidth > node.clientWidth,
-                        ),
+                    await row.locator(".queue-contributor").evaluate((node) => {
+                        const trigger =
+                            node.querySelector(".participant-name")!;
+
+                        return trigger.scrollWidth > trigger.clientWidth;
+                    }),
                 ).toBe(true);
                 await page
                     .getByRole("button", { name: /^Удалить трек 1:/ })
@@ -361,7 +447,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
             await seed(149);
             await page
-                .getByRole("heading", { name: "Далее (149/150)", exact: true })
+                .getByLabel("Треков в очереди", { exact: true })
+                .filter({ hasText: "149/150" })
                 .waitFor();
             await page
                 .getByRole("button", { name: "Пауза", exact: true })
@@ -381,21 +468,15 @@ describe("production web page through the actual HTTP adapter", () => {
 
             expect(snapshot.upcoming).toHaveLength(150);
             expect(snapshot.state).toBe("paused");
-            await page
-                .getByText("Не добавлено: недостаточно места (1)", {
-                    exact: true,
-                })
-                .click();
-            expect(
-                await page
-                    .locator(".playlist-capacity-report li")
-                    .allTextContents(),
-            ).toEqual(["3. Secret of the Forest"]);
-            expect(
-                await page
-                    .getByRole("checkbox", { name: /^Выбрать позицию 2:/ })
-                    .isDisabled(),
-            ).toBe(true);
+            await openExcluded(page, 2);
+            const entries = page
+                .getByRole("list", { name: "Не добавленные треки" })
+                .getByRole("listitem");
+
+            expect(await entries.allTextContents()).toEqual([
+                "2. Unavailable songПроверенная запись в аудиокаталоге пока не найдена",
+                "3. Secret of the ForestНе добавлено: очередь заполнена",
+            ]);
         }, 25_000);
         it("should_send_no_import_when_queue_is_full_and_skip_motion_when_reduced_motion_is_requested", async () => {
             //given
@@ -408,7 +489,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
             await seed(150);
             await page
-                .getByRole("heading", { name: "Далее (150/150)", exact: true })
+                .getByLabel("Треков в очереди", { exact: true })
+                .filter({ hasText: "150/150" })
                 .waitFor();
             let commands = 0;
 
@@ -423,7 +505,7 @@ describe("production web page through the actual HTTP adapter", () => {
             //when
             await search(page, "Трек");
             await page
-                .getByText("Очередь заполнена. Не добавлено: 1.", {
+                .getByText("Добавлено: 0. Не добавлено: 1.", {
                     exact: true,
                 })
                 .waitFor();
@@ -436,7 +518,8 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByRole("button", { name: /^Удалить трек 1:/ })
                 .click();
             await page
-                .getByRole("heading", { name: "Далее (149/150)", exact: true })
+                .getByLabel("Треков в очереди", { exact: true })
+                .filter({ hasText: "149/150" })
                 .waitFor();
             expect(await page.locator(".queue-motion-layer").count()).toBe(0);
             expect(
@@ -459,13 +542,23 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //then
             expect(await current.textContent()).toContain("Участник Discord");
-            expect(await current.getAttribute("title")).toBe(
-                "Участник Discord",
-            );
+            expect(
+                await current
+                    .locator(".participant-name")
+                    .getAttribute("aria-label"),
+            ).toBe("Участник Discord");
             expect(
                 auth!.playback.sessions.read(sessionRequest.guildId)!
                     .currentAddedBy!.userId,
             ).toBe(sessionRequest.actorId);
+            const avatarUrl = `https://cdn.discordapp.com/avatars/${sessionRequest.actorId}/${"a".repeat(32)}.png?size=64`;
+
+            await page.route(avatarUrl, (route) =>
+                route.fulfill({
+                    contentType: "image/svg+xml",
+                    body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="24"/></svg>',
+                }),
+            );
             auth!.playback.check.mockImplementation(
                 async (_guild, _actor, channel) => ({
                     status: "available",
@@ -474,12 +567,13 @@ describe("production web page through the actual HTTP adapter", () => {
                     botCanPlay: true,
                     actorVoiceChannelId: channel,
                     actorDisplayName: "Alex",
+                    actorAvatarUrl: avatarUrl,
                 }),
             );
             //when
             await search(page, "Трек");
             await page
-                .getByText("Добавлено в очередь: 1.", { exact: true })
+                .getByText("Добавлено: 1. Не добавлено: 0.", { exact: true })
                 .waitFor();
             const queued = page.locator(
                 '[aria-label="Следующие треки"] .queue-contributor',
@@ -487,7 +581,20 @@ describe("production web page through the actual HTTP adapter", () => {
 
             await queued.hover();
             //then
-            expect(await queued.getAttribute("title")).toBe("Alex");
+            await queued.locator(".participant-name").hover();
+            expect(await page.getByRole("tooltip").textContent()).toContain(
+                "Alex",
+            );
+            const avatar = page.getByRole("tooltip").locator("img");
+
+            await vi.waitFor(async () =>
+                expect(
+                    await avatar.evaluate(
+                        (node) => (node as HTMLImageElement).naturalWidth,
+                    ),
+                ).toBe(48),
+            );
+            expect(await avatar.getAttribute("src")).toBe(avatarUrl);
             await page
                 .locator('[aria-label="Следующие треки"] details > summary')
                 .click();
@@ -507,10 +614,22 @@ describe("production web page through the actual HTTP adapter", () => {
             );
 
             //then
-            expect(await current.getAttribute("title")).toBe("Alex");
-            expect(await history.getAttribute("title")).toBe(
-                "Участник Discord",
-            );
+            expect(
+                await current
+                    .locator(".participant-name")
+                    .getAttribute("aria-label"),
+            ).toBe("Alex");
+            await page
+                .getByRole("button", {
+                    name: "История и отчёт добавления",
+                    exact: true,
+                })
+                .click();
+            expect(
+                await history
+                    .locator(".participant-name")
+                    .getAttribute("aria-label"),
+            ).toBe("Участник Discord");
             expect(await page.getByText(/ID участника/).count()).toBe(0);
             expect(
                 await page.locator(".track-summary").innerText(),
@@ -540,15 +659,32 @@ describe("production web page through the actual HTTP adapter", () => {
             );
 
             onTestFinished(() => gate.resolve(undefined));
-            const page = await openVisual({ youtube: library });
+            const timestamp = Date.now();
+            const page = await openVisual({
+                youtube: library,
+                playbackNow: () => timestamp,
+            });
             const before = auth!.playback.sessions.read(
                 sessionRequest.guildId,
             )!;
+            const receipt = page.waitForResponse(
+                (response) =>
+                    response.url().endsWith("/playback/imports") &&
+                    response.request().method() === "POST" &&
+                    response.status() === 202,
+            );
 
             //when
             await search(page, "Плейлист");
+            const admitted = await (await receipt).json();
+
+            expect(admitted.operation).toMatchObject({
+                state: "checking",
+                total: 0,
+                updatedAt: timestamp,
+            });
             await page
-                .getByText("Проверяем доступность: 0 из 2…", { exact: true })
+                .getByText("Проверено: 0/2. Добавлено: 0.", { exact: true })
                 .waitFor();
             //then
             expect(
@@ -562,20 +698,17 @@ describe("production web page through the actual HTTP adapter", () => {
             //when
             gate.resolve(undefined);
             await page
+                .getByText("Добавлено: 1. Не добавлено: 1.", { exact: true })
+                .waitFor();
+            await openExcluded(page, 1);
+            await page
                 .getByText("Видео недоступно в YouTube", { exact: true })
                 .waitFor();
             await page
-                .getByRole("heading", { name: "Далее (1/150)", exact: true })
+                .getByLabel("Треков в очереди", { exact: true })
+                .filter({ hasText: "1/150" })
                 .waitFor();
             //then
-            expect(
-                await page
-                    .getByRole("checkbox", {
-                        name: "Выбрать позицию 2: YouTube track 2",
-                        exact: true,
-                    })
-                    .isDisabled(),
-            ).toBe(true);
             expect(auth!.playback.controls.starts).toBe(1);
             expect(
                 auth!.playback.sessions.read(sessionRequest.guildId)!
@@ -675,7 +808,8 @@ describe("production web page through the actual HTTP adapter", () => {
         });
         await vi.waitFor(() => expect(auth!.playback.runs).toHaveLength(2));
         await page
-            .getByRole("heading", { name: "Далее (0/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "0/150" })
             .waitFor();
 
         //then
@@ -717,11 +851,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
         //when
         await page
-            .getByRole("checkbox", { name: /^Выбрать позицию 1:/ })
-            .check();
-        await page
-            .getByRole("checkbox", { name: /^Выбрать позицию 3:/ })
-            .check();
+            .getByRole("button", { name: "Показать треки", exact: true })
+            .click();
         await page
             .getByRole("button", {
                 name: "Воспроизвести выбранные",
@@ -1226,8 +1357,8 @@ describe("production web page through the actual HTTP adapter", () => {
                     name: "Воспроизвести выбранные",
                     exact: true,
                 })
-                .isDisabled(),
-        ).toBe(true);
+                .count(),
+        ).toBe(0);
         expect(auth!.playback.runs).toHaveLength(0);
     }, 25_000);
     async function openQueue(track = sessionTrack) {
@@ -1279,21 +1410,19 @@ describe("production web page through the actual HTTP adapter", () => {
         await selectGuild(page, sessionRequest.guildId);
         await selectChannel(page, sessionRequest.voiceChannelId);
         await page
-            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "150/150" })
             .waitFor();
         await waitForDraws(page, 12);
         const draws = await visualDrawCount(page);
-        const rows = page.locator(".queue-list > li");
-        const add = page.getByRole("button", {
-            name: "Добавить в очередь",
-            exact: true,
-        });
+        const rows = page.locator(".queue-scroll .queue-list > li");
         const lastId = await rows.last().getAttribute("data-item-id");
         const handle = rows
             .last()
             .getByRole("button", { name: /^Переместить трек/ });
 
-        await handle.click();
+        await handle.focus();
+        await handle.press("Space");
         await handle.press("Home");
         await handle.press("Enter");
         await vi.waitFor(async () =>
@@ -1302,23 +1431,32 @@ describe("production web page through the actual HTTP adapter", () => {
             ),
         );
         await waitForDraws(page, draws + 6);
-        expect(await add.isDisabled()).toBe(true);
+        expect(
+            await page
+                .getByLabel("Треков в очереди", { exact: true })
+                .textContent(),
+        ).toBe("150/150");
         await rows
             .last()
             .getByRole("button", { name: /^Удалить трек/ })
             .click();
         await page
-            .getByRole("heading", { name: "Далее (149/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "149/150" })
             .waitFor();
 
         //then
-        await vi.waitFor(async () => expect(await add.isEnabled()).toBe(true));
-        await add.click();
+        await addItems(page, 1);
         await page
-            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "150/150" })
             .waitFor();
         expect(await rows.count()).toBe(150);
-        expect(await add.isDisabled()).toBe(true);
+        expect(
+            await page
+                .getByLabel("Треков в очереди", { exact: true })
+                .textContent(),
+        ).toBe("150/150");
         await page
             .getByRole("button", { name: "Остановить", exact: true })
             .click();
@@ -1612,7 +1750,8 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByText("Добавлено в очередь: 2.", { exact: true })
             .waitFor();
         await page
-            .getByRole("heading", { name: "Далее (2/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "2/150" })
             .waitFor();
 
         //then
@@ -1627,8 +1766,8 @@ describe("production web page through the actual HTTP adapter", () => {
                     name: "Добавить выбранные в очередь",
                     exact: true,
                 })
-                .isDisabled(),
-        ).toBe(true);
+                .count(),
+        ).toBe(0);
     }, 25_000);
     it("should_add_selected_playlist_batch_subset_and_keep_pause_when_one_slot_remains", async () => {
         //given
@@ -1656,7 +1795,8 @@ describe("production web page through the actual HTTP adapter", () => {
         }
 
         await page
-            .getByRole("heading", { name: "Далее (149/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "149/150" })
             .waitFor();
         await page
             .getByLabel("Ссылка на плейлист YouTube", { exact: true })
@@ -1688,7 +1828,8 @@ describe("production web page through the actual HTTP adapter", () => {
             .getByText("Добавлено в очередь: 1.", { exact: true })
             .waitFor();
         await page
-            .getByRole("heading", { name: "Далее (150/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "150/150" })
             .waitFor();
 
         //then
@@ -1815,7 +1956,8 @@ describe("production web page through the actual HTTP adapter", () => {
             )
             .waitFor();
         await page
-            .getByRole("heading", { name: "Далее (2/150)", exact: true })
+            .getByLabel("Треков в очереди", { exact: true })
+            .filter({ hasText: "2/150" })
             .waitFor();
 
         //then
@@ -1836,6 +1978,7 @@ describe("production web page through the actual HTTP adapter", () => {
         options: Parameters<typeof installVisualMetrics>[1] & {
             reduced?: boolean;
             youtube?: YoutubeLibrary;
+            playbackNow?: () => number;
             playlistPreview?: (
                 url: string,
                 signal: AbortSignal,
@@ -1847,6 +1990,9 @@ describe("production web page through the actual HTTP adapter", () => {
     ) {
         auth!.reset(track, {
             visualization: true,
+            ...(options.playbackNow
+                ? { playbackNow: options.playbackNow }
+                : {}),
             ...(options.youtube ? { youtube: options.youtube } : {}),
             ...(options.playlistPreview
                 ? { playlistPreview: options.playlistPreview }
@@ -1879,7 +2025,7 @@ describe("production web page through the actual HTTP adapter", () => {
             await page.emulateMedia({ reducedMotion: "reduce" });
         }
 
-        await page.goto(address);
+        await page.goto(address, { timeout: 30_000 });
         await page.getByRole("link", { name: "Войти через Discord" }).click();
         await selectGuild(page, sessionRequest.guildId);
         await selectChannel(page, sessionRequest.voiceChannelId);
@@ -2062,12 +2208,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 auth!.playback.sessions.read(sessionRequest.guildId)!.track!
                     .trackReference,
             ).toBe(planFor("track").tracks[0]!.trackReference);
-            await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
-                .click();
+            await addItems(page, 1);
             await page
                 .locator(".queue-row .queue-title")
                 .filter({ hasText: "YouTube track 1" })
@@ -2112,8 +2253,8 @@ describe("production web page through the actual HTTP adapter", () => {
                         name: "Добавить выбранные в очередь",
                         exact: true,
                     })
-                    .isDisabled(),
-            ).toBe(true);
+                    .count(),
+            ).toBe(0);
             expect(
                 await canvas!.evaluate((element) => element.isConnected),
             ).toBe(true);
@@ -2134,9 +2275,8 @@ describe("production web page through the actual HTTP adapter", () => {
                         ".topbar",
                         ".app-footer",
                         ".player-deck",
-                        ".playlist-preview",
+                        ".player-queue",
                         ".playlist-input-row",
-                        ".playlist-import-bar",
                     ].map((selector) => {
                         const box = document
                             .querySelector(selector)!
@@ -2246,7 +2386,10 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(room!.x + room!.width).toBeLessThan(player!.x);
             const queue = await page.locator(".player-queue").boundingBox();
 
-            expect(source!.y).toBeGreaterThanOrEqual(queue!.y + queue!.height);
+            expect(source!.y).toBeGreaterThan(queue!.y);
+            expect(source!.y + source!.height).toBeLessThan(
+                queue!.y + queue!.height,
+            );
             expect(source!.x).toBeGreaterThan(deck!.x);
             await waitForDraws(page, 12);
             const draws = await visualDrawCount(page);
@@ -2357,7 +2500,7 @@ describe("production web page through the actual HTTP adapter", () => {
                         ".player-deck",
                         ".playback-actions",
                         ".player-queue",
-                        ".playlist-preview",
+                        ".playlist-input-row",
                     ].map((selector) => {
                         const box = document
                             .querySelector(selector)!
@@ -2401,12 +2544,7 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(await node.getAttribute("aria-expanded")).toBe("false");
             expect(await geometry(page)).toEqual(before);
             await node.click();
-            await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
-                .click();
+            await addItems(page, 1);
             await page.locator(".queue-row").first().waitFor();
             await waitForDraws(page, draws + 6);
 
@@ -2889,10 +3027,7 @@ describe("production web page through the actual HTTP adapter", () => {
             async () =>
                 expect(
                     await page
-                        .getByRole("button", {
-                            name: "Добавить в очередь",
-                            exact: true,
-                        })
+                        .getByRole("button", { name: "Пауза", exact: true })
                         .isEnabled(),
                 ).toBe(true),
             { timeout: 5_000 },
@@ -3077,9 +3212,11 @@ describe("production web page through the actual HTTP adapter", () => {
                 await removeWebFixture(fixture);
             }
         }, 60000);
-        it("should_keep_drawing_without_snapshot_reads_when_queue_add_is_confirmed_on_live_stream", async () => {
+        it("should_keep_drawing_without_snapshot_reads_when_queue_remove_is_confirmed_on_live_stream", async () => {
             //given
             const { page, source } = await confirmedVisualSession();
+
+            await addItems(page, 2);
             const before = auth!.playback.sessions.read(
                 sessionRequest.guildId,
             )!;
@@ -3102,10 +3239,8 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .getByText("Команда очереди принята.", { exact: true })
@@ -3127,10 +3262,8 @@ describe("production web page through the actual HTTP adapter", () => {
             ).toBe(1);
             expect(
                 await page
-                    .getByRole("button", {
-                        name: "Добавить в очередь",
-                        exact: true,
-                    })
+                    .getByRole("button", { name: /^Удалить трек/ })
+                    .first()
                     .isEnabled(),
             ).toBe(true);
             expect(
@@ -3142,6 +3275,8 @@ describe("production web page through the actual HTTP adapter", () => {
         it("should_keep_drawing_and_serialize_commands_when_snapshot_arrives_before_queue_receipt", async () => {
             //given
             const { page, source } = await confirmedVisualSession();
+
+            await addItems(page, 2);
             let release!: () => void;
             const blocked = new Promise<void>((resolve) => {
                 release = resolve;
@@ -3160,7 +3295,7 @@ describe("production web page through the actual HTTP adapter", () => {
                     reads++;
                 }
             });
-            await page.route("**/playback/*/queue/items", async (route) => {
+            await page.route("**/playback/*/queue/items/*", async (route) => {
                 commands++;
                 const response = await route.fetch();
 
@@ -3169,10 +3304,8 @@ describe("production web page through the actual HTTP adapter", () => {
             });
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .locator('[aria-label="Следующие треки"] > li')
@@ -3184,10 +3317,8 @@ describe("production web page through the actual HTTP adapter", () => {
             //then
             expect(
                 await page
-                    .getByRole("button", {
-                        name: "Добавить в очередь",
-                        exact: true,
-                    })
+                    .getByRole("button", { name: /^Удалить трек/ })
+                    .first()
                     .isDisabled(),
             ).toBe(true);
             expect(await source.evaluate((source) => source?.readyState)).toBe(
@@ -3209,6 +3340,8 @@ describe("production web page through the actual HTTP adapter", () => {
             //given
             const { page, source } = await confirmedVisualSession();
 
+            await addItems(page, 2);
+
             await page.evaluate(() => {
                 window.visualTest.holdPlayback = true;
             });
@@ -3225,10 +3358,8 @@ describe("production web page through the actual HTTP adapter", () => {
             });
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .getByText("Ожидаем обновление очереди…", { exact: true })
@@ -3239,17 +3370,15 @@ describe("production web page through the actual HTTP adapter", () => {
             //then
             expect(
                 await page
-                    .getByRole("button", {
-                        name: "Добавить в очередь",
-                        exact: true,
-                    })
+                    .getByRole("button", { name: /^Удалить трек/ })
+                    .first()
                     .isDisabled(),
             ).toBe(true);
             expect(
                 await page
                     .locator('[aria-label="Следующие треки"] > li')
                     .count(),
-            ).toBe(0);
+            ).toBe(2);
             expect(await source.evaluate((source) => source?.readyState)).toBe(
                 1,
             );
@@ -3273,6 +3402,8 @@ describe("production web page through the actual HTTP adapter", () => {
             //given
             const { page, source } = await confirmedVisualSession();
 
+            await addItems(page, 2);
+
             await page.evaluate(() => {
                 window.visualTest.holdPlayback = true;
             });
@@ -3280,7 +3411,10 @@ describe("production web page through the actual HTTP adapter", () => {
             let reads = 0;
 
             page.on("request", (request) => {
-                if (request.url().endsWith("/queue/items")) {
+                if (
+                    request.method() === "DELETE" &&
+                    request.url().includes("/queue/items/")
+                ) {
                     commands++;
                 }
             });
@@ -3296,10 +3430,8 @@ describe("production web page through the actual HTTP adapter", () => {
             );
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .getByText("Ожидаем обновление очереди…", { exact: true })
@@ -3308,15 +3440,15 @@ describe("production web page through the actual HTTP adapter", () => {
                 .locator('[aria-label="Следующие треки"] > li')
                 .first()
                 .waitFor();
-            await vi.waitFor(async () =>
-                expect(
-                    await page
-                        .getByRole("button", {
-                            name: "Добавить в очередь",
-                            exact: true,
-                        })
-                        .isEnabled(),
-                ).toBe(true),
+            await vi.waitFor(
+                async () =>
+                    expect(
+                        await page
+                            .getByRole("button", { name: /^Удалить трек/ })
+                            .first()
+                            .isEnabled(),
+                    ).toBe(true),
+                { timeout: 15_000 },
             );
             //then
             expect(reads).toBe(1);
@@ -3333,6 +3465,8 @@ describe("production web page through the actual HTTP adapter", () => {
             //given
             const { page, source } = await confirmedVisualSession();
 
+            await addItems(page, 2);
+
             await page.evaluate(() => {
                 window.visualTest.holdPlayback = true;
             });
@@ -3340,7 +3474,10 @@ describe("production web page through the actual HTTP adapter", () => {
             let reads = 0;
 
             page.on("request", (request) => {
-                if (request.url().endsWith("/queue/items")) {
+                if (
+                    request.method() === "DELETE" &&
+                    request.url().includes("/queue/items/")
+                ) {
                     commands++;
                 }
 
@@ -3354,10 +3491,8 @@ describe("production web page through the actual HTTP adapter", () => {
             });
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .getByText("Ожидаем обновление очереди…", { exact: true })
@@ -3387,6 +3522,8 @@ describe("production web page through the actual HTTP adapter", () => {
             //given
             const { page } = await confirmedVisualSession();
 
+            await addItems(page, 2);
+
             await page.evaluate(() => {
                 window.visualTest.holdPlayback = true;
             });
@@ -3403,10 +3540,8 @@ describe("production web page through the actual HTTP adapter", () => {
             });
             //when
             await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
+                .getByRole("button", { name: /^Удалить трек/ })
+                .first()
                 .click();
             await page
                 .getByText("Ожидаем обновление очереди…", { exact: true })
@@ -4244,23 +4379,52 @@ describe("production web page through the actual HTTP adapter", () => {
     });
 
     async function addItems(page: import("playwright").Page, count: number) {
-        for (let i = 0; i < count; i++) {
-            await page
-                .getByRole("button", {
-                    name: "Добавить в очередь",
-                    exact: true,
-                })
-                .click();
-            await vi.waitFor(
-                async () =>
-                    expect(
-                        await page
-                            .locator('[aria-label="Следующие треки"] > li')
-                            .count(),
-                    ).toBe(i + 1),
-                { timeout: 5_000 },
-            );
+        const before = auth!.playback.sessions.read(sessionRequest.guildId)!;
+
+        for (let index = 0; index < count; index++) {
+            const current = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+
+            expect(
+                auth!.playback.sessions.mutateQueue({
+                    ...sessionRequest,
+                    sessionId: current.sessionId!,
+                    action: "add",
+                    trackReference: current.track!.trackReference,
+                    requestId: crypto.randomUUID(),
+                    expectedQueueVersion: current.queueVersion,
+                }).status,
+            ).toBe("applied");
         }
+
+        await vi.waitFor(async () =>
+            expect(
+                await page
+                    .locator('[aria-label="Следующие треки"] > li')
+                    .count(),
+            ).toBe(before.upcoming.length + count),
+        );
+    }
+    async function dragQueue(
+        page: import("playwright").Page,
+        source: import("playwright").Locator,
+        target: import("playwright").Locator,
+    ) {
+        await source.scrollIntoViewIfNeeded();
+        const from = (await source.boundingBox())!;
+        const to = (await target.boundingBox())!;
+
+        await page.mouse.move(from.x + 12, from.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(to.x + 50, to.y + 4, { steps: 12 });
+        await page.waitForFunction(() =>
+            document
+                .querySelector(".queue-drag-slot")
+                ?.getAttribute("style")
+                ?.includes("order: 0"),
+        );
+        await page.mouse.up();
     }
     it("should_wait_for_current_guild_access_before_loading_channels_when_refresh_fails", async () => {
         //given
@@ -4953,9 +5117,11 @@ describe("production web page through the actual HTTP adapter", () => {
         const row = (id: string) => page.locator(`[data-item-id="${id}"]`);
 
         //when
-        await row(ids[2]!)
-            .getByRole("button", { name: /Переместить трек/ })
-            .dragTo(row(ids[0]!));
+        await dragQueue(
+            page,
+            row(ids[2]!).getByRole("button", { name: /Переместить трек/ }),
+            row(ids[0]!),
+        );
         //then
         await vi.waitFor(
             () =>
@@ -4970,11 +5136,13 @@ describe("production web page through the actual HTTP adapter", () => {
             name: /Переместить трек/,
         });
 
-        await handle.click();
+        await handle.focus();
+        await handle.press("Space");
         await handle.press("End");
         await handle.press("Escape");
         expect(moves).toBe(1);
-        await handle.click();
+        await handle.focus();
+        await handle.press("Space");
         await handle.press("End");
         await handle.press("Enter");
         await vi.waitFor(() =>
@@ -5000,19 +5168,22 @@ describe("production web page through the actual HTTP adapter", () => {
             .waitFor();
         await page.close();
     }, 25_000);
-    it("should_recover_queue_without_repeating_add_when_its_response_is_lost", async () => {
+    it("should_recover_queue_without_repeating_remove_when_its_response_is_lost", async () => {
         //given
         const page = await openQueue();
+
+        await addItems(page, 2);
         let commands = 0;
 
-        await page.route("**/playback/*/queue/items", async (route) => {
+        await page.route("**/playback/*/queue/items/*", async (route) => {
             commands++;
             await route.fetch();
             await route.abort();
         });
         //when
         await page
-            .getByRole("button", { name: "Добавить в очередь", exact: true })
+            .getByRole("button", { name: /^Удалить трек/ })
+            .first()
             .click();
         //then
         await vi.waitFor(async () =>
@@ -5047,15 +5218,15 @@ describe("production web page through the actual HTTP adapter", () => {
         await second
             .getByText("Трек воспроизводится", { exact: true })
             .waitFor();
-        await first
+        const grip = first
             .getByRole("button", { name: /Переместить трек/ })
-            .first()
-            .click();
-        await first.getByRole("button", { name: "Ниже", exact: true }).click();
+            .first();
+
+        await grip.focus();
+        await grip.press("Space");
+        await grip.press("ArrowDown");
         //when
-        await second
-            .getByRole("button", { name: "Добавить в очередь", exact: true })
-            .click();
+        await addItems(second, 1);
         //then
         await first
             .getByText(
@@ -5101,8 +5272,12 @@ describe("production web page through the actual HTTP adapter", () => {
                 .locator("details")
                 .evaluate((element) => (element as HTMLDetailsElement).open),
         ).toBe(true);
-        expect(await first.locator("details p").first().textContent()).toBe(
-            title,
+        expect(await first.locator(".queue-title").textContent()).toBe(title);
+        expect(await first.locator(".queue-artist").getAttribute("title")).toBe(
+            artist,
+        );
+        expect(await first.locator("details p").textContent()).toBe(
+            sessionTrack.attribution,
         );
         expect(
             await page.evaluate(
@@ -5385,8 +5560,8 @@ describe("production web page through the actual HTTP adapter", () => {
         expect(
             await page
                 .getByRole("button", { name: "Включить трек", exact: true })
-                .isDisabled(),
-        ).toBe(true);
+                .count(),
+        ).toBe(0);
         await page.close();
     }, 15_000);
 
@@ -5799,4 +5974,493 @@ describe("production web page through the actual HTTP adapter", () => {
             }
         }
     }, 60_000);
+    describe("approved player workspace and progressive server import", () => {
+        const ids = [
+            "abcdefghijk",
+            "lmnopqrstuv",
+            "zyxwvutsrqp",
+            "12345678901",
+            "22222222222",
+            "33333333333",
+            "44444444444",
+            "55555555555",
+        ];
+
+        async function importSource(page: import("playwright").Page) {
+            await page
+                .getByLabel("Ссылка на плейлист YouTube", { exact: true })
+                .fill(playlistUrl);
+            await page
+                .getByRole("button", { name: "Показать треки", exact: true })
+                .click();
+            await vi.waitFor(
+                async () =>
+                    expect(
+                        await page.locator(".queue-scroll .queue-row").count(),
+                    ).toBeGreaterThanOrEqual(3),
+                { timeout: 8000 },
+            );
+        }
+        it("should_keep_native_1920_geometry_and_show_six_readable_cards_with_passive_avatar_tooltip", async () => {
+            //given
+            const plan = youtubePlan("playlist", ids);
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(async () => plan),
+            });
+
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            //when
+            await importSource(page);
+            await vi.waitFor(async () =>
+                expect(
+                    await page.locator(".queue-scroll .queue-row").count(),
+                ).toBe(8),
+            );
+            const geometry = await page.evaluate(() => {
+                const box = (selector: string) =>
+                    document.querySelector(selector)!.getBoundingClientRect();
+                const stage = box(".visualization-stage");
+                const scroll = box(".queue-scroll");
+                const rows = [
+                    ...document.querySelectorAll(".queue-scroll .queue-row"),
+                ];
+
+                return {
+                    stage: [stage.width, stage.height],
+                    header: box(".topbar").top,
+                    footer: box(".app-footer").bottom,
+                    cards: rows.filter((node) => {
+                        const rect = node.getBoundingClientRect();
+
+                        return (
+                            rect.top >= scroll.top &&
+                            rect.bottom <= scroll.bottom
+                        );
+                    }).length,
+                    font: getComputedStyle(
+                        document.querySelector(".queue-title")!,
+                    ).fontSize,
+                    overflow: document.documentElement.scrollWidth > innerWidth,
+                };
+            });
+
+            //then
+            expect(geometry.stage).toEqual([968, 536]);
+            expect(geometry.header).toBe(0);
+            expect(geometry.footer).toBe(1080);
+            expect(geometry.cards).toBeGreaterThanOrEqual(6);
+            expect(geometry.font).toBe("18px");
+            expect(geometry.overflow).toBe(false);
+            expect(
+                await page
+                    .getByRole("button", {
+                        name: "Добавить в очередь",
+                        exact: true,
+                    })
+                    .count(),
+            ).toBe(0);
+            const participant = page
+                .locator(".queue-row .participant-name")
+                .first();
+
+            await participant.hover();
+            const tip = page.locator(".participant-tooltip");
+
+            await tip.waitFor();
+            expect(await tip.locator(".account-avatar").count()).toBe(1);
+            expect(
+                await tip.evaluate((node) => ({
+                    pointer: getComputedStyle(node).pointerEvents,
+                    height: node.getBoundingClientRect().height,
+                })),
+            ).toEqual({ pointer: "none", height: 46 });
+            expect(await tip.textContent()).not.toContain(
+                sessionRequest.actorId,
+            );
+            await participant.press("Escape");
+            expect(await tip.count()).toBe(0);
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.screenshot({
+                path: join(
+                    screenshotDirectory,
+                    "approved-player-1920x1080.png",
+                ),
+            });
+        }, 25000);
+        it("should_animate_pointer_slot_cancel_with_escape_and_activate_selected_card_from_pause", async () => {
+            //given
+            const plan = youtubePlan("playlist", ids.slice(0, 4));
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(async () => plan),
+            });
+
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            await importSource(page);
+            await vi.waitFor(async () =>
+                expect(
+                    await page.locator(".queue-scroll .queue-row").count(),
+                ).toBe(4),
+            );
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            const row = (id: string) => page.locator(`[data-item-id="${id}"]`);
+            const handle = row(before.upcoming[2]!.itemId).locator(
+                ".queue-grip",
+            );
+            const source = (await handle.boundingBox())!;
+            const target = (await row(
+                before.upcoming[0]!.itemId,
+            ).boundingBox())!;
+
+            //when
+            await page.mouse.move(source.x + 12, source.y + 12);
+            await page.mouse.down();
+            await page.mouse.move(target.x + 70, target.y + 5, { steps: 12 });
+            await page.locator(".queue-drag-ghost").waitFor();
+
+            //then
+            expect(await page.locator(".queue-drag-slot").count()).toBe(1);
+            const ghost = page.locator(".queue-drag-ghost");
+
+            expect(
+                await ghost.evaluate((card) => {
+                    const box = card.getBoundingClientRect();
+                    const layer = card.parentElement!.getBoundingClientRect();
+                    const inside = (inner: DOMRect, outer: DOMRect) =>
+                        inner.left >= outer.left - 1 &&
+                        inner.top >= outer.top - 1 &&
+                        inner.right <= outer.right + 1 &&
+                        inner.bottom <= outer.bottom + 1;
+
+                    return (
+                        inside(box, layer) &&
+                        [
+                            ...card.querySelectorAll(
+                                ".queue-title, .queue-artist, .queue-contributor",
+                            ),
+                        ].every((node) =>
+                            inside(node.getBoundingClientRect(), box),
+                        )
+                    );
+                }),
+            ).toBe(true);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .queueVersion,
+            ).toBe(before.queueVersion);
+            //when
+            await page.keyboard.press("Escape");
+            await page.mouse.up();
+
+            //then
+            expect(await page.locator(".queue-drag-ghost").count()).toBe(0);
+            const stage = (await page
+                .locator(".visualization-stage")
+                .boundingBox())!;
+
+            await handle.hover();
+            await page.mouse.down();
+            await ghost.waitFor();
+            await page.mouse.move(stage.x + stage.width / 2, stage.y + 12);
+            await ghost.waitFor({ state: "detached" });
+            await page.mouse.up();
+            expect(
+                await page
+                    .locator(".queue-drag-layer, .queue-drag-slot")
+                    .count(),
+            ).toBe(0);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .queueVersion,
+            ).toBe(before.queueVersion);
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page.locator('[data-playback-state="paused"]').waitFor();
+            //when
+            await row(before.upcoming[2]!.itemId)
+                .locator(".queue-play")
+                .click();
+            await vi.waitFor(() =>
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId)!
+                        .currentItemId,
+                ).toBe(before.upcoming[2]!.itemId),
+            );
+
+            //then
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.state,
+            ).toBe("playing");
+            expect(
+                auth!.playback.sessions
+                    .read(sessionRequest.guildId)!
+                    .upcoming.map((item) => item.itemId),
+            ).toEqual(
+                before.upcoming
+                    .filter((_, index) => index !== 2)
+                    .map((item) => item.itemId),
+            );
+        }, 25000);
+        it("should_scroll_the_queue_gradually_when_dragging_near_an_edge_or_using_the_wheel", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 1920, height: 943 });
+            await addItems(page, 16);
+            const viewport = page.locator(".queue-scroll");
+            const box = (await viewport.boundingBox())!;
+            const scroll = () =>
+                viewport.evaluate((element) => element.scrollTop);
+
+            await viewport.locator(".queue-grip").nth(2).hover();
+            await page.mouse.down();
+            await page.locator(".queue-drag-ghost").waitFor();
+
+            //when
+            const samples = await viewport.evaluate(async (element) => {
+                element.dispatchEvent(
+                    new WheelEvent("wheel", {
+                        deltaY: 450,
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                );
+                const positions = [element.scrollTop];
+
+                for (let index = 0; index < 8; index++) {
+                    await new Promise(requestAnimationFrame);
+                    positions.push(element.scrollTop);
+                }
+
+                return positions;
+            });
+
+            //then
+            expect(samples[0]).toBe(0);
+            expect(new Set(samples).size).toBeGreaterThan(2);
+            expect(samples.at(-1)).toBeLessThan(450);
+            await vi.waitFor(async () => expect(await scroll()).toBe(450), {
+                timeout: 4000,
+            });
+            await page.mouse.move(
+                box.x + box.width / 2,
+                box.y + box.height - 10,
+            );
+            await vi.waitFor(async () =>
+                expect(await scroll()).toBeGreaterThan(470),
+            );
+            const lower = await scroll();
+
+            await page.mouse.move(box.x + box.width / 2, box.y + 10);
+            await vi.waitFor(async () =>
+                expect(await scroll()).toBeLessThan(lower),
+            );
+            expect(await scroll()).toBeGreaterThan(0);
+            expect(
+                await page.locator("main").evaluate((node) => node.scrollTop),
+            ).toBe(0);
+            await page.keyboard.press("Escape");
+            await page.mouse.up();
+        }, 25000);
+        it("should_keep_the_deck_and_history_geometry_stable_and_replay_completed_tracks", async () => {
+            //given
+            const page = await openVisual(
+                {},
+                {
+                    ...sessionTrack,
+                    title: "SABATON – Templars (Official Lyric Video) ".repeat(
+                        4,
+                    ),
+                    attribution: "Full attribution ".repeat(40),
+                },
+            );
+
+            await page.setViewportSize({ width: 1920, height: 943 });
+            await addItems(page, 2);
+            const summary = page.locator(".track-summary");
+            const summaryOverflow = () =>
+                summary.evaluate(
+                    (node) => node.scrollHeight - node.clientHeight,
+                );
+
+            expect(await summaryOverflow()).toBe(0);
+            const read = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!;
+            const deck = page.locator(".player-deck");
+            const geometry = () =>
+                deck.evaluate((node) => {
+                    const box = (selector: string) =>
+                        node
+                            .querySelector(selector)!
+                            .getBoundingClientRect()
+                            .toJSON();
+
+                    return {
+                        overflowX: node.scrollWidth - node.clientWidth,
+                        overflowY: node.scrollHeight - node.clientHeight,
+                        stage: box(".visualization-stage"),
+                        progress: box(".playback-progress-slot"),
+                        controls: box(".playback-actions"),
+                    };
+                });
+            const opening = await geometry();
+            const openHistory = () =>
+                page
+                    .getByRole("button", { name: "История и отчёт добавления" })
+                    .click();
+            const dialog = page.getByRole("dialog", {
+                name: "История и отчёт добавления",
+            });
+
+            //when
+            await page.locator(".track-attribution > summary").click();
+            expect(await summaryOverflow()).toBeGreaterThan(0);
+            await page
+                .getByRole("button", { name: "Пауза", exact: true })
+                .click();
+            await page.locator('[data-playback-state="paused"]').waitFor();
+
+            //then
+            expect(opening).toMatchObject({ overflowX: 0, overflowY: 0 });
+            expect(await geometry()).toEqual(opening);
+            await page
+                .getByRole("button", { name: "Продолжить", exact: true })
+                .click();
+            await page.locator('[data-playback-state="playing"]').waitFor();
+            await openHistory();
+            await dialog.getByText("Предыдущих треков пока нет.").waitFor();
+            const historyBox = await dialog.boundingBox();
+
+            await dialog
+                .getByRole("button", { name: "Не добавлено (0)" })
+                .click();
+            await dialog.getByText("Добавлений пока нет.").waitFor();
+            expect(await dialog.boundingBox()).toEqual(historyBox);
+            await dialog.getByRole("button", { name: "Ранее (0/20)" }).click();
+            const first = read().currentItemId;
+
+            auth!.playback.runs[0]!.result.resolve({
+                outcome: "completed",
+                cleanupComplete: true,
+            });
+            const replay = dialog.getByRole("button", {
+                name: /^Сыграть снова:/,
+            });
+
+            await replay.waitFor();
+            expect(await dialog.boundingBox()).toEqual(historyBox);
+            const beforeReplay = read();
+
+            //when
+            await replay.click();
+            await vi.waitFor(() =>
+                expect(read().currentItemId).not.toBe(
+                    beforeReplay.currentItemId,
+                ),
+            );
+            await page.locator('[data-playback-state="playing"]').waitFor();
+
+            //then
+            expect(read().currentItemId).not.toBe(first);
+            expect(read().sessionId).toBe(beforeReplay.sessionId);
+            expect(read().upcoming).toEqual(beforeReplay.upcoming);
+            expect(read().history[0]).toMatchObject({
+                itemId: first,
+                outcome: "completed",
+            });
+            expect(await geometry()).toEqual(opening);
+            await page
+                .getByRole("button", { name: "Остановить", exact: true })
+                .click();
+            await page.locator('[data-playback-state="stopped"]').waitFor();
+            await openHistory();
+            await replay.click();
+            await page.locator('[data-playback-state="playing"]').waitFor();
+            expect(read().sessionId).not.toBe(beforeReplay.sessionId);
+
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", { name: "Пауза", exact: true })
+                        .isEnabled(),
+                ).toBe(true),
+            );
+            const source = await page.waitForFunction(() =>
+                [...window.visualTest.sources].find(
+                    (item) => item.readyState === EventSource.OPEN,
+                ),
+            );
+
+            await page.route(
+                `**/api/guilds/${sessionRequest.guildId}/playback`,
+                (route) => route.fulfill({ status: 503 }),
+            );
+            await source.evaluate((stream) =>
+                stream?.dispatchEvent(new Event("error")),
+            );
+            await source.dispose();
+            await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
+            expect(await geometry()).toEqual(opening);
+        }, 25000);
+        it("should_keep_verifying_and_adding_after_browser_page_closes_and_restore_report_on_reopen", async () => {
+            //given
+            const plan = youtubePlan("playlist", ids.slice(0, 6));
+            const remaining = deferred<void>();
+            const library = new YoutubeLibrary(
+                async () => plan,
+                Date.now,
+                async (track, signal) => {
+                    if (plan.tracks.indexOf(track) >= 3) {
+                        await new Promise<void>((resolve, reject) => {
+                            const abort = () => reject(signal.reason);
+
+                            signal.addEventListener("abort", abort, {
+                                once: true,
+                            });
+                            void remaining.promise
+                                .then(resolve)
+                                .finally(() =>
+                                    signal.removeEventListener("abort", abort),
+                                );
+
+                            if (signal.aborted) {
+                                abort();
+                            }
+                        });
+                    }
+                },
+            );
+            const page = await openVisual({ youtube: library });
+
+            await importSource(page);
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toHaveLength(3);
+            //when
+            await page.close();
+            remaining.resolve();
+            await vi.waitFor(() =>
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId)!
+                        .upcoming,
+                ).toHaveLength(6),
+            );
+            const reopened = await context.newPage();
+
+            onTestFinished(() => reopened.close());
+            await reopened.goto(origin);
+            await selectGuild(reopened, sessionRequest.guildId);
+            await selectChannel(reopened, sessionRequest.voiceChannelId);
+            //then
+            await reopened
+                .getByText("Добавлено: 6. Не добавлено: 0.", { exact: true })
+                .waitFor();
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(
+                await reopened.locator(".queue-scroll .queue-row").count(),
+            ).toBe(6);
+        }, 25000);
+    });
 });

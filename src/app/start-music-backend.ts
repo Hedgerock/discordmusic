@@ -191,12 +191,13 @@ export async function startMusicBackend(
         isReady,
         createRuntime:
             dependencies.createRunner?.(client) ??
-            ((queue, signal, changed) =>
+            ((queue, signal, changed, waitForUpcoming) =>
                 new DiscordQueuePlayback(client, {
                     ...config,
                     queue,
                     signal,
                     analysis,
+                    ...(waitForUpcoming ? { waitForUpcoming } : {}),
                     ...(youtube
                         ? {
                               createSource: (track, trace) =>
@@ -340,6 +341,8 @@ export async function startMusicBackend(
                       visualization: (guildId) =>
                           sessions.visualization(guildId),
                       commands: createCommands,
+                      retainQueue: (guildId, sessionId) =>
+                          sessions.retainQueue(guildId, sessionId),
                       subscribe: (guildId, changed) =>
                           sessions.subscribe(guildId, changed),
                   },

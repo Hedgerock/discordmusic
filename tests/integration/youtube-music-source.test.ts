@@ -153,13 +153,24 @@ describe("YouTube stream lifecycle with offline extractor", () => {
         await source.close();
         await failed;
     });
-    it.each(["track", "radio"] as const)(
-        "should_build_versioned_%s_preview_from_real_offline_metadata_process",
-        async (mode) => {
+    it.each([
+        [
+            "track",
+            "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1",
+        ],
+        [
+            "radio",
+            "https://www.youtube.com/watch?v=lmnopqrstuv&list=RDabcdefghijk&index=3",
+        ],
+        [
+            "radio",
+            "https://youtube.com/playlist?list=RDabcdefghijk&playnext=1&si=share",
+        ],
+    ] as const)(
+        "should_build_versioned_%s_preview_from_real_offline_metadata_process_for_%s",
+        async (mode, url) => {
             //given
             const extractor = await fixture();
-            const url =
-                "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1";
             const signal = new AbortController().signal;
 
             //when
@@ -190,6 +201,13 @@ describe("YouTube stream lifecycle with offline extractor", () => {
                 expect(plan.preview.items.map((item) => item.position)).toEqual(
                     [0, 1, 2, 3, 4],
                 );
+                expect(plan.preview.items.map((item) => item.videoId)).toEqual([
+                    "abcdefghijk",
+                    "abcdefghijk",
+                    "lmnopqrstuv",
+                    "zyxwvutsrqp",
+                    "ABCDEFGHIJK",
+                ]);
                 expect(plan.preview.items.map((item) => item.status)).toEqual([
                     "admitted",
                     "admitted",
@@ -204,6 +222,9 @@ describe("YouTube stream lifecycle with offline extractor", () => {
                     observed.args[observed.args.indexOf("--playlist-end") + 1],
                 ).toBe("25");
                 expect(observed.args).toContain("--yes-playlist");
+                expect(observed.args.at(-1)).toBe(
+                    "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk",
+                );
             } else {
                 expect(plan.preview.items).toHaveLength(1);
                 expect(observed.args).toContain("--no-playlist");

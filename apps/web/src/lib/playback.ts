@@ -21,6 +21,7 @@ export type PlaybackState =
 export interface BrowserContributor {
     readonly userId: string;
     readonly displayName: string;
+    readonly avatarUrl?: string;
 }
 export interface BrowserQueueItem {
     readonly itemId: string;
@@ -104,7 +105,17 @@ function contributor(value: unknown): BrowserContributor | undefined {
         throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
     }
 
-    return { userId: value.userId, displayName: value.displayName };
+    const safeAvatar =
+        typeof value.avatarUrl === "string" &&
+        new RegExp(
+            `^https://cdn\\.discordapp\\.com/avatars/${value.userId}/(?:a_)?[a-f0-9]{32}\\.png\\?size=64$`,
+        ).test(value.avatarUrl);
+
+    return {
+        userId: value.userId,
+        displayName: value.displayName,
+        ...(safeAvatar ? { avatarUrl: value.avatarUrl as string } : {}),
+    };
 }
 
 function track(value: unknown): BrowserTrack {
@@ -625,6 +636,7 @@ export type QueueOperation =
           readonly beforeItemId: string | null;
           readonly expectedQueueVersion: number;
       }
+    | { readonly action: "activate"; readonly itemId: string }
     | { readonly action: "next" | "previous" };
 export interface PlaylistSelection {
     readonly trackReference?: string;
@@ -768,12 +780,18 @@ export async function changeQueue(
             ? { trackReference: operation.trackReference }
             : operation.action === "move"
               ? { beforeItemId: operation.beforeItemId }
-              : operation.action === "next" || operation.action === "previous"
+              : operation.action === "activate"
                 ? {
+                      itemId: operation.itemId,
                       currentItemId: snapshot.currentItemId,
                       expectedControlVersion: snapshot.controlVersion,
                   }
-                : {};
+                : operation.action === "next" || operation.action === "previous"
+                  ? {
+                        currentItemId: snapshot.currentItemId,
+                        expectedControlVersion: snapshot.controlVersion,
+                    }
+                  : {};
     const response = await request(base + suffix, signal, {
         method: operation.action === "remove" ? "DELETE" : "POST",
         headers: {

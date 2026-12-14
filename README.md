@@ -20,9 +20,9 @@ Spotify.
 adapter. Shared-room acceptance with two real accounts and beta deployment are
 next.
 
-![Discord Music web player with tunnel visualization and queue][player-preview]
+![Discord Music web player with tunnel visualization, YouTube import, and queue][player-preview]
 
-_Preview with sample data. The current player interface is in Russian._
+_The current web player, shown in Russian with sample tracks._
 
 ## What you can do
 

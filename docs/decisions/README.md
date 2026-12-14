@@ -145,3 +145,8 @@
   идентификаторов][contributor-presentation]
 
 [contributor-presentation]: records/ADR-0036-contributor-presentation.md
+
+- **Номер:** ADR-0037 **Решение:** [Фоновое добавление и рабочая
+  панель][progressive]
+
+[progressive]: records/ADR-0037-progressive-import-and-player-workspace.md

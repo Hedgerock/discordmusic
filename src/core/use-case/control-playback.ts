@@ -99,6 +99,9 @@ export class StartPlayback {
                 context.status === "available"
                     ? context.actorDisplayName
                     : undefined,
+                context.status === "available"
+                    ? context.actorAvatarUrl
+                    : undefined,
             ),
         });
     }

@@ -50,28 +50,44 @@ export function parseYoutubeProbeLink(
     const short = url.hostname === "youtu.be";
     const videoId = short ? url.pathname.slice(1) : url.searchParams.get("v");
     const lists = url.searchParams.getAll("list");
+    const videos = url.searchParams.getAll("v");
+    const sharedMix = !short && url.pathname === "/playlist" && !videos.length;
 
     if (
-        !videoId ||
-        !videoIdPattern.test(videoId) ||
-        (!short && url.pathname !== "/watch") ||
-        url.searchParams.getAll("v").length > 1 ||
+        (!sharedMix &&
+            ((!short && url.pathname !== "/watch") ||
+                !videoId ||
+                !videoIdPattern.test(videoId))) ||
+        videos.length > 1 ||
         lists.length > 1
     ) {
         throw new YoutubeProbeFailure("INVALID_YOUTUBE_URL");
     }
 
-    const radio = lists[0]?.startsWith("RD") ?? false;
-    const kind = mode ?? (radio ? "radio" : "track");
+    const list = lists[0];
+    const seed = list?.startsWith("RD") ? list.slice(2) : undefined;
+    const kind = mode ?? (seed === undefined ? "track" : "radio");
 
-    if (kind === "radio" && lists[0] !== `RD${videoId}`) {
+    if (kind === "track") {
+        if (!videoId) {
+            throw new YoutubeProbeFailure("INVALID_YOUTUBE_URL");
+        }
+
+        return {
+            kind,
+            videoId,
+            url: `https://www.youtube.com/watch?v=${videoId}`,
+        };
+    }
+
+    if (!seed || !videoIdPattern.test(seed)) {
         throw new YoutubeProbeFailure("UNSUPPORTED_RADIO_URL");
     }
 
     return {
         kind,
-        videoId,
-        url: `https://www.youtube.com/watch?v=${videoId}${kind === "radio" ? `&list=RD${videoId}` : ""}`,
+        videoId: seed,
+        url: `https://www.youtube.com/watch?v=${seed}&list=RD${seed}`,
     };
 }
 
