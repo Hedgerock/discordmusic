@@ -17,8 +17,8 @@ Spotify.
 <a id="discord-music-bot"></a> <a id="status"></a>
 
 **Self-hosted preview.** YouTube playback is available through an opt-in
-adapter. Shared-room acceptance with two real accounts and beta deployment are
-next.
+adapter. Two Discord accounts successfully shared playback control in Chrome and
+Edge. [Acceptance results][shared-room-testing]
 
 ![Discord Music web player with tunnel visualization, YouTube import, and queue][player-preview]
 
@@ -101,8 +101,8 @@ tracks. The API runs separately on port `3001` by default.
 
 <a id="first-release-target"></a>
 
-1. Improve player readability and verify larger text and responsive reflow.
-2. Verify shared control with two separate Discord accounts.
+1. Verify YouTube playback and backend restart recovery.
+2. Verify readability at larger text sizes and in narrow windows.
 3. Complete Chrome and Edge release acceptance.
 4. Deploy the first limited beta.
 
@@ -169,6 +169,7 @@ credits][asset-credits].
 
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
+[shared-room-testing]: docs/testing/shared-room-testing.md
 [environment]: .env.example
 [discord-setup]: docs/usage/runtime-and-smoke-tests.md#run-discord-sign-in
 [youtube-music-plan]: docs/roadmap/youtube-music.md
