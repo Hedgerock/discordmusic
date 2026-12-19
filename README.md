@@ -101,7 +101,7 @@ tracks. The API runs separately on port `3001` by default.
 
 <a id="first-release-target"></a>
 
-1. Verify YouTube playback and backend restart recovery.
+1. Verify recovery after a backend restart.
 2. Verify readability at larger text sizes and in narrow windows.
 3. Complete Chrome and Edge release acceptance.
 4. Deploy the first limited beta.

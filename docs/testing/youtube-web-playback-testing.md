@@ -38,6 +38,10 @@
 
 [Раздел документа][doc-9]
 
+## Предрелизная приёмка YouTube
+
+[Раздел документа][doc-10]
+
 [doc-1]: youtube-web-playback-testing/playback-and-recovery.md#подготовка
 [doc-2]: youtube-web-playback-testing/playback-and-recovery.md#основные-сценарии
 [doc-3]:
@@ -53,4 +57,6 @@
   youtube-web-playback-testing/pause-and-acceptance.md#приёмка-ограниченного-http-продолжения
 [doc-9]:
   youtube-web-playback-testing/pause-and-acceptance.md#зафиксированный-результат-от-2026-12-12
+[doc-10]:
+  youtube-web-playback-testing/pause-and-acceptance.md#предрелизная-приёмка-youtube
 [navigation]: README.md
