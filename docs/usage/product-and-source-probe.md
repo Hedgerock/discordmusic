@@ -18,8 +18,13 @@ Confirmed byte progress and a resume guard reject replacement bytes; metadata
 and extraction retries remain disabled. The [acceptance procedure][doc-3]
 remains available for regression checks.
 
-Preparation delay is tracked separately. Shared-room testing with two accounts,
-the release browser/version matrix, and deployment remain pending.
+Two Discord accounts passed the [shared-room checks][shared-room] in Chrome and
+Edge. After a [backend restart][restart], sign in again in the open tab, select
+the room, and start playback explicitly. The queue starts empty.
+
+The next checks cover larger text and narrow windows, followed by the full
+browser/version matrix and limited deployment. Preparation delay is tracked
+separately.
 
 - **Capability:** Discord OAuth and server/channel selection **State:**
   Implemented; live verification recorded
@@ -28,7 +33,8 @@ the release browser/version matrix, and deployment remain pending.
   Implemented; live verification recorded
 
 - **Capability:** Per-server queue, history, next/previous, and reorder
-  **State:** Implemented; extended multi-client acceptance remains pending
+  **State:** Shared control passed. Cross-tab reordering still needs a manual
+  check.
 
 - **Capability:** Tunnel, ordinary spectrum, and color controls **State:**
   Implemented; live verification recorded
@@ -69,7 +75,7 @@ tabs, and stale data suspend animation. See the [renderer architecture][doc-12],
 The immediate release now prioritizes YouTube video links, a bounded radio
 queue, and a presentable web player. Spotify work is deferred. The room
 workspace now keeps the header and footer visible, uses an expandable room
-picker, and places playlist import below the queue. Reserved feedback areas keep
+picker, and places the import form above the queue. Reserved feedback areas keep
 loading and command messages from shifting the player. SVG actions include
 pointer-transparent keyboard-accessible tooltips, and the profile shows a
 fixed-size avatar with an initials fallback. The import header separates **Track
@@ -77,15 +83,15 @@ fixed-size avatar with an initials fallback. The import header separates **Track
 
 The **Add immediately** option is enabled when the panel opens. Search adds a
 track to the queue or starts it in the selected room if playback is idle. For
-playlists and radio, the available entries that fit are appended in order;
-capacity exclusions are listed separately. Ordinary playlists read up to 150
-positions, and radio reads up to 25. Incomplete previews remain explicit.
-Disable the option to preview and select entries manually.
+playlists and radio, the server checks up to three entries at a time and appends
+verified tracks in order as space allows. Closing the tab leaves the
+[import][imports] running. Open history to see which entries were skipped and
+why. Ordinary playlists read up to 150 positions, and radio reads up to 25.
+Disable automatic adding to preview and select entries manually.
 
-Each occurrence shows the adding participant's nickname and retains the Discord
-account ID in its details. Both pages receive the same attribution, including
-queue history. See the [shared-room procedure][shared-room] (Russian) for live
-acceptance with two accounts.
+The queue and history show who added each track. Hover over the nickname or
+focus it with the keyboard to see the participant's avatar or initials. The
+tooltip omits the Discord account ID.
 
 Track mode uses the selected video even from a radio URL; Radio mode freezes up
 to 25 entries. Ordinary playlists retain explicit 50/100/150 windows. The pinned
@@ -127,11 +133,9 @@ playlist access and a small authorized-user allowance. Provider support and
 playback conditions must be verified before implementation is presented as
 complete.
 
-The delivery order is source verification, playlist import into the existing
-queue, two-account shared-room acceptance, and a deployed beta. General catalog
-search, a saved-playlist editor, seeking, and the mini-window follow the first
-beta. The [release plan][doc-22] and [ADR-0018][doc-23] record the scope and
-outstanding source checks (Russian).
+General catalog search, a saved-playlist editor, seeking, and the mini-window
+follow the first beta. See the [release plan][doc-22] for current priorities and
+[ADR-0018][doc-23] for the original scope (Russian).
 
 ## Inspect a playlist source
 
@@ -174,7 +178,8 @@ The [schema 2 live acceptance][doc-29] covers nine candidates with metadata
 differences and a separate known-track control that returned `metadata_aligned`.
 Both probes exited successfully; full checks and the build were confirmed. This
 accepts metadata assessment only. The separate audio pilot below covers one
-approved mapping; new audio sources and Spotify remain pending.
+approved Audius mapping. The opt-in YouTube playback adapter is verified
+separately. Spotify remains planned.
 
 [doc-1]: ../testing/results/2026-12-12-youtube-recovery-acceptance.md
 [doc-2]: ../testing/results/2026-12-08-youtube-web-playback.md
@@ -210,3 +215,6 @@ approved mapping; new audio sources and Spotify remain pending.
 [navigation]: ../../README.md
 [youtube-music]: ../roadmap/youtube-music.md
 [shared-room]: ../testing/shared-room-testing.md
+[restart]:
+  ../testing/persistent-runtime-testing.md#перезапуск-во-время-воспроизведения
+[imports]: ../contracts/progressive-playlist-import.md
