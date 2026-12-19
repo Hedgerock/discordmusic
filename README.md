@@ -97,14 +97,17 @@ Open [the local player](http://127.0.0.1:3000), sign in with Discord, select a
 room, and join that voice channel. Paste a supported link and play the selected
 tracks. The API runs separately on port `3001` by default.
 
+**After a backend restart**, sign in again and select your room in the open tab.
+The queue is kept in memory and starts empty. Playback resumes only when you
+start a track. [Recovery checks][restart-testing]
+
 ## Next milestones
 
 <a id="first-release-target"></a>
 
-1. Verify recovery after a backend restart.
-2. Verify readability at larger text sizes and in narrow windows.
-3. Complete Chrome and Edge release acceptance.
-4. Deploy the first limited beta.
+1. Verify readability at larger text sizes and in narrow windows.
+2. Complete Chrome and Edge release acceptance.
+3. Deploy the first limited beta.
 
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
 mini-player have separate roadmap items. Preparation latency and code
@@ -170,6 +173,8 @@ credits][asset-credits].
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
 [shared-room-testing]: docs/testing/shared-room-testing.md
+[restart-testing]:
+  docs/testing/persistent-runtime-testing.md#перезапуск-во-время-воспроизведения
 [environment]: .env.example
 [discord-setup]: docs/usage/runtime-and-smoke-tests.md#run-discord-sign-in
 [youtube-music-plan]: docs/roadmap/youtube-music.md

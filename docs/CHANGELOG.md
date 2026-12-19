@@ -61,6 +61,10 @@ revisions are tracked through checksum history.
 
 ### Fixed
 
+- The service indicator now rechecks backend readiness when the player loses its
+  connection and again on recovery. The open tab prompts for a fresh sign-in
+  after a restart and waits for an explicit playback command.
+
 - YouTube Mix links from the Share menu open in Radio mode from the playlist
   tab. Radio previews the server's selection before adding by default.
 - Radio links copied from later positions load the original mix from its seed.

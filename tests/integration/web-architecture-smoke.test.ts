@@ -5707,6 +5707,95 @@ describe("production web page through the actual HTTP adapter", () => {
         await page.close();
     });
 
+    it("should_require_login_and_one_explicit_start_when_backend_restarts_during_playback", async () => {
+        //given
+        ready = true;
+        await context.clearCookies();
+        const page = await openVisual();
+        const previous = auth!.playback;
+        const guild = sessionRequest.guildId;
+        const login = page.getByRole("link", { name: "Войти через Discord" });
+        const service = page.locator(".connection-status");
+        const room = () => auth!.playback.sessions.read(guild)!;
+        let checks = 0;
+        let expired = false;
+
+        await addItems(page, 1);
+        await service.getByText("Сервис готов", { exact: true }).waitFor();
+        page.on("request", (request) => {
+            if (request.url().endsWith("/api/health")) {
+                checks++;
+            }
+        });
+        page.on("response", (response) => {
+            if (
+                response.url().endsWith("/playback") &&
+                response.status() === 401
+            ) {
+                expired = true;
+            }
+        });
+        const runtime = room().runtimeId;
+
+        expect(room().state).toBe("playing");
+        expect(previous.controls.starts).toBe(1);
+        //when
+        await new Promise<void>((resolve, reject) => {
+            backend.close((error) => (error ? reject(error) : resolve()));
+            backend.closeAllConnections();
+        });
+
+        try {
+            auth!.reset(sessionTrack, { visualization: true });
+            auth!.playback.controls.autoPlaying = true;
+            await service
+                .getByText("Не удалось подключиться", { exact: true })
+                .waitFor();
+            await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
+            expect(
+                await page
+                    .locator(".playback-actions button:enabled:visible")
+                    .count(),
+            ).toBe(0);
+            expect(await previous.sessions.close()).toBe(true);
+            expect(previous.controls.stops).toBe(1);
+            await page.waitForResponse(
+                (response) =>
+                    response.url().endsWith("/playback") &&
+                    response.status() >= 500,
+            );
+            await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
+            expect(checks).toBe(1);
+        } finally {
+            await new Promise<void>((resolve) =>
+                backend.listen(backendPort, "127.0.0.1", resolve),
+            );
+        }
+
+        //then
+        await login.waitFor();
+        await service.getByText("Сервис готов", { exact: true }).waitFor();
+        expect(checks).toBe(2);
+        expect(expired).toBe(true);
+        expect(room().runtimeId).not.toBe(runtime);
+        expect(room().state).toBe("idle");
+        expect(room().upcoming).toHaveLength(0);
+        expect(await page.locator(".playback-card").count()).toBe(0);
+        await login.click();
+        await selectGuild(page, guild);
+        await selectChannel(page, sessionRequest.voiceChannelId);
+        await page.locator('[data-playback-state="idle"]').waitFor();
+        expect(auth!.playback.controls.starts).toBe(0);
+        await page
+            .getByRole("button", { name: "Включить трек", exact: true })
+            .click();
+        await page.getByText("Трек воспроизводится", { exact: true }).waitFor();
+        await page.locator('[data-visual-status="ready"]').waitFor();
+        expect(auth!.playback.controls.starts).toBe(1);
+        expect(room().upcoming).toHaveLength(0);
+        expect(previous.controls.starts).toBe(1);
+    }, 35_000);
+
     it("should_show_recoverable_failure_when_backend_connection_is_lost", async () => {
         //given
         ready = true;

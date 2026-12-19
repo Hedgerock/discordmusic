@@ -30,7 +30,11 @@ type View =
           readonly kind: "authenticated" | "ending";
           readonly session: BrowserSession;
       };
-export default function AuthPanel() {
+export default function AuthPanel({
+    onCheckService,
+}: {
+    readonly onCheckService: () => void;
+}) {
     const [view, setView] = useState<View>({ kind: "loading" });
 
     const [refresh, setRefresh] = useState(0);
@@ -541,6 +545,7 @@ export default function AuthPanel() {
                     guildId={guildId}
                     channelId={channelsState === "ready" ? channelId : ""}
                     onAuthRequired={() => setRefresh((value) => value + 1)}
+                    onCheckService={onCheckService}
                 />
             ) : (
                 <section

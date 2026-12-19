@@ -14,6 +14,11 @@ import { playbackFailureCode } from "@discordmusic/adapters/diagnostics/diagnost
 
 import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
 import {
+    youtubeProbeArguments,
+    youtubeProbeVersion,
+} from "@discordmusic/adapters/youtube/probe-input.js";
+import { captureYoutubeProbe } from "@discordmusic/adapters/youtube/probe-process.js";
+import {
     YoutubeExtractor,
     youtubeTrack,
 } from "@discordmusic/adapters/youtube/source-metadata.js";
@@ -40,7 +45,17 @@ beforeAll(async () => {
     expect(digest(await readFile(executable))).toBe(
         "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
     );
-});
+
+    // Start the pinned binary once before timing any local HTTP transfer.
+    const version = await captureYoutubeProbe(
+        { executable },
+        [...youtubeProbeArguments(process.execPath), "--version"],
+        new AbortController().signal,
+        { bytes: 256, timeoutMs: 45_000 },
+    );
+
+    expect(version.toString("utf8").trim()).toBe(youtubeProbeVersion);
+}, 60_000);
 
 async function fixture(
     behavior:
@@ -57,8 +72,10 @@ async function fixture(
         | "rate_limited",
 ) {
     const ranges: { start: number; end: number }[] = [];
+    let firstRequestAt: number | undefined;
     let dropPaused: (() => void) | undefined;
     const server = createServer((request, response) => {
+        firstRequestAt ??= performance.now();
         const match = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
         const supports =
             match &&
@@ -207,6 +224,7 @@ async function fixture(
 
     onTestFinished(() => source.close(), 10000);
     const read = async (beforeDrain?: (stream: Readable) => Promise<void>) => {
+        const startedAt = performance.now();
         const chunks: Buffer[] = [];
         let failure: unknown;
 
@@ -230,7 +248,14 @@ async function fixture(
 
         await source.close();
 
-        return { bytes: Buffer.concat(chunks), failure };
+        return {
+            bytes: Buffer.concat(chunks),
+            failure,
+            firstRequestMs:
+                firstRequestAt === undefined
+                    ? null
+                    : Math.round(firstRequestAt - startedAt),
+        };
     };
 
     return {
@@ -268,7 +293,10 @@ describe("production source with pinned native HTTP downloader", () => {
             const result = await app.read();
 
             //then
-            expect(result.failure).toBeUndefined();
+            expect(
+                result.failure,
+                `Local HTTP firstRequestMs=${result.firstRequestMs} rangeGETs=${app.ranges.length}`,
+            ).toBeUndefined();
             expect(result.bytes.length).toBe(payload.length);
             expect(digest(result.bytes)).toBe(digest(payload));
             expect(app.ranges[1]!.start).toBe(64 * 1024);

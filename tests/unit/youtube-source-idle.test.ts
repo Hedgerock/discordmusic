@@ -17,9 +17,8 @@ vi.mock("@discordmusic/adapters/youtube/probe-process.js", () => ({
     stopYoutubeProcess: vi.fn(),
 }));
 
-describe("YouTube input EOF and pending process exit", () => {
-    it("should_disarm_network_idle_after_eof_but_wait_for_process_exit_before_source_completion", async () => {
-        //given
+describe("YouTube source deadlines and process exit", () => {
+    async function openSource() {
         const extractor = new YoutubeExtractor({ executable: "unused" });
 
         vi.spyOn(extractor, "metadata").mockResolvedValue({
@@ -46,10 +45,12 @@ describe("YouTube input EOF and pending process exit", () => {
             child: { stdout, stdin, stderr },
             closed,
         } as unknown as ReturnType<typeof startYoutubeProcess>);
-        vi.mocked(stopYoutubeProcess).mockImplementation(async () => {
-            exit(null);
-            await closed;
-        });
+        vi.mocked(stopYoutubeProcess)
+            .mockClear()
+            .mockImplementation(async () => {
+                exit(null);
+                await closed;
+            });
         vi.useFakeTimers();
         onTestFinished(async () => {
             vi.useRealTimers();
@@ -61,6 +62,31 @@ describe("YouTube input EOF and pending process exit", () => {
             await source.resolve("abcdefghijk", signal),
             signal,
         );
+
+        return { source, extractor, opening, stdout, stderr };
+    }
+
+    it("should_stop_the_downloader_at_20_seconds_when_no_first_byte_arrives", async () => {
+        //given
+        const { opening } = await openSource();
+        const timeout = expect(opening).rejects.toMatchObject({
+            phase: "audio open YouTube first byte (timeout)",
+        });
+
+        //when
+        await vi.advanceTimersByTimeAsync(19_999);
+        expect(stopYoutubeProcess).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        //then
+        await timeout;
+        expect(stopYoutubeProcess).toHaveBeenCalledOnce();
+    });
+
+    it("should_disarm_network_idle_after_eof_but_wait_for_process_exit_before_source_completion", async () => {
+        //given
+        const { source, extractor, opening, stdout, stderr } =
+            await openSource();
 
         stderr.end(
             'DM-AUDIO [10,10,"downloading"]\nDM-AUDIO [10,10,"finished"]\n',

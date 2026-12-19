@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { readHealth } from "@discordmusic/web/lib/health";
 import type { HealthStatus } from "@discordmusic/web/lib/health";
@@ -25,6 +25,11 @@ export default function HomePage() {
     const [connection, setConnection] = useState<ConnectionState>("loading");
 
     const [attempt, setAttempt] = useState(0);
+
+    const checkService = useCallback(() => {
+        setConnection("loading");
+        setAttempt((value) => value + 1);
+    }, []);
 
     useEffect(() => {
         let active = true;
@@ -101,15 +106,12 @@ export default function HomePage() {
                         kind="refresh"
                         className="service-refresh"
                         disabled={connection === "loading"}
-                        onClick={() => {
-                            setConnection("loading");
-                            setAttempt((value) => value + 1);
-                        }}
+                        onClick={checkService}
                     />
                 </section>
             </header>
             <main aria-label="Музыкальная комната">
-                <AuthPanel />
+                <AuthPanel onCheckService={checkService} />
             </main>
             <footer className="app-footer">
                 <span>Музыка объединяет.</span>

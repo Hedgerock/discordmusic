@@ -97,11 +97,13 @@ export default function PlaybackPanel({
     guildId,
     channelId,
     onAuthRequired,
+    onCheckService,
 }: {
     readonly session: BrowserSession;
     readonly guildId: string;
     readonly channelId: string;
     readonly onAuthRequired: () => void;
+    readonly onCheckService: () => void;
 }) {
     const [features] = useState(() => new VisualizationFeed());
 
@@ -230,6 +232,15 @@ export default function PlaybackPanel({
                 }
             })
             .finally(() => clearTimeout(catalogDeadline));
+        // Recheck health once per interruption and once when it ends.
+        // A failed event stream alone cannot tell us whether Discord is ready.
+        let interrupted = false;
+        const setInterrupted = (next: boolean) => {
+            if (interrupted !== next) {
+                interrupted = next;
+                onCheckService();
+            }
+        };
         const reconnect = (
             reason:
                 | "stream_error"
@@ -246,6 +257,7 @@ export default function PlaybackPanel({
             features.disconnect();
             checkConfirmations();
             setConnection("offline");
+            setInterrupted(true);
             retry = setTimeout(() => {
                 void connect("retry");
             }, 2_000);
@@ -334,6 +346,7 @@ export default function PlaybackPanel({
                             features.bind(latest.current!, true);
                             checkConfirmations();
                             setConnection("live");
+                            setInterrupted(false);
                             setMessage((current) =>
                                 current === uncertain ? recovered : current,
                             );
@@ -392,11 +405,13 @@ export default function PlaybackPanel({
                     cause instanceof PlaybackApiFailure &&
                     cause.status === 401
                 ) {
+                    setInterrupted(false);
                     auth.current();
                 } else if (
                     cause instanceof PlaybackApiFailure &&
                     [403, 404].includes(cause.status)
                 ) {
+                    setInterrupted(false);
                     setConnection("offline");
                     setMessage(playbackError(cause.code));
                 } else {
@@ -422,8 +437,9 @@ export default function PlaybackPanel({
             command.current?.abort();
             clearTimeout(catalogDeadline);
             clearTimeout(retry);
+            setInterrupted(false);
         };
-    }, [features, guildId, session.csrfToken]);
+    }, [features, guildId, session.csrfToken, onCheckService]);
 
     const run = async (
         action: "start" | "stop" | "pause" | "resume" | "queue",
