@@ -177,9 +177,31 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByRole("button", { name: "Показать треки", exact: true })
             .click();
-        await page.locator(".playlist-preview-items").waitFor();
+        await page
+            .locator(".playlist-preview-items:visible, .playlist-no-items")
+            .waitFor();
 
         return page;
+    }
+    async function expectNoticeFits(notice: import("playwright").Locator) {
+        expect(
+            await notice.evaluate((element) => {
+                const area = element.getBoundingClientRect();
+
+                return (
+                    element.scrollHeight <= element.clientHeight &&
+                    element.scrollWidth <= element.clientWidth &&
+                    Array.from(element.children).every((child) => {
+                        const box = child.getBoundingClientRect();
+
+                        return (
+                            box.top >= area.top - 1 &&
+                            box.bottom <= area.bottom + 1
+                        );
+                    })
+                );
+            }),
+        ).toBe(true);
     }
     async function openExcluded(
         page: import("playwright").Page,
@@ -640,6 +662,67 @@ describe("production web page through the actual HTTP adapter", () => {
                     .history[0]!.addedBy!.userId,
             ).toBe(sessionRequest.actorId);
         }, 25_000);
+        it("should_replace_last_result_with_one_cancellable_progress_message_during_manual_preview", async () => {
+            //given
+            const gate = deferred<undefined>();
+            const library = new YoutubeLibrary(
+                async (_url, kind) =>
+                    youtubePlan(
+                        kind,
+                        kind === "track" ? ["abcdefghijk"] : undefined,
+                    ),
+                Date.now,
+                async (track) => {
+                    if (track.title === "YouTube track 2") {
+                        await gate.promise;
+                    }
+
+                    return undefined;
+                },
+            );
+
+            onTestFinished(() => gate.resolve(undefined));
+            const page = await openVisual({ youtube: library });
+            const feedback = page.locator(".playlist-feedback");
+            const previous = "Добавлено: 1. Не добавлено: 0.";
+
+            await search(page, "Трек");
+            await feedback.getByText(previous, { exact: true }).waitFor();
+            await openExcluded(page, 0);
+            await page.locator('.history-empty [data-mood="happy"]').waitFor();
+            await page.getByRole("button", { name: "Закрыть историю" }).click();
+            const before = await feedback.boundingBox();
+
+            //when
+            await page
+                .getByRole("button", { name: "Радио", exact: true })
+                .click();
+            await page.getByRole("button", { name: "Показать треки" }).click();
+            await feedback.getByText(/^Проверяем доступность/).waitFor();
+
+            //then
+            expect(await feedback.boundingBox()).toEqual(before);
+            expect(await feedback.locator("p").count()).toBe(1);
+            expect(await feedback.innerText()).not.toContain(previous);
+            expect(await feedback.getAttribute("data-busy")).toBe("true");
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            expect(
+                await feedback.evaluate(
+                    (node) => getComputedStyle(node, "::before").animationName,
+                ),
+            ).toBe("none");
+
+            for (const width of [1920, 1440, 360]) {
+                await page.setViewportSize({ width, height: 945 });
+                await expectNoticeFits(feedback);
+            }
+
+            await feedback
+                .getByRole("button", { name: "Отменить проверку" })
+                .click();
+            await feedback.getByText("Проверка отменена.").waitFor();
+            expect(await feedback.getAttribute("data-busy")).toBe("false");
+        }, 25_000);
         it("should_keep_current_playback_and_show_rejected_reason_while_import_verification_runs", async () => {
             //given
             const gate = deferred<undefined>();
@@ -688,6 +771,9 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByText("Проверено: 0/2. Добавлено: 0.", { exact: true })
                 .waitFor();
             //then
+            await expectNoticeFits(
+                page.locator('.playlist-feedback[data-busy="true"]'),
+            );
             expect(
                 auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
             ).toHaveLength(0);
@@ -701,7 +787,13 @@ describe("production web page through the actual HTTP adapter", () => {
             await page
                 .getByText("Добавлено: 1. Не добавлено: 1.", { exact: true })
                 .waitFor();
+            expect(
+                await page
+                    .locator(".playlist-feedback")
+                    .getAttribute("data-busy"),
+            ).toBe("false");
             await openExcluded(page, 1);
+            expect(await page.locator(".history-empty").count()).toBe(0);
             await page
                 .getByText("Видео недоступно в YouTube", { exact: true })
                 .waitFor();
@@ -774,6 +866,20 @@ describe("production web page through the actual HTTP adapter", () => {
                 auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
             ).toHaveLength(1);
         }, 25_000);
+    });
+    it("should_open_an_empty_playlist_without_showing_a_second_queue_prompt", async () => {
+        //given
+        await context.clearCookies();
+
+        //when
+        const page = await openInitialPlaylist(async () =>
+            playlistWindowPlan(0),
+        );
+
+        //then
+        await page.locator('.playlist-no-items [data-mood="quiet"]').waitFor();
+        expect(await page.locator(".music-mascot:visible").count()).toBe(1);
+        expect(auth!.playback.controls.starts).toBe(0);
     });
     it("should_start_selected_playlist_without_prior_track_and_transition_with_one_session", async () => {
         //given
@@ -2509,6 +2615,9 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(await page.locator(".workspace-welcome").isVisible()).toBe(
                 true,
             );
+            expect(await page.locator('[data-mood="happy"]').isVisible()).toBe(
+                true,
+            );
             expect(await page.locator(".playback-card").count()).toBe(0);
             expect(await page.locator("canvas").count()).toBe(0);
             await page.setViewportSize({ width: 1440, height: 1000 });
@@ -2520,6 +2629,16 @@ describe("production web page through the actual HTTP adapter", () => {
                 fullPage: true,
             });
             await page.setViewportSize({ width: 360, height: 900 });
+            expect(
+                await page
+                    .locator(".account-link")
+                    .evaluate(
+                        (link) =>
+                            link.getBoundingClientRect().bottom <=
+                            link.closest(".room-panel")!.getBoundingClientRect()
+                                .bottom,
+                    ),
+            ).toBe(true);
             expect(
                 await page.evaluate(
                     () => document.documentElement.scrollWidth <= innerWidth,
@@ -4581,6 +4700,14 @@ describe("production web page through the actual HTTP adapter", () => {
         let fail = true,
             reads = 0;
 
+        // Older backends send the presence hint and serve channels separately.
+        await page.route("**/api/guilds", async (route) => {
+            const response = await route.fetch();
+            const data = await response.json();
+
+            delete data.guilds[0].voice;
+            await route.fulfill({ response, json: data });
+        });
         await page.route("**/voice-channels", async (route) => {
             reads++;
 
@@ -4784,21 +4911,10 @@ describe("production web page through the actual HTTP adapter", () => {
     it("should_retry_only_channels_after_temporary_failure_without_reselecting_server", async () => {
         //given
         const page = await openQueue();
-        let fail = true;
 
-        await page.route("**/voice-channels", async (route) => {
-            if (fail) {
-                await route.fulfill({
-                    status: 503,
-                    contentType: "application/json",
-                    body: JSON.stringify({
-                        error: { code: "AUTH_UNAVAILABLE" },
-                    }),
-                });
-            } else {
-                await route.continue();
-            }
-        });
+        auth!.controls.beforeVoiceRead = () => {
+            throw new Error("private-channel-error");
+        };
         await page
             .getByRole("button", { name: "Обновить доступ", exact: true })
             .click();
@@ -4810,7 +4926,7 @@ describe("production web page through the actual HTTP adapter", () => {
         const initial = auth!.controls.guildReads;
 
         //when
-        fail = false;
+        auth!.controls.beforeVoiceRead = undefined;
         await page
             .getByRole("button", {
                 name: "Повторить загрузку каналов",
@@ -4911,6 +5027,12 @@ describe("production web page through the actual HTTP adapter", () => {
                     .getByLabel("Голосовой канал", { exact: true })
                     .isVisible(),
             ).toBe(true);
+
+            for (const width of [1920, 768, 360, 1440]) {
+                await page.setViewportSize({ width, height: 945 });
+                await expectNoticeFits(page.locator(".account-feedback"));
+            }
+
             fail = false;
             const checked = page.waitForResponse(
                 (response) =>
@@ -5035,6 +5157,7 @@ describe("production web page through the actual HTTP adapter", () => {
         await first.getByLabel("Сервер", { exact: true }).waitFor();
         const second = await context.newPage();
 
+        auth!.controls.inVoice = false;
         await second.goto(origin + "/auth/discord");
         await second.getByLabel("Сервер", { exact: true }).waitFor();
         let catalogs = 0;
@@ -5948,6 +6071,276 @@ describe("production web page through the actual HTTP adapter", () => {
 
         expect(externalRequests).toEqual([]);
     });
+    describe("current voice room", () => {
+        const guild = sessionRequest.guildId;
+        const channel = sessionRequest.voiceChannelId;
+
+        async function openRoom() {
+            auth!.reset();
+            await context.clearCookies();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            await page.goto(origin);
+
+            return page;
+        }
+
+        it("should_open_directly_on_the_current_track_when_each_restore_read_is_delayed", async () => {
+            //given
+            await context.clearCookies();
+            const page = await openQueue();
+
+            onTestFinished(() => page.close());
+            await page
+                .locator('.queue-empty [data-mood="listening"]')
+                .waitFor();
+            await addItems(page, 1);
+            const title = await page.locator(".track-title").innerText();
+            const starts = auth!.playback.controls.starts;
+            const gates = [
+                "session",
+                "guilds",
+                "guilds/" + guild + "/playback",
+            ].map((path) => ({
+                path,
+                requested: deferred<undefined>(),
+                release: deferred<undefined>(),
+            }));
+
+            for (const gate of gates) {
+                onTestFinished(() => gate.release.resolve(undefined));
+                await page.route(`**/api/${gate.path}`, async (route) => {
+                    gate.requested.resolve(undefined);
+                    await gate.release.promise;
+                    await route.continue();
+                });
+            }
+
+            //when
+            await page.reload({ waitUntil: "domcontentloaded" });
+            const opening = page.locator(".workspace-opening");
+            const position = await opening.boundingBox();
+
+            expect(position).not.toBeNull();
+            await page.emulateMedia({ reducedMotion: "no-preference" });
+            expect(
+                await opening
+                    .locator(".welcome-record")
+                    .evaluate(
+                        (node) =>
+                            getComputedStyle(node, "::before").animationName,
+                    ),
+            ).toBe("music-loading");
+
+            for (const gate of gates) {
+                await gate.requested.promise;
+                expect(await opening.boundingBox()).toEqual(position);
+                expect(await page.locator(".room-panel").isVisible()).toBe(
+                    false,
+                );
+                expect(
+                    await page
+                        .locator(
+                            ".workspace-welcome, .account-link, .playback-card",
+                        )
+                        .count(),
+                ).toBe(0);
+                gate.release.resolve(undefined);
+            }
+
+            //then
+            await page
+                .getByText("Трек воспроизводится", { exact: true })
+                .waitFor();
+            expect(await opening.count()).toBe(0);
+            expect(await page.locator(".track-title").innerText()).toBe(title);
+            expect(await page.locator(".queue-row").count()).toBe(1);
+            expect(await page.locator(".music-mascot").count()).toBe(0);
+            expect(auth!.playback.controls.starts).toBe(starts);
+        }, 25_000);
+        it("should_reveal_access_and_retry_after_the_first_playback_read_fails", async () => {
+            //given
+            const page = await openRoom();
+            const path = `**/api/guilds/${guild}/playback`;
+
+            await page.route(path, (route) => route.fulfill({ status: 503 }), {
+                times: 1,
+            });
+
+            //when
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
+
+            //then
+            expect(
+                await page
+                    .locator(
+                        ".workspace-opening, .workspace-welcome, .track-title",
+                    )
+                    .count(),
+            ).toBe(0);
+            expect(await page.locator(".room-panel").isVisible()).toBe(true);
+            await page.locator('[data-playback-state="idle"]').waitFor();
+            await page.locator('.queue-empty [data-mood="curious"]').waitFor();
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+        it("should_resolve_the_room_with_one_oauth_read_per_page_load", async () => {
+            //given
+            const page = await openRoom();
+
+            auth!.controls.failGuildReadAt = 2;
+            //when
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            await page
+                .locator(
+                    '.room-tree [data-selected-channel], .room-tree [aria-label="Повторить загрузку каналов"]',
+                )
+                .first()
+                .waitFor();
+
+            //then
+            expect(auth!.controls.guildReads).toBe(1);
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            auth!.controls.failGuildReadAt = 3;
+            await page.reload();
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            expect(auth!.controls.guildReads).toBe(2);
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+        it.each([false, true])(
+            "should_select_only_a_unique_server_without_starting_playback_when_ambiguous_is_%s",
+            async (ambiguous) => {
+                //given
+                const page = await openRoom();
+                const reads: string[] = [];
+                const writes: string[] = [];
+                const selected = page.locator(
+                    `[data-selected-guild="${guild}"] [aria-expanded="true"][data-guild-id="${guild}"]`,
+                );
+                const current = page.locator(
+                    `[data-channel-id="${channel}"][aria-pressed="true"]`,
+                );
+
+                page.on("request", (request) => {
+                    const path = new URL(request.url()).pathname;
+
+                    if (path.endsWith("/voice-channels")) {
+                        reads.push(path);
+                    }
+
+                    if (request.method() === "POST") {
+                        writes.push(path);
+                    }
+                });
+                await page.route("**/api/guilds", async (route) => {
+                    const response = await route.fetch();
+                    const data = await response.json();
+
+                    data.guilds.unshift({
+                        id: "987654321098765432",
+                        name: "Other guild",
+                        hasCurrentVoice: ambiguous,
+                    });
+                    await route.fulfill({ response, json: data });
+                });
+                //when
+                await page
+                    .getByRole("link", { name: "Войти через Discord" })
+                    .click();
+
+                if (ambiguous) {
+                    await page.locator('[data-selected-guild=""]').waitFor();
+                    expect(reads).toEqual([]);
+                    await selectGuild(page, guild);
+                }
+
+                //then
+                await selected.waitFor();
+                await current.getByText("Вы здесь", { exact: true }).waitFor();
+                await page.locator('[data-playback-state="idle"]').waitFor();
+                const path = `/api/guilds/${guild}/voice-channels`;
+
+                expect(reads).toEqual(ambiguous ? [path] : []);
+                await page.reload();
+
+                if (ambiguous) {
+                    await page.locator('[data-selected-guild=""]').waitFor();
+                    expect(reads).toEqual([path]);
+                } else {
+                    await current.waitFor();
+                    await page
+                        .locator('[data-playback-state="idle"]')
+                        .waitFor();
+                    expect(reads).toEqual([]);
+                }
+
+                expect(writes).toEqual([]);
+                expect(auth!.playback.controls.starts).toBe(0);
+            },
+            25_000,
+        );
+        it("should_offer_manual_selection_then_detect_voice_when_access_is_refreshed", async () => {
+            //given
+            const page = await openRoom();
+
+            auth!.controls.inVoice = false;
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            await page
+                .getByText(/^Войдите в голосовой канал Discord/)
+                .waitFor();
+            expect(
+                await page.locator('[data-mood="curious"]').isVisible(),
+            ).toBe(true);
+            await page.locator('[data-selected-guild=""]').waitFor();
+            await selectGuild(page, guild);
+            await page.locator('[data-selected-channel=""]').waitFor();
+            await selectChannel(page, channel);
+            await selectGuild(page, "");
+
+            //when
+            auth!.controls.inVoice = true;
+            await page.getByRole("button", { name: "Обновить доступ" }).click();
+
+            //then
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            await selectChannel(page, "");
+            await page.locator('[data-selected-channel=""]').waitFor();
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+        it("should_leave_channel_unselected_when_user_leaves_after_guild_read", async () => {
+            //given
+            const page = await openRoom();
+
+            auth!.controls.beforeVoiceRead = () => {
+                auth!.controls.inVoice = false;
+            };
+            //when
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+
+            //then
+            await page.locator('[data-selected-channel=""]').waitFor();
+            const node = page.locator(`[data-channel-id="${channel}"]`);
+
+            expect(await node.getAttribute("aria-pressed")).toBe("false");
+            expect(await node.innerText()).not.toContain("Вы здесь");
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+    });
     it("should_sign_in_browse_fresh_access_and_log_out_across_tabs_when_browser_uses_real_routes", async () => {
         //given
         auth!.reset();
@@ -6030,6 +6423,9 @@ describe("production web page through the actual HTTP adapter", () => {
         await page
             .getByText("Доступных серверов пока нет.", { exact: true })
             .waitFor();
+        expect(await page.locator('[data-mood="quiet"]').isVisible()).toBe(
+            true,
+        );
         auth!.controls.clockOffset = 3_600_001;
         await page.getByRole("button", { name: "Обновить доступ" }).click();
         await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
@@ -6078,6 +6474,7 @@ describe("production web page through the actual HTTP adapter", () => {
             })
             .waitFor();
         //then
+        await expectNoticeFits(page.locator(".room-access-status"));
         expect(
             await page.getByText("Test listener", { exact: true }).isVisible(),
         ).toBe(true);
@@ -6475,6 +6872,36 @@ describe("production web page through the actual HTTP adapter", () => {
                 { itemId: initial.currentItemId, outcome: "completed" },
             ]);
         }, 25000);
+        it("should_fit_two_lines_of_attribution_without_moving_playback_controls", async () => {
+            //given
+            const page = await openVisual(
+                {},
+                {
+                    ...sessionTrack,
+                    attribution:
+                        "YouTube: Artist — Track (Official Lyric Video)\nhttps://www.youtube.com/watch?v=abcdefghijk",
+                },
+            );
+            const details = page.locator(".track-attribution > summary");
+            const actions = page.locator(".playback-actions");
+            const progress = page.locator(".playback-progress-slot");
+
+            for (const width of [1920, 1366, 390]) {
+                await page.setViewportSize({ width, height: 945 });
+                const controls = await actions.boundingBox();
+                const timeline = await progress.boundingBox();
+
+                //when
+                await details.click();
+
+                //then
+                await expectNoticeFits(page.locator(".track-summary"));
+                await expectNoticeFits(page.locator(".playback-feedback"));
+                expect(await actions.boundingBox()).toEqual(controls);
+                expect(await progress.boundingBox()).toEqual(timeline);
+                await details.click();
+            }
+        }, 25000);
         it("should_keep_the_deck_and_history_geometry_stable_and_replay_completed_tracks", async () => {
             //given
             const page = await openVisual(
@@ -6542,12 +6969,18 @@ describe("production web page through the actual HTTP adapter", () => {
             await page.locator('[data-playback-state="playing"]').waitFor();
             await openHistory();
             await dialog.getByText("Предыдущих треков пока нет.").waitFor();
+            await dialog
+                .locator('.history-empty [data-mood="quiet"]')
+                .waitFor();
             const historyBox = await dialog.boundingBox();
 
             await dialog
                 .getByRole("button", { name: "Не добавлено (0)" })
                 .click();
             await dialog.getByText("Добавлений пока нет.").waitFor();
+            await dialog
+                .locator('.history-empty [data-mood="curious"]')
+                .waitFor();
             expect(await dialog.boundingBox()).toEqual(historyBox);
             await dialog.getByRole("button", { name: "Ранее (0/20)" }).click();
             const first = read().currentItemId;
@@ -6561,6 +6994,7 @@ describe("production web page through the actual HTTP adapter", () => {
             });
 
             await replay.waitFor();
+            expect(await dialog.locator(".history-empty").count()).toBe(0);
             expect(await dialog.boundingBox()).toEqual(historyBox);
             const beforeReplay = read();
 

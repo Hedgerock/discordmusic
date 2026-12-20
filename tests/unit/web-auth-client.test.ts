@@ -288,7 +288,14 @@ describe("browser authentication response boundary", () => {
             "fetch",
             vi.fn().mockResolvedValue(
                 response({
-                    guilds: [{ id, name: "Guild", private: "data" }],
+                    guilds: [
+                        {
+                            id,
+                            name: "Guild",
+                            private: "data",
+                            hasCurrentVoice: "true",
+                        },
+                    ],
                 }),
             ),
         );
@@ -368,6 +375,34 @@ describe("browser authentication response boundary", () => {
         //then
         expect(result).toEqual([{ id, name }]);
     });
+    it.each([
+        { channels: [{ id, name: "Voice", isCurrent: "true" }] },
+        { error: "arbitrary-private-message" },
+        { error: "FORBIDDEN", channels: [] },
+        { channels: Array(1001).fill({ id, name: "Voice", isCurrent: true }) },
+    ])(
+        "should_validate_inline_voice_data_before_automatic_selection",
+        async (voice) => {
+            //given
+            vi.stubGlobal(
+                "fetch",
+                vi.fn().mockResolvedValue(
+                    response({
+                        guilds: [
+                            { id, name: "Guild", hasCurrentVoice: true, voice },
+                        ],
+                    }),
+                ),
+            );
+
+            //when & then
+            await expect(
+                readGuilds(new AbortController().signal),
+            ).rejects.toMatchObject({
+                code: "INVALID_RESPONSE",
+            });
+        },
+    );
     it("should_require_boolean_voice_presence_when_channels_are_decoded", async () => {
         //given
         vi.stubGlobal(

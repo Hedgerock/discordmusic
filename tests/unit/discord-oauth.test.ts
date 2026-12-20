@@ -186,6 +186,104 @@ describe("Discord OAuth HTTP boundary", () => {
             "https://discord.com/api/v10/users/@me/guilds?limit=200",
         );
     });
+    it.each([200, 401, 429])(
+        "should_retry_guild_read_only_once_after_short_retry_after_when_next_status_is_%s",
+        async (status) => {
+            //given
+            const id = "123456789012345678";
+            const limited = () =>
+                new Response(null, {
+                    status: 429,
+                    headers: { "Retry-After": "0.01" },
+                });
+            const request = vi
+                .fn<typeof fetch>()
+                .mockResolvedValueOnce(limited())
+                .mockResolvedValueOnce(
+                    status === 429 ? limited() : json([{ id }], status),
+                );
+            const provider = new DiscordOAuth(config, request);
+
+            //when
+            const result = provider.guildIds(
+                token.access_token,
+                [id],
+                new AbortController().signal,
+            );
+
+            //then
+            if (status === 200) {
+                expect(await result).toEqual([id]);
+            } else {
+                await expect(result).rejects.toMatchObject({
+                    code: status === 401 ? "AUTH_REQUIRED" : "AUTH_UNAVAILABLE",
+                });
+            }
+
+            expect(request).toHaveBeenCalledTimes(2);
+            expect(request.mock.calls[1]![1]!.signal).toBe(
+                request.mock.calls[0]![1]!.signal,
+            );
+        },
+    );
+    it("should_cancel_the_scheduled_guild_read_when_the_browser_disconnects", async () => {
+        //given
+        const abort = new AbortController();
+        const request = vi.fn<typeof fetch>().mockResolvedValue(
+            new Response(null, {
+                status: 429,
+                headers: { "Retry-After": "5" },
+            }),
+        );
+        const provider = new DiscordOAuth(config, request);
+        const pending = provider.guildIds(
+            token.access_token,
+            [user.id],
+            abort.signal,
+        );
+
+        //when
+        await Promise.resolve();
+        abort.abort();
+
+        //then
+        await expect(pending).rejects.toMatchObject({
+            code: "AUTH_UNAVAILABLE",
+        });
+        expect(request).toHaveBeenCalledOnce();
+    });
+    it.each(["long", "malformed", "exchange"])(
+        "should_not_repeat_the_discord_request_when_retry_after_case_is_%s",
+        async (scenario) => {
+            //given
+            const header =
+                scenario === "exchange"
+                    ? "0.01"
+                    : scenario === "long"
+                      ? "60"
+                      : "1ms";
+            const request = vi.fn<typeof fetch>().mockResolvedValue(
+                new Response(null, {
+                    status: 429,
+                    headers: { "Retry-After": header },
+                }),
+            );
+            const signal = new AbortController().signal;
+            const provider = new DiscordOAuth(config, request);
+
+            //when
+            const result =
+                scenario === "exchange"
+                    ? provider.exchange("code", "verifier", signal)
+                    : provider.guildIds(token.access_token, [user.id], signal);
+
+            //then
+            await expect(result).rejects.toMatchObject({
+                code: "AUTH_UNAVAILABLE",
+            });
+            expect(request).toHaveBeenCalledOnce();
+        },
+    );
     it.each([401, 429, 500])(
         "should_not_retry_or_leak_body_when_provider_returns_http_%s",
         async (status) => {

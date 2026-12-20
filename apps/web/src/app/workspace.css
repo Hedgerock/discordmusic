@@ -21,11 +21,17 @@
     font-size: 20px;
 }
 .player-deck {
+    display: grid;
+    /* Equal side columns keep the transport centered as feedback changes. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(140px, 1fr) auto 44px 44px;
     gap: 8px;
     overflow: hidden;
 }
+.player-deck > * {
+    grid-column: 1 / -1;
+}
 .player-deck .visualization {
-    flex: 0 0 auto;
     min-height: 0;
 }
 .player-deck .visualization-stage {
@@ -63,11 +69,16 @@
 }
 .player-deck .track-summary {
     height: auto;
-    min-height: 90px;
-    flex: 1 0 90px;
+    min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
+}
+.player-deck .track-summary,
+.player-deck .playback-status,
+.player-deck .playback-feedback {
+    scrollbar-width: thin;
+    scrollbar-color: #52745a transparent;
 }
 .player-deck .track-title {
     font-size: 22px;
@@ -88,12 +99,14 @@
     line-height: 20px;
 }
 .auth-card .track-attribution p {
+    margin: 4px 0;
     font-size: 14px;
     line-height: 1.5;
 }
 .playback-status:not(.sr-only) {
-    flex: 0 0 50px;
     height: 50px;
+    padding-block: 4px;
+    align-content: safe center;
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-gutter: stable;
@@ -108,15 +121,15 @@
     background: transparent;
 }
 .playback-progress-slot {
-    flex: 0 0 44px;
     min-width: 0;
 }
 .playback-progress progress {
     display: block;
 }
 .playback-actions {
-    height: 56px;
-    flex-basis: 56px;
+    grid-area: 5 / 2;
+    height: 44px;
+    flex-wrap: nowrap;
 }
 .playback-actions .player-button {
     width: 44px;
@@ -154,6 +167,7 @@
     font-size: 14px;
 }
 .player-queue .playlist-preview {
+    container-type: inline-size;
     height: auto;
     border: 0;
     border-bottom: 1px solid #bce8af24;
@@ -210,25 +224,37 @@
     color: #b8cbb9;
 }
 .player-queue .playlist-feedback {
-    height: 48px;
     flex: 0 0 48px;
-    min-height: 48px;
+    min-width: 0;
     display: flex;
     gap: 8px;
     align-items: center;
-    overflow: auto;
 }
 .auth-card .playlist-feedback p {
+    flex: 1;
+    min-width: 0;
     margin: 0;
     font-size: 14px;
-    line-height: 1.4;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
 }
-.background-import-status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
+.playlist-feedback .icon-button {
+    flex-shrink: 0;
+}
+@container (max-width: 480px) {
+    .player-queue .playlist-feedback {
+        flex-basis: 60px;
+    }
+}
+@container (max-width: 350px) {
+    .player-queue .playlist-feedback {
+        flex-basis: 80px;
+    }
+}
+@container (max-width: 270px) {
+    .player-queue .playlist-feedback {
+        flex-basis: 96px;
+    }
 }
 .queue-list {
     position: relative;
@@ -436,6 +462,28 @@
     scrollbar-gutter: stable;
     overflow-wrap: anywhere;
 }
+.history-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-height: 100%;
+    gap: 6px;
+}
+.history-empty .music-mascot {
+    width: min(132px, 28dvh);
+    margin-bottom: 8px;
+}
+.queue-history-dialog .history-empty p {
+    margin: 0;
+    max-width: 36ch;
+    text-wrap: balance;
+}
+.queue-history-dialog .history-empty p:first-of-type {
+    color: #edf3ed;
+    font-size: 16px;
+}
 dialog::backdrop {
     background: #0009;
 }
@@ -490,8 +538,10 @@ dialog::backdrop {
     font-size: 16px;
 }
 .playback-feedback {
-    height: 30px;
-    flex: 0 0 30px;
+    grid-area: 5 / 1;
+    height: auto;
+    min-width: 0;
+    align-content: safe center;
 }
 .auth-card .playback-feedback p {
     font-size: 13px;
@@ -529,16 +579,27 @@ dialog::backdrop {
         aspect-ratio: 1.8;
     }
 }
-@media (max-width: 700px) {
-    main {
-        padding: 12px;
-    }
+@media (max-width: 900px) {
     .workspace {
         grid-template-columns: minmax(0, 1fr);
         height: auto;
     }
+}
+@media (max-width: 700px) {
+    main {
+        padding: 12px;
+    }
     .room-panel {
         min-height: 260px;
+    }
+    .player-deck {
+        grid-template-rows: auto minmax(180px, 1fr) auto 44px 58px 44px;
+    }
+    .playback-feedback {
+        grid-column: 1 / -1;
+    }
+    .playback-actions {
+        grid-row: 6;
     }
     .queue-row {
         grid-template-columns: 44px minmax(0, 1fr) auto;

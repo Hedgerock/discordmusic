@@ -378,6 +378,79 @@ describe("HTTP OAuth and web sessions", () => {
             [request.guildId],
         );
     });
+    it("should_filter_the_current_room_and_recheck_oauth_when_channels_are_requested_manually", async () => {
+        //given
+        const context = await setup();
+        const login = await context.login();
+        const guild = {
+            id: request.guildId,
+            name: "Test guild",
+            hasCurrentVoice: true,
+        };
+        const channel = {
+            id: request.voiceChannelId,
+            name: "Main",
+            isCurrent: true,
+        };
+
+        context.directory.listGuilds.mockResolvedValue({
+            status: "available",
+            guilds: [{ ...guild, private: "secret" }],
+        });
+        context.directory.listVoiceChannels.mockResolvedValue({
+            status: "available",
+            channels: [{ ...channel, private: "secret" }],
+        });
+        //when
+        const response = await context.get("/api/guilds", login.cookie);
+
+        //then
+        expect(await response.json()).toEqual({
+            guilds: [{ ...guild, voice: { channels: [channel] } }],
+        });
+        expect(context.provider.guildIds).toHaveBeenCalledOnce();
+        expect(
+            context.directory.listVoiceChannels,
+        ).toHaveBeenCalledExactlyOnceWith(request.actorId, request.guildId);
+        context.provider.guildIds.mockResolvedValueOnce([]);
+        const manual = await context.get(
+            `/api/guilds/${request.guildId}/voice-channels`,
+            login.cookie,
+        );
+
+        expect(manual.status).toBe(404);
+        expect(context.provider.guildIds).toHaveBeenCalledTimes(2);
+        expect(context.directory.listVoiceChannels).toHaveBeenCalledOnce();
+    });
+    it("should_discard_the_combined_directory_when_logout_precedes_channel_completion", async () => {
+        //given
+        const context = await setup();
+        const login = await context.login();
+        const voice = deferred<{ status: "available"; channels: [] }>();
+
+        context.directory.listGuilds.mockResolvedValue({
+            status: "available",
+            guilds: [
+                {
+                    id: request.guildId,
+                    name: "Test guild",
+                    hasCurrentVoice: true,
+                },
+            ],
+        });
+        context.directory.listVoiceChannels.mockReturnValueOnce(voice.promise);
+        const reading = context.get("/api/guilds", login.cookie);
+
+        await vi.waitFor(() =>
+            expect(context.directory.listVoiceChannels).toHaveBeenCalledOnce(),
+        );
+        //when
+        await context.logout(login.cookie, login.profile.csrfToken);
+        voice.resolve({ status: "available", channels: [] });
+
+        //then
+        expect((await reading).status).toBe(401);
+    });
     it("should_hide_unconfigured_server_when_client_substitutes_guild_id", async () => {
         //given
         const context = await setup();

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import ActionButton from "@discordmusic/web/app/action-button";
+import MusicMascot from "@discordmusic/web/app/music-mascot";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import type { ImportHistory } from "@discordmusic/web/lib/import-history";
 import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
@@ -51,6 +52,8 @@ export default function QueueHistory({
     }
 
     const visibleHistory = played.slice(0, 20);
+    const empty =
+        tab === "played" ? !visibleHistory.length : !report?.excluded.length;
 
     return (
         <>
@@ -106,14 +109,37 @@ export default function QueueHistory({
                     </button>
                 </div>
                 <div className="history-content" key={tab}>
-                    {tab === "played" ? (
+                    {empty ? (
+                        <div className="history-empty">
+                            {open && (
+                                <MusicMascot
+                                    mood={
+                                        tab === "played" ||
+                                        report?.state === "failed" ||
+                                        report?.state === "cancelled"
+                                            ? "quiet"
+                                            : report?.state === "completed"
+                                              ? "happy"
+                                              : "curious"
+                                    }
+                                />
+                            )}
+                            {tab === "played" ? (
+                                <p>Предыдущих треков пока нет.</p>
+                            ) : report ? (
+                                <>
+                                    <p>Исключённых треков нет.</p>
+                                    <p>{report.summary}</p>
+                                </>
+                            ) : (
+                                <p>Добавлений пока нет.</p>
+                            )}
+                        </div>
+                    ) : tab === "played" ? (
                         <ol
                             className="queue-list history-list"
                             aria-label="Предыдущие треки"
                         >
-                            {!visibleHistory.length && (
-                                <li>Предыдущих треков пока нет.</li>
-                            )}
                             {visibleHistory.map((item) => {
                                 const track = snapshot!.tracks.find(
                                     (value) =>

@@ -1,3 +1,5 @@
+import { setTimeout as wait } from "node:timers/promises";
+
 import type { WebAuthConfig } from "@discordmusic/app/web-auth-config.js";
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import {
@@ -37,7 +39,7 @@ export class DiscordOAuth implements OAuthProvider {
         url: string,
         init: RequestInit,
         parent: AbortSignal,
-        sessionRequest = false,
+        guildRead = false,
     ): Promise<unknown> {
         const controller = new AbortController();
         const signal = AbortSignal.any([controller.signal, parent]);
@@ -51,21 +53,37 @@ export class DiscordOAuth implements OAuthProvider {
 
         try {
             checkAbort(signal);
-            const response = await this.request(url, {
-                ...init,
-                signal,
-                redirect: "error",
-                cache: "no-store",
-            });
+            const send = () =>
+                this.request(url, {
+                    ...init,
+                    signal,
+                    redirect: "error",
+                    cache: "no-store",
+                });
+            let response = await send();
+
+            // Only the read of /users/@me/guilds can wait once. The original
+            // deadline and cancellation signal cover the wait and both attempts.
+            if (guildRead && !signal.aborted && response.status === 429) {
+                const header = response.headers.get("Retry-After") ?? "";
+                const seconds = /^\d+(?:\.\d+)?$/.test(header)
+                    ? Number(header)
+                    : 0;
+
+                if (seconds > 0 && seconds <= 5) {
+                    void response.body?.cancel().catch(() => {});
+                    await wait(Math.ceil(seconds * 1_000), undefined, {
+                        signal,
+                    });
+                    checkAbort(signal);
+                    response = await send();
+                }
+            }
 
             if (signal.aborted || !response.ok) {
                 void response.body?.cancel().catch(() => {});
 
-                if (
-                    !signal.aborted &&
-                    sessionRequest &&
-                    response.status === 401
-                ) {
+                if (!signal.aborted && guildRead && response.status === 401) {
                     throw new AuthFailure("AUTH_REQUIRED", 401);
                 }
 

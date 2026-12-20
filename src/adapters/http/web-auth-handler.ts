@@ -4,6 +4,10 @@ import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostic
 import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type { WebAuthConfig } from "@discordmusic/app/web-auth-config.js";
 import type { UserDirectoryPort } from "@discordmusic/core/port/user-directory-port.js";
+import type {
+    AvailableVoiceChannel,
+    VoiceDirectoryResult,
+} from "@discordmusic/core/model/user-directory.js";
 import {
     BrowseGuilds,
     BrowseVoiceChannels,
@@ -128,6 +132,16 @@ const messages: Record<string, string> = {
     GUILD_UNAVAILABLE: "Server unavailable.",
     DISCORD_UNAVAILABLE: "Discord is unavailable.",
 };
+
+function publicChannels(channels: readonly AvailableVoiceChannel[]) {
+    return channels.map(({ id, name, isCurrent }) => ({ id, name, isCurrent }));
+}
+
+function publicVoice(result: VoiceDirectoryResult) {
+    return result.status === "available"
+        ? { channels: publicChannels(result.channels) }
+        : { error: result.code };
+}
 
 export class WebAuthRoutes {
     private readonly store: WebSessions;
@@ -521,16 +535,37 @@ export class WebAuthRoutes {
                 this.assertCurrent(session);
                 checkAbort(operation);
                 const directory = this.options!.directory(operation);
+                const configured = this.options!.configuredGuildIds;
+                const voice = new BrowseVoiceChannels(configured, directory);
 
-                return guildId === undefined
-                    ? new BrowseGuilds(
-                          this.options!.configuredGuildIds,
-                          directory,
-                      ).execute(session.user.id, ids)
-                    : new BrowseVoiceChannels(
-                          this.options!.configuredGuildIds,
-                          directory,
-                      ).execute(session.user.id, guildId, ids);
+                if (guildId !== undefined) {
+                    return voice.execute(session.user.id, guildId, ids);
+                }
+
+                const list = await new BrowseGuilds(
+                    configured,
+                    directory,
+                ).execute(session.user.id, ids);
+
+                if (list.status === "rejected") {
+                    return list;
+                }
+
+                this.assertCurrent(session);
+                checkAbort(operation);
+                const candidates = list.guilds.filter(
+                    (guild) => guild.hasCurrentVoice,
+                );
+                const selected =
+                    candidates.length === 1 ? candidates[0] : undefined;
+
+                // Share this request's OAuth result only. The directory still
+                // checks current membership and channel permissions.
+                const current = selected
+                    ? await voice.execute(session.user.id, selected.id, ids)
+                    : undefined;
+
+                return { ...list, current };
             }, signal);
 
             this.assertCurrent(session);
@@ -565,22 +600,20 @@ export class WebAuthRoutes {
                 "guilds" in result
                     ? {
                           guilds: result.guilds.map(
-                              ({ id, name, iconUrl }) => ({
+                              ({ id, name, iconUrl, hasCurrentVoice }) => ({
                                   id,
                                   name,
                                   ...(iconUrl ? { iconUrl } : {}),
+                                  ...(hasCurrentVoice === true
+                                      ? { hasCurrentVoice }
+                                      : {}),
+                                  ...(hasCurrentVoice === true && result.current
+                                      ? { voice: publicVoice(result.current) }
+                                      : {}),
                               }),
                           ),
                       }
-                    : {
-                          channels: result.channels.map(
-                              ({ id, name, isCurrent }) => ({
-                                  id,
-                                  name,
-                                  isCurrent,
-                              }),
-                          ),
-                      };
+                    : { channels: publicChannels(result.channels) };
         }
 
         checkAbort(signal);

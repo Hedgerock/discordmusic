@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import ActionButton from "@discordmusic/web/app/action-button";
+import MusicMascot from "@discordmusic/web/app/music-mascot";
 import BackgroundImportStatus from "@discordmusic/web/app/background-import-status";
 import { usePlaylistImport } from "@discordmusic/web/hooks/use-playlist-import";
 import {
@@ -433,6 +434,7 @@ export default function PlaylistPreviewPanel({
 
         activeImport.current = controller;
         setImporting(true);
+        setMessage("");
         setImportMessage(
             !adding && starting
                 ? "Проверяем выбранные позиции и запускаем плейлист…"
@@ -534,6 +536,19 @@ export default function PlaylistPreviewPanel({
         }
     };
 
+    const serverBusy = serverImport.running || serverImport.mutating;
+    const busy = loading || importing || serverBusy;
+    const selectionNotice =
+        chosen.length > remaining
+            ? "Выбранный пакет не помещается. Уменьшите выбор; частичное добавление не выполняется."
+            : !canAppend && !canStart && result
+              ? "Дождитесь подтверждённого завершения текущего сеанса и выберите голосовой канал."
+              : "";
+    const notice = message || importMessage || selectionNotice;
+    const showServerStatus =
+        serverBusy ||
+        (!result && !notice && (serverImport.operation || serverImport.error));
+
     return (
         <section
             className="playlist-preview"
@@ -577,6 +592,7 @@ export default function PlaylistPreviewPanel({
                 </div>
             </div>
             <form
+                aria-busy={busy}
                 onSubmit={(event) => {
                     event.preventDefault();
                     void preview();
@@ -617,13 +633,7 @@ export default function PlaylistPreviewPanel({
                         label="Показать треки"
                         kind="search"
                         type="submit"
-                        disabled={
-                            loading ||
-                            importing ||
-                            serverImport.running ||
-                            serverImport.mutating ||
-                            !url.trim()
-                        }
+                        disabled={busy || !url.trim()}
                     />
                 </div>
             </form>
@@ -653,48 +663,39 @@ export default function PlaylistPreviewPanel({
                     {playback?.upcoming.length ?? 0}/{upcomingQueueLimit}
                 </span>
             </div>
-            <div className="playlist-feedback" role="status" aria-live="polite">
-                <BackgroundImportStatus
-                    operation={serverImport.operation}
-                    error={serverImport.error}
-                    mutating={serverImport.mutating}
-                    running={serverImport.running}
-                    onCancel={() => {
-                        void serverImport.cancel();
-                    }}
-                />
-                {loading && (
-                    <ActionButton
-                        label="Отменить проверку"
-                        kind="cancel"
-                        onClick={() => {
-                            cancel();
-                            setMessage("Проверка отменена.");
+            <div
+                className="playlist-feedback"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                data-busy={busy}
+            >
+                {loading ? (
+                    <>
+                        <p>{progress ?? "Получаем список треков…"}</p>
+                        <ActionButton
+                            label="Отменить проверку"
+                            kind="cancel"
+                            onClick={() => {
+                                cancel();
+                                setMessage("Проверка отменена.");
+                            }}
+                        />
+                    </>
+                ) : !importing && showServerStatus ? (
+                    <BackgroundImportStatus
+                        operation={serverImport.operation}
+                        error={serverImport.error}
+                        mutating={serverImport.mutating}
+                        running={serverImport.running}
+                        onCancel={() => {
+                            void serverImport.cancel();
                         }}
                     />
-                )}
-
-                {loading && <p>{progress ?? "Получаем список треков…"}</p>}
-                {mode === "radio" &&
-                    !loading &&
-                    !result &&
-                    !message &&
-                    !importMessage &&
-                    !serverImport.running &&
-                    !serverImport.mutating &&
-                    !serverImport.error && <p>{radioNotice}</p>}
-                {message && <p>{message}</p>}
-                {importMessage && <p>{importMessage}</p>}
-                {chosen.length > remaining ? (
-                    <p>
-                        Выбранный пакет не помещается. Уменьшите выбор;
-                        частичное добавление не выполняется.
-                    </p>
-                ) : !canAppend && !canStart && result ? (
-                    <p>
-                        Дождитесь подтверждённого завершения текущего сеанса и
-                        выберите голосовой канал.
-                    </p>
+                ) : notice ? (
+                    <p>{notice}</p>
+                ) : mode === "radio" && !result ? (
+                    <p>{radioNotice}</p>
                 ) : null}
             </div>
             {manualOpen && result && (
@@ -792,11 +793,14 @@ export default function PlaylistPreviewPanel({
                                             не загружены.
                                         </p>
                                     )}
-                                {!result.items.length && (
-                                    <p>
-                                        В плейлисте нет доступных для просмотра
-                                        позиций.
-                                    </p>
+                                {!loading && !result.items.length && (
+                                    <div className="playlist-no-items">
+                                        <MusicMascot mood="quiet" />
+                                        <p>
+                                            В плейлисте нет доступных для
+                                            просмотра позиций.
+                                        </p>
+                                    </div>
                                 )}
                                 <ol className="playlist-preview-items">
                                     {result.items.map((item, index) => (

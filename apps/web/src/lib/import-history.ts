@@ -6,6 +6,7 @@ import {
 } from "@discordmusic/web/lib/playlist-preview";
 
 export interface ImportHistory {
+    readonly state?: BrowserPlaylistImport["state"];
     readonly summary: string;
     readonly excluded: readonly {
         readonly position: number;
@@ -45,6 +46,7 @@ export function backgroundImportSummary(
 }
 export function importHistory(operation: BrowserPlaylistImport): ImportHistory {
     return {
+        state: operation.state,
         summary: backgroundImportSummary(operation),
         excluded: operation.excluded.map((entry) => ({
             position: entry.position,

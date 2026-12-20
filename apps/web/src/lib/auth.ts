@@ -11,8 +11,12 @@ export interface BrowserGuild {
     readonly id: string;
     readonly name: string;
     readonly iconUrl?: string;
+    readonly hasCurrentVoice?: boolean;
+    readonly voice?:
+        | { readonly channels: readonly BrowserChannel[] }
+        | { readonly error: string };
 }
-export interface BrowserChannel extends BrowserGuild {
+export interface BrowserChannel extends Pick<BrowserGuild, "id" | "name"> {
     readonly isCurrent: boolean;
 }
 export class ApiFailure extends Error {
@@ -96,8 +100,12 @@ async function json(path: string, parent: AbortSignal): Promise<unknown> {
     }
 }
 export function authErrorDescription(cause: unknown): string {
-    const code = cause instanceof ApiFailure ? cause.code : "REQUEST_FAILED";
+    return authMessage(
+        cause instanceof ApiFailure ? cause.code : "REQUEST_FAILED",
+    );
+}
 
+export function authMessage(code: string): string {
     return (
         {
             AUTH_CAPACITY:
@@ -179,17 +187,44 @@ export async function readGuilds(
         throw new ApiFailure(503, "INVALID_RESPONSE");
     }
 
-    return value.guilds.map(({ id, name, iconUrl }: BrowserGuild) => ({
-        id,
-        name,
-        ...(typeof iconUrl === "string" &&
-        new RegExp(
-            `^https://cdn\\.discordapp\\.com/icons/${id}/(?:a_)?[a-f0-9]{32}\\.png\\?size=64$`,
-        ).test(iconUrl)
-            ? { iconUrl }
-            : {}),
-    }));
+    return value.guilds.map(
+        ({ id, name, iconUrl, hasCurrentVoice, voice }: BrowserGuild) => ({
+            id,
+            name,
+            ...(hasCurrentVoice === true ? { hasCurrentVoice } : {}),
+            ...(hasCurrentVoice === true && voice !== undefined
+                ? { voice: parseVoice(voice) }
+                : {}),
+            ...(typeof iconUrl === "string" &&
+            new RegExp(
+                `^https://cdn\\.discordapp\\.com/icons/${id}/(?:a_)?[a-f0-9]{32}\\.png\\?size=64$`,
+            ).test(iconUrl)
+                ? { iconUrl }
+                : {}),
+        }),
+    );
 }
+function parseVoice(value: unknown) {
+    if (object(value) && "error" in value) {
+        if (
+            !("channels" in value) &&
+            typeof value.error === "string" &&
+            [
+                "FORBIDDEN",
+                "GUILD_UNAVAILABLE",
+                "INVALID_REQUEST",
+                "DISCORD_UNAVAILABLE",
+            ].includes(value.error)
+        ) {
+            return { error: value.error };
+        }
+
+        throw new ApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return { channels: parseChannels(value) };
+}
+
 export async function readChannels(
     guildId: string,
     signal: AbortSignal,
@@ -200,6 +235,10 @@ export async function readChannels(
 
     const value = await json(`/api/guilds/${guildId}/voice-channels`, signal);
 
+    return parseChannels(value);
+}
+
+function parseChannels(value: unknown): readonly BrowserChannel[] {
     if (
         !object(value) ||
         !Array.isArray(value.channels) ||

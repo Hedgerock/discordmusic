@@ -17,19 +17,17 @@ export default function BackgroundImportStatus({
     readonly running: boolean;
     readonly onCancel: () => void;
 }) {
-    if (!operation && !error && !mutating) {
-        return null;
+    if (mutating && !running) {
+        return <p>Запускаем добавление…</p>;
     }
 
+    const status = mutating
+        ? "Останавливаем дальнейшее добавление…"
+        : error || (operation && backgroundImportSummary(operation));
+
     return (
-        <div className="background-import-status">
-            {operation && (
-                <p data-import-state={operation.state}>
-                    {backgroundImportSummary(operation)}
-                </p>
-            )}
-            {mutating && !operation && <p>Запускаем добавление…</p>}
-            {error && <p>{error}</p>}
+        <>
+            <p data-import-state={operation?.state}>{status}</p>
             {running && (
                 <ActionButton
                     label="Остановить добавление"
@@ -38,6 +36,6 @@ export default function BackgroundImportStatus({
                     onClick={onCancel}
                 />
             )}
-        </div>
+        </>
     );
 }

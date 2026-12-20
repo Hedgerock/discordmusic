@@ -1,5 +1,10 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
-import type { Client } from "discord.js";
+import type {
+    Client,
+    GuildBasedChannel,
+    GuildMember,
+    VoiceChannel,
+} from "discord.js";
 
 import type {
     AvailableGuild,
@@ -14,6 +19,23 @@ const unknownMember = (cause: unknown) =>
     typeof cause === "object" &&
     "code" in cause &&
     cause.code === 10007;
+
+function accessibleVoice(
+    channel: GuildBasedChannel | null | undefined,
+    guildId: string,
+    member: GuildMember,
+): channel is VoiceChannel {
+    return (
+        channel?.type === ChannelType.GuildVoice &&
+        channel.guild.id === guildId &&
+        channel
+            .permissionsFor(member)
+            ?.has([
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.Connect,
+            ]) === true
+    );
+}
 
 export class DiscordWebDirectory implements UserDirectoryPort {
     constructor(
@@ -45,8 +67,13 @@ export class DiscordWebDirectory implements UserDirectoryPort {
                 continue;
             }
 
+            let member: GuildMember;
+
             try {
-                await guild.members.fetch({ user: actorId, force: true });
+                member = await guild.members.fetch({
+                    user: actorId,
+                    force: true,
+                });
             } catch (cause: unknown) {
                 if (unknownMember(cause)) {
                     continue;
@@ -60,9 +87,17 @@ export class DiscordWebDirectory implements UserDirectoryPort {
             }
 
             if (guild.available) {
+                const voiceId = guild.voiceStates.cache.get(actorId)?.channelId;
+                const voice = voiceId
+                    ? guild.channels.cache.get(voiceId)
+                    : undefined;
+
                 available.push({
                     id,
                     name: guild.name,
+                    ...(accessibleVoice(voice, id, member)
+                        ? { hasCurrentVoice: true }
+                        : {}),
                     ...(typeof guild.icon === "string" &&
                     /^(?:a_)?[a-f0-9]{32}$/.test(guild.icon)
                         ? {
@@ -111,14 +146,7 @@ export class DiscordWebDirectory implements UserDirectoryPort {
 
             const current = guild.voiceStates.cache.get(actorId)?.channelId;
             const channels = [...fetched.values()].flatMap((channel) =>
-                channel?.type === ChannelType.GuildVoice &&
-                channel.guild.id === guildId &&
-                channel
-                    .permissionsFor(member)
-                    ?.has([
-                        PermissionFlagsBits.ViewChannel,
-                        PermissionFlagsBits.Connect,
-                    ])
+                accessibleVoice(channel, guildId, member)
                     ? [
                           {
                               id: channel.id,

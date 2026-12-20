@@ -25,7 +25,10 @@ function setup() {
         available: true,
         icon: null as string | null,
         members: { fetch: vi.fn().mockResolvedValue({ id: request.actorId }) },
-        channels: { fetch: vi.fn() },
+        channels: {
+            fetch: vi.fn(),
+            cache: new Collection<string, GuildBasedChannel>(),
+        },
         voiceStates: { cache: new Collection<string, VoiceState>() },
     };
     const voice = {
@@ -41,12 +44,9 @@ function setup() {
         type: ChannelType.GuildStageVoice,
     };
 
-    guild.channels.fetch.mockResolvedValue(
-        new Collection<string, GuildBasedChannel | null>([
-            [voice.id, voice as unknown as GuildBasedChannel],
-            [stage.id, stage as unknown as GuildBasedChannel],
-        ]),
-    );
+    guild.channels.cache.set(voice.id, voice as unknown as GuildBasedChannel);
+    guild.channels.cache.set(stage.id, stage as unknown as GuildBasedChannel);
+    guild.channels.fetch.mockResolvedValue(guild.channels.cache);
     guild.voiceStates.cache.set(request.actorId, {
         channelId: voice.id,
     } as VoiceState);
@@ -74,13 +74,51 @@ describe("fresh Discord web directory", () => {
         //then
         expect(result).toEqual({
             status: "available",
-            guilds: [{ id: request.guildId, name: "Configured guild" }],
+            guilds: [
+                {
+                    id: request.guildId,
+                    name: "Configured guild",
+                    hasCurrentVoice: true,
+                },
+            ],
         });
+        expect(context.guild.channels.fetch).not.toHaveBeenCalled();
         expect(context.guild.members.fetch).toHaveBeenCalledExactlyOnceWith({
             user: request.actorId,
             force: true,
         });
     });
+    it.each(["absent", "stage", "uncached", "forbidden"] as const)(
+        "should_omit_voice_hint_when_current_channel_is_%s",
+        async (reason) => {
+            //given
+            const { guild, permissions, directory } = setup();
+
+            if (reason === "absent") {
+                guild.voiceStates.cache.delete(request.actorId);
+            } else if (reason === "stage") {
+                guild.voiceStates.cache.set(request.actorId, {
+                    channelId: "345678901234567890",
+                } as VoiceState);
+            } else if (reason === "uncached") {
+                guild.channels.cache.clear();
+            } else {
+                permissions.has.mockReturnValue(false);
+            }
+
+            //when
+            const result = await directory.listGuilds(request.actorId, [
+                guild.id,
+            ]);
+
+            //then
+            expect(result).toEqual({
+                status: "available",
+                guilds: [{ id: guild.id, name: guild.name }],
+            });
+            expect(guild.channels.fetch).not.toHaveBeenCalled();
+        },
+    );
     it.each(["a".repeat(32), `a_${"b".repeat(32)}`])(
         "should_include_fixed_guild_icon_when_discord_hash_is_valid: %s",
         async (hash) => {
@@ -100,6 +138,7 @@ describe("fresh Discord web directory", () => {
                     {
                         id: request.guildId,
                         name: "Configured guild",
+                        hasCurrentVoice: true,
                         iconUrl: `https://cdn.discordapp.com/icons/${request.guildId}/${hash}.png?size=64`,
                     },
                 ],
@@ -130,7 +169,13 @@ describe("fresh Discord web directory", () => {
             //then
             expect(result).toEqual({
                 status: "available",
-                guilds: [{ id: request.guildId, name: "Configured guild" }],
+                guilds: [
+                    {
+                        id: request.guildId,
+                        name: "Configured guild",
+                        hasCurrentVoice: true,
+                    },
+                ],
             });
         },
     );

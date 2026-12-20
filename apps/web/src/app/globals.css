@@ -833,15 +833,14 @@ main,
     text-overflow: ellipsis;
 }
 .account-feedback {
-    flex: 0 0 58px;
-    height: 58px;
-    overflow: auto;
+    flex: 0 0 auto;
+    min-height: 72px;
     overflow-wrap: anywhere;
 }
 .auth-card .account-feedback p {
     margin: 0;
-    font-size: 11px;
-    line-height: 1.45;
+    font-size: 12px;
+    line-height: 1.4;
 }
 .room-access {
     flex: 1;
@@ -865,13 +864,12 @@ main,
     height: 16px;
 }
 .room-access-status {
-    height: 46px;
-    flex: 0 0 46px;
-    overflow: auto;
+    min-height: 46px;
+    flex: 0 0 auto;
 }
 .auth-card .room-access-status p {
     margin: 0;
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.45;
 }
 .room-tree {
@@ -1295,10 +1293,53 @@ main,
     margin: 4px 0 0;
     line-height: 1.4;
 }
-.auth-card .queue-empty {
-    font-size: 11px;
-    line-height: 1.6;
-    margin: 4px 0 14px;
+.queue-scroll .queue-empty,
+.playlist-no-items {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+    padding: 16px 0;
+    margin: 0;
+}
+.queue-scroll .queue-empty {
+    min-height: 100%;
+}
+.playlist-result-area:has(.playlist-no-items) {
+    display: flex;
+    flex-direction: column;
+}
+.playlist-no-items {
+    flex: 1;
+}
+.playlist-no-items + .playlist-preview-items:empty {
+    display: none;
+}
+.player-queue:has(
+        [data-import-state="checking"],
+        [data-import-state="adding"],
+        [data-import-state="cancelling"]
+    )
+    .queue-empty {
+    visibility: hidden;
+}
+.auth-card .queue-empty p,
+.auth-card .playlist-result-area .playlist-no-items p {
+    font-size: 15px;
+    line-height: 1.5;
+    margin: 0;
+    color: #b3c9b8;
+}
+.music-mascot {
+    display: block;
+    width: min(120px, 75%);
+    flex: none;
+}
+.workspace-welcome .music-mascot {
+    width: min(208px, 80%);
+    margin-bottom: 16px;
 }
 .queue-reorder {
     margin: 8px 0;
@@ -1355,9 +1396,6 @@ main,
     padding: 6px;
 }
 .playlist-feedback {
-    height: 44px;
-    flex: 0 0 44px;
-    overflow: auto;
     overflow-wrap: anywhere;
 }
 .auth-card .playlist-feedback p,
@@ -1439,12 +1477,26 @@ main,
     padding: 6px;
     background: #294632;
 }
+.workspace:not([data-manual-room]):has(> .workspace-opening) > .room-panel {
+    display: none;
+}
+.workspace:not([data-manual-room]) > .workspace-opening {
+    grid-column: 1 / -1;
+}
+.workspace-opening {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    color: #b3c9b8;
+    font-size: 15px;
+    min-height: min(350px, 70dvh);
+}
 .workspace-welcome {
     height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     text-align: center;
     padding: 28px;
     overflow: auto;
@@ -1454,11 +1506,13 @@ main,
     max-width: 540px;
     margin: 16px 0 10px;
     line-height: 1.2;
+    text-wrap: balance;
 }
 .auth-card .workspace-welcome p {
-    max-width: 440px;
+    max-width: 480px;
     color: #a9beb0;
-    font-size: 13px;
+    font-size: 15px;
+    text-wrap: balance;
 }
 .welcome-features {
     display: flex;
@@ -1471,7 +1525,7 @@ main,
     padding: 6px 9px;
     border: 1px solid #ffffff18;
     border-radius: 20px;
-    font-size: 10px;
+    font-size: 12px;
     color: #a6bcae;
 }
 .welcome-record {
@@ -1496,6 +1550,42 @@ main,
     height: 46px;
     border-radius: 50%;
     background: #bce8af;
+}
+.welcome-record::before,
+[data-busy="true"]::before {
+    content: "";
+    border: 2px solid #bce8af30;
+    border-top-color: #bce8af;
+    border-radius: 50%;
+    pointer-events: none;
+}
+.welcome-record::before {
+    position: absolute;
+    inset: -6px;
+}
+[data-busy="true"] {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+[data-busy="true"]::before {
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+}
+@keyframes music-loading {
+    to {
+        transform: rotate(1turn);
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .welcome-record::before {
+        animation: music-loading 1.6s linear infinite;
+    }
+    [data-busy="true"]::before {
+        animation: music-loading 850ms linear infinite;
+    }
 }
 .welcome-record > span {
     position: relative;
@@ -1553,6 +1643,22 @@ main,
     }
     .account-controls {
         grid-row: 4;
+    }
+    .workspace:is([data-auth="anonymous"], [data-auth="unavailable"])
+        .room-panel {
+        display: flex;
+        height: auto;
+        min-height: 0;
+        gap: 12px;
+    }
+    .workspace:is([data-auth="anonymous"], [data-auth="unavailable"])
+        .room-access-placeholder {
+        display: none;
+    }
+    .workspace:is([data-auth="anonymous"], [data-auth="unavailable"])
+        .account-feedback {
+        flex: auto;
+        height: auto;
     }
     .workspace > .playback-card {
         height: auto;
@@ -1668,12 +1774,9 @@ main,
 .room-panel-heading {
     order: 0;
 }
-.account-feedback,
-.room-access-status,
 .playback-status,
 .playback-feedback,
-.queue-feedback,
-.playlist-feedback {
+.queue-feedback {
     scrollbar-gutter: stable;
 }
 

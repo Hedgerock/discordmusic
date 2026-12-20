@@ -6,6 +6,7 @@ import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
+import { WorkspaceOpening } from "@discordmusic/web/app/workspace-state";
 import QueueHistory from "@discordmusic/web/app/queue-history";
 import type { ImportHistory } from "@discordmusic/web/lib/import-history";
 import PlaylistPreviewPanel from "@discordmusic/web/app/playlist-preview-panel";
@@ -310,7 +311,9 @@ export default function PlaybackPanel({
                 8_000,
             );
 
-            setConnection("loading");
+            if (reason !== "retry" || latest.current) {
+                setConnection("loading");
+            }
 
             try {
                 const initial = await readPlayback(
@@ -439,6 +442,7 @@ export default function PlaybackPanel({
                     cause.status === 401
                 ) {
                     setInterrupted(false);
+                    setConnection("offline");
                     auth.current();
                 } else if (
                     cause instanceof PlaybackApiFailure &&
@@ -681,7 +685,7 @@ export default function PlaybackPanel({
     };
     const busy = hasActiveQueue(snapshot) || snapshot?.state === "stopping";
     const confirmed = connection === "live";
-    const selected = snapshot?.track ?? catalog;
+    const selected = snapshot && (snapshot.track ?? catalog);
     const canReplay = Boolean(
         confirmed &&
         !pending &&
@@ -710,6 +714,10 @@ export default function PlaybackPanel({
             void run("start", undefined, trackReference);
         }
     };
+
+    if (!snapshot && connection === "loading") {
+        return <WorkspaceOpening />;
+    }
 
     return (
         <section className="playback-card" aria-labelledby="playback-heading">
@@ -959,6 +967,7 @@ export default function PlaybackPanel({
 
                     <div
                         className="playback-feedback"
+                        data-busy={pending}
                         role="status"
                         aria-live="polite"
                     >

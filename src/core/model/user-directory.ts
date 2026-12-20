@@ -2,8 +2,12 @@ export interface AvailableGuild {
     readonly id: string;
     readonly name: string;
     readonly iconUrl?: string;
+    readonly hasCurrentVoice?: boolean;
 }
-export interface AvailableVoiceChannel extends AvailableGuild {
+export interface AvailableVoiceChannel extends Pick<
+    AvailableGuild,
+    "id" | "name"
+> {
     readonly isCurrent: boolean;
 }
 export interface DirectoryRejection {

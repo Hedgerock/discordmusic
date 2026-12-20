@@ -21,6 +21,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
         guildIconUrl: undefined as string | undefined,
         member: true,
         voiceAccess: true,
+        inVoice: true,
+        beforeVoiceRead: undefined as (() => void) | undefined,
         decline: false,
         failExchange: false,
         failDirectory: false,
@@ -170,6 +172,8 @@ export async function createBrowserOAuth(publicOrigin: string) {
         controls.guildIconUrl = undefined;
         controls.member = true;
         controls.voiceAccess = true;
+        controls.inVoice = true;
+        controls.beforeVoiceRead = undefined;
         controls.decline = false;
         controls.failExchange = false;
         controls.failDirectory = false;
@@ -211,6 +215,9 @@ export async function createBrowserOAuth(publicOrigin: string) {
                                   {
                                       id: request.guildId,
                                       name: "Test guild",
+                                      hasCurrentVoice:
+                                          controls.voiceAccess &&
+                                          controls.inVoice,
                                       ...(controls.guildIconUrl
                                           ? { iconUrl: controls.guildIconUrl }
                                           : {}),
@@ -219,8 +226,10 @@ export async function createBrowserOAuth(publicOrigin: string) {
                             : [],
                     };
                 },
-                listVoiceChannels: async () =>
-                    controls.member
+                listVoiceChannels: async () => {
+                    controls.beforeVoiceRead?.();
+
+                    return controls.member
                         ? {
                               status: "available",
                               channels: controls.voiceAccess
@@ -228,12 +237,13 @@ export async function createBrowserOAuth(publicOrigin: string) {
                                         {
                                             id: request.voiceChannelId,
                                             name: "Main voice",
-                                            isCurrent: true,
+                                            isCurrent: controls.inVoice,
                                         },
                                     ]
                                   : [],
                           }
-                        : { status: "rejected", code: "FORBIDDEN" },
+                        : { status: "rejected", code: "FORBIDDEN" };
+                },
             }),
         });
 

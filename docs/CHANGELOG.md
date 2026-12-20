@@ -11,6 +11,16 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- Empty history tabs show the music mascot. Loading and import indicators
+  respect the system motion preference.
+
+- A local music mascot greets guests and illustrates room selection, an empty
+  queue and empty playlist results. Each state keeps a readable text message.
+
+- The player selects the current Discord voice room on sign-in, page reload and
+  access refresh. Manual selection remains available when the room cannot be
+  identified. Selecting a room sends no playback command.
+
 - The bot stays in voice for two minutes after the queue and any active import
   finish. The player shows the remaining time. Adding a track or replaying one
   from history reuses the connection. An empty room closes after 15 seconds
@@ -37,6 +47,10 @@ revisions are tracked through checksum history.
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- Playback controls sit lower so the expanded track details have more room.
+  Command feedback appears beside the controls on wide screens and above them on
+  narrow screens.
 
 - The player workspace combines source input and queue, moves history into a
   separate drawer, increases readable card text, and preserves the existing
@@ -65,6 +79,16 @@ revisions are tracked through checksum history.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- A new playlist check replaces the previous result in the status row. Import
+  progress and room access notices wrap without a separate scrollbar.
+
+- Reloading a playing room shows one loading screen until the first playback
+  snapshot arrives. Sign-in and room selection appear only when needed.
+
+- Automatic room selection uses one Discord membership list per page load. A
+  short Discord rate limit can delay a single retry within the original request
+  deadline. Manual channel reads still verify access independently.
 
 - The web app rejects unexpected query parameters before forwarding requests and
   reports malformed backend settings without printing their values. Optional

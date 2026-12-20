@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
     ApiFailure,
     authErrorDescription,
+    authMessage,
     logoutSession,
     readChannels,
     readGuilds,
@@ -20,9 +21,17 @@ import ParticipantName from "@discordmusic/web/app/participant-name";
 import AccountAvatar from "@discordmusic/web/app/account-avatar";
 import RoomPicker from "@discordmusic/web/app/room-picker";
 import PlaybackPanel from "@discordmusic/web/app/playback-panel";
+import {
+    WorkspaceOpening,
+    WorkspaceWelcome,
+} from "@discordmusic/web/app/workspace-state";
 
 const sessionCheckWarning =
     "Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.";
+
+function uniqueId(matches: readonly { readonly id: string }[]) {
+    return matches.length === 1 ? matches[0]!.id : "";
+}
 
 type View =
     | { readonly kind: "loading" | "anonymous" | "unavailable" }
@@ -45,7 +54,11 @@ export default function AuthPanel({
         "loading" | "ready" | "failed"
     >("ready");
 
-    const [guildId, setGuildId] = useState("");
+    const [selection, setSelection] = useState<
+        Pick<BrowserGuild, "id" | "voice" | "hasCurrentVoice">
+    >({ id: "" });
+
+    const guildId = selection.id;
 
     const [validatedRefresh, setValidatedRefresh] = useState<number | null>(
         null,
@@ -62,8 +75,6 @@ export default function AuthPanel({
     >("idle");
 
     const [channelId, setChannelId] = useState("");
-
-    const [channelReload, setChannelReload] = useState(0);
 
     const [message, setMessage] = useState("");
 
@@ -88,7 +99,7 @@ export default function AuthPanel({
         fullRead.current = false;
         confirmedSession.current = null;
         setGuilds([]);
-        setGuildId("");
+        setSelection({ id: "" });
         setChannels([]);
         setChannelId("");
         setChannelsState("idle");
@@ -289,12 +300,22 @@ export default function AuthPanel({
                 return;
             }
 
-            setGuilds(available);
-            setGuildId((previous) =>
-                available.some((guild) => guild.id === previous)
-                    ? previous
-                    : "",
+            const candidates = available.filter(
+                (guild) => guild.hasCurrentVoice,
             );
+
+            setGuilds(available);
+            setSelection((previous) => {
+                if (candidates.length === 1) {
+                    return candidates[0]!;
+                }
+
+                return {
+                    id: available.some((guild) => guild.id === previous.id)
+                        ? previous.id
+                        : "",
+                };
+            });
             setGuildsState("ready");
             setAccessError("");
             setValidatedRefresh(refresh);
@@ -347,6 +368,26 @@ export default function AuthPanel({
             return;
         }
 
+        const showChannels = (available: readonly BrowserChannel[]) => {
+            setChannels(available);
+            setChannelId(
+                uniqueId(available.filter((channel) => channel.isCurrent)),
+            );
+            setChannelsState("ready");
+            setChannelsError("");
+        };
+
+        if (selection.voice) {
+            if ("error" in selection.voice) {
+                setChannelsError(authMessage(selection.voice.error));
+                setChannelsState("failed");
+            } else {
+                showChannels(selection.voice.channels);
+            }
+
+            return;
+        }
+
         const controller = new AbortController();
         let current = true;
 
@@ -357,14 +398,7 @@ export default function AuthPanel({
                     return;
                 }
 
-                setChannels(available);
-                setChannelId((previous) =>
-                    available.some((channel) => channel.id === previous)
-                        ? previous
-                        : "",
-                );
-                setChannelsState("ready");
-                setChannelsError("");
+                showChannels(available);
             })
             .catch((cause: unknown) => {
                 if (!current || controller.signal.aborted) {
@@ -383,7 +417,7 @@ export default function AuthPanel({
             current = false;
             controller.abort();
         };
-    }, [guildId, refresh, validatedRefresh, channelReload]);
+    }, [guildId, refresh, validatedRefresh, selection]);
 
     const leave = async () => {
         if (view.kind !== "authenticated" || ending.current) {
@@ -395,7 +429,7 @@ export default function AuthPanel({
         focusRead.current?.abort();
         confirmedSession.current = null;
         active.current?.abort();
-        setGuildId("");
+        setSelection({ id: "" });
         setChannels([]);
         setChannelId("");
         const controller = new AbortController();
@@ -429,11 +463,24 @@ export default function AuthPanel({
         }
     };
 
+    const opening =
+        view.kind === "loading" ||
+        (view.kind === "authenticated" &&
+            !guildId &&
+            guildsState === "loading" &&
+            validatedRefresh === null);
+    const unavailable =
+        view.kind === "unavailable" ||
+        (view.kind === "authenticated" && guildsState === "failed");
+
     return (
         <section
             className="auth-card workspace"
             data-auth={view.kind}
-            aria-labelledby="account-heading"
+            data-manual-room={
+                guildId && !selection.hasCurrentVoice ? true : undefined
+            }
+            aria-label="Плеер Discord"
         >
             <aside className="room-panel" aria-label="Комната Discord">
                 <div className="room-panel-heading">
@@ -460,14 +507,13 @@ export default function AuthPanel({
                     aria-atomic="true"
                 >
                     {message && <p className="account-message">{message}</p>}
-                    {view.kind === "loading" && <p>Проверяем вход…</p>}
                     {view.kind === "unavailable" && (
                         <>
                             <p>Вход временно недоступен. Попробуйте позже.</p>
                             {accessError && <p>{accessError}</p>}
                         </>
                     )}
-                    {view.kind === "anonymous" && (
+                    {view.kind === "anonymous" && !message && (
                         <p>
                             Войдите, чтобы увидеть доступные серверы и голосовые
                             каналы.
@@ -489,9 +535,14 @@ export default function AuthPanel({
                             view.kind === "ending" ||
                             validatedRefresh !== refresh
                         }
-                        onGuild={setGuildId}
+                        onGuild={(id) => {
+                            setChannelId("");
+                            setChannels([]);
+                            setChannelsState("idle");
+                            setSelection({ id });
+                        }}
                         onChannel={setChannelId}
-                        onRetry={() => setChannelReload((value) => value + 1)}
+                        onRetry={() => setSelection({ id: guildId })}
                     />
                 ) : (
                     <div className="room-access-placeholder" />
@@ -547,32 +598,14 @@ export default function AuthPanel({
                     onAuthRequired={() => setRefresh((value) => value + 1)}
                     onCheckService={onCheckService}
                 />
+            ) : opening || view.kind === "ending" ? (
+                <WorkspaceOpening />
             ) : (
-                <section
-                    className="workspace-welcome"
-                    aria-labelledby="welcome-heading"
-                >
-                    <div className="welcome-record" aria-hidden="true">
-                        <div />
-                        <span>♫</span>
-                    </div>
-                    <span className="section-kicker">DISCORD MUSIC</span>
-                    <h2 id="welcome-heading">
-                        {view.kind === "authenticated"
-                            ? "Выберите свою комнату"
-                            : "Любимые треки. Хорошая компания."}
-                    </h2>
-                    <p>
-                        {view.kind === "authenticated"
-                            ? "Выберите сервер и голосовой канал. Здесь появятся плеер и общая очередь."
-                            : "Войдите через Discord, соберите очередь и слушайте музыку вместе. Звук играет в вашем голосовом канале."}
-                    </p>
-                    <div className="welcome-features">
-                        <span>Общая очередь</span>
-                        <span>Живая визуализация</span>
-                        <span>Ваш голосовой канал</span>
-                    </div>
-                </section>
+                <WorkspaceWelcome
+                    anonymous={view.kind === "anonymous"}
+                    unavailable={unavailable}
+                    guilds={guilds}
+                />
             )}
         </section>
     );

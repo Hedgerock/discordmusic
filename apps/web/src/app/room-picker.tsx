@@ -35,11 +35,15 @@ export default function RoomPicker({
     readonly onChannel: (id: string) => void;
     readonly onRetry: () => void;
 }) {
-    const [expanded, setExpanded] = useState(guildId);
+    const [collapsed, setCollapsed] = useState("");
+
+    const expanded = collapsed === guildId ? "" : guildId;
 
     useEffect(() => {
-        setExpanded(guildId);
-    }, [guildId]);
+        if (guildsState === "loading") {
+            setCollapsed("");
+        }
+    }, [guildsState]);
 
     return (
         <div className="room-access">
@@ -52,12 +56,13 @@ export default function RoomPicker({
                     disabled={disabled || !guildId}
                     onClick={() => {
                         onGuild("");
-                        setExpanded("");
+                        setCollapsed("");
                     }}
                 />
             </div>
             <div
                 className="room-access-status"
+                data-busy={guildsState === "loading"}
                 role="status"
                 aria-live="polite"
             >
@@ -95,9 +100,9 @@ export default function RoomPicker({
                                     onClick={() => {
                                         if (guild.id !== guildId) {
                                             onGuild(guild.id);
-                                            setExpanded(guild.id);
+                                            setCollapsed("");
                                         } else {
-                                            setExpanded((value) =>
+                                            setCollapsed((value) =>
                                                 value === guild.id
                                                     ? ""
                                                     : guild.id,

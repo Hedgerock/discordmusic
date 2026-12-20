@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
+import MusicMascot from "@discordmusic/web/app/music-mascot";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import { ActionIcon } from "@discordmusic/web/app/action-button";
 import { useQueueMotion } from "@discordmusic/web/hooks/use-queue-motion";
@@ -209,7 +210,20 @@ export default function QueuePanel({
             </h4>
             <div className="queue-scroll">
                 {!snapshot.upcoming.length ? (
-                    <p className="queue-empty">Следующих треков пока нет.</p>
+                    <div className="queue-empty">
+                        {online && (
+                            <MusicMascot
+                                mood={
+                                    snapshot.state === "playing"
+                                        ? "listening"
+                                        : snapshot.state === "failed"
+                                          ? "quiet"
+                                          : "curious"
+                                }
+                            />
+                        )}
+                        <p>Следующих треков пока нет.</p>
+                    </div>
                 ) : (
                     <ol className="queue-list" aria-label="Следующие треки">
                         {snapshot.upcoming.map((item, index) => {
