@@ -11,6 +11,11 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The bot stays in voice for two minutes after the queue and any active import
+  finish. The player shows the remaining time. Adding a track or replaying one
+  from history reuses the connection. An empty room closes after 15 seconds
+  unless a listener returns.
+
 - Server-owned progressive imports start and append verified source batches
   before the full playlist finishes checking. Jobs survive page closure, expose
   bounded progress and exclusion reports, and support explicit cancellation.
@@ -60,6 +65,10 @@ revisions are tracked through checksum history.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- The web app rejects unexpected query parameters before forwarding requests and
+  reports malformed backend settings without printing their values. Optional
+  browser diagnostics omit guild and playback identifiers.
 
 - The service indicator now rechecks backend readiness when the player loses its
   connection and again on recovery. The open tab prompts for a fresh sign-in

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
@@ -45,11 +46,41 @@ const labels: Record<PlaybackState, string> = {
     playing: "Трек воспроизводится",
     paused: "Воспроизведение на паузе",
     transitioning: "Готовим следующий трек…",
+    waiting: "Ожидание следующего трека",
     stopping: "Останавливаем и освобождаем ресурсы…",
     completed: "Трек завершён",
     stopped: "Воспроизведение остановлено",
     failed: "Сеанс завершился с ошибкой",
 };
+
+function WaitingClock({ deadline }: { readonly deadline: number }) {
+    const [seconds, setSeconds] = useState(() =>
+        Math.max(0, Math.ceil((deadline - Date.now()) / 1000)),
+    );
+
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const tick = () => {
+            const left = deadline - Date.now();
+
+            setSeconds(Math.max(0, Math.ceil(left / 1000)));
+
+            if (left > 0) {
+                timer = setTimeout(tick, left % 1000 || 1000);
+            }
+        };
+
+        tick();
+
+        return () => clearTimeout(timer);
+    }, [deadline]);
+
+    return (
+        <span role="timer" aria-live="off">
+            {formatPlaybackTime(seconds * 1000)}
+        </span>
+    );
+}
 
 function ControlIcon({
     kind,
@@ -337,7 +368,9 @@ export default function PlaybackPanel({
                                 return;
                             }
 
-                            trace?.emit("sse.snapshot", incoming);
+                            trace?.emit("sse.snapshot", {
+                                revision: incoming.revision,
+                            });
                             latest.current = newerPlayback(
                                 latest.current,
                                 incoming,
@@ -595,12 +628,7 @@ export default function PlaybackPanel({
             !signal.aborted &&
             (await confirmQueue.current(origin, revision, signal))
         ) {
-            return (
-                same() &&
-                ["starting", "transitioning", "playing", "paused"].includes(
-                    latest.current!.state,
-                )
-            );
+            return same() && hasActiveQueue(latest.current);
         }
 
         if (!same()) {
@@ -613,9 +641,7 @@ export default function PlaybackPanel({
             same() &&
             (revision === null ||
                 (latest.current!.revision >= revision &&
-                    ["starting", "transitioning", "playing", "paused"].includes(
-                        latest.current!.state,
-                    )))
+                    hasActiveQueue(latest.current)))
         );
     };
     const reconcilePlaylistStart = async (
@@ -653,11 +679,7 @@ export default function PlaybackPanel({
 
         return receipt === null ? sameContext() : accepted();
     };
-    const busy =
-        snapshot !== null &&
-        ["starting", "transitioning", "playing", "paused", "stopping"].includes(
-            snapshot.state,
-        );
+    const busy = hasActiveQueue(snapshot) || snapshot?.state === "stopping";
     const confirmed = connection === "live";
     const selected = snapshot?.track ?? catalog;
     const canReplay = Boolean(
@@ -668,7 +690,7 @@ export default function PlaybackPanel({
         snapshot.cleanupComplete !== false &&
         (busy
             ? channelId === snapshot.voiceChannelId &&
-              ["playing", "paused"].includes(snapshot.state)
+              ["playing", "paused", "waiting"].includes(snapshot.state)
             : snapshot.cleanupComplete === true),
     );
     const replay = (itemId: string, trackReference: string) => {
@@ -682,7 +704,7 @@ export default function PlaybackPanel({
             return;
         }
 
-        if (["playing", "paused"].includes(current.state)) {
+        if (["playing", "paused", "waiting"].includes(current.state)) {
             void run("queue", { action: "activate", itemId });
         } else if (current.cleanupComplete === true) {
             void run("start", undefined, trackReference);
@@ -693,7 +715,9 @@ export default function PlaybackPanel({
         <section className="playback-card" aria-labelledby="playback-heading">
             <h3 id="playback-heading" className="sr-only">
                 {snapshot &&
-                ["completed", "stopped", "failed"].includes(snapshot.state)
+                ["waiting", "completed", "stopped", "failed"].includes(
+                    snapshot.state,
+                )
                     ? "Последний трек"
                     : "Музыка на сервере"}
             </h3>
@@ -745,6 +769,16 @@ export default function PlaybackPanel({
                                   : snapshot
                                     ? labels[snapshot.state]
                                     : "Получаем состояние…"}
+                            {confirmed &&
+                                snapshot?.waitingUntil !== undefined && (
+                                    <>
+                                        {" "}
+                                        ·{" "}
+                                        <WaitingClock
+                                            deadline={snapshot.waitingUntil}
+                                        />
+                                    </>
+                                )}
                         </p>
                         {snapshot?.error && (
                             <p>{playbackError(snapshot.error.code)}</p>
@@ -842,17 +876,36 @@ export default function PlaybackPanel({
                             className="player-button"
                             hidden={!busy}
                             label={
-                                snapshot?.state === "paused"
-                                    ? "Продолжить"
-                                    : "Пауза"
+                                snapshot?.state === "waiting"
+                                    ? "Сыграть снова"
+                                    : snapshot?.state === "paused"
+                                      ? "Продолжить"
+                                      : "Пауза"
                             }
                             disabled={
                                 !confirmed ||
                                 pending ||
                                 !snapshot ||
-                                !["playing", "paused"].includes(snapshot.state)
+                                (snapshot.state === "waiting"
+                                    ? !canReplay
+                                    : !["playing", "paused"].includes(
+                                          snapshot.state,
+                                      ))
                             }
                             onClick={() => {
+                                if (
+                                    snapshot?.state === "waiting" &&
+                                    snapshot.currentItemId &&
+                                    snapshot.track
+                                ) {
+                                    replay(
+                                        snapshot.currentItemId,
+                                        snapshot.track.trackReference,
+                                    );
+
+                                    return;
+                                }
+
                                 void run(
                                     snapshot?.state === "paused"
                                         ? "resume"
@@ -862,7 +915,8 @@ export default function PlaybackPanel({
                         >
                             <ControlIcon
                                 kind={
-                                    snapshot?.state === "paused"
+                                    snapshot?.state === "paused" ||
+                                    snapshot?.state === "waiting"
                                         ? "play"
                                         : "pause"
                                 }

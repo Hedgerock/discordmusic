@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
 
 const apiOrigin = process.env.WEB_API_ORIGIN ?? "http://127.0.0.1:3001";
-const parsed = new URL(apiOrigin);
+const parsed = URL.parse(apiOrigin);
 
 if (
+    !parsed ||
     parsed.protocol !== "http:" ||
     !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname) ||
     parsed.username ||
@@ -17,7 +18,7 @@ if (
 
 export default {
     poweredByHeader: false,
-    logging: { incomingRequests: false },
+    logging: { incomingRequests: false, browserToTerminal: false },
     outputFileTracingRoot: fileURLToPath(new URL("../..", import.meta.url)),
     async rewrites() {
         return [

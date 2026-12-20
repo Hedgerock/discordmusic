@@ -342,11 +342,7 @@ export default function PlaylistPreviewPanel({
             }
         }
     };
-    const canAppend =
-        playback?.sessionId &&
-        ["starting", "transitioning", "playing", "paused"].includes(
-            playback.state,
-        );
+    const canAppend = hasActiveQueue(playback);
     const canStart = Boolean(
         playback &&
         channelId &&

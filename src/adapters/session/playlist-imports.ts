@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 import { runPlaylistImport } from "@discordmusic/adapters/session/playlist-import-runner.js";
@@ -95,9 +96,7 @@ export class PlaylistImports {
             input.origin.runtimeId !== input.expectedRuntimeId ||
             input.origin.sessionId !== input.expectedSessionId ||
             input.origin.revision < input.expectedRevision ||
-            (!["starting", "transitioning", "playing", "paused"].includes(
-                input.origin.state,
-            ) &&
+            (!acceptsQueueItems(input.origin.state) &&
                 input.origin.revision !== input.expectedRevision)
         ) {
             throw new PlaylistImportFailure("STALE_SESSION");

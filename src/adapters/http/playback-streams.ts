@@ -44,11 +44,16 @@ export class PlaybackPayloadFailure extends Error {
     readonly status = 503;
 }
 export const playbackSnapshotLimitBytes = 512 * 1024;
-export function publicSnapshot(snapshot: PlaybackSession): PlaybackSession {
+export function publicSnapshot(
+    snapshot: PlaybackSession,
+): PlaybackSession & { serverTimeMs?: number } {
     return {
         runtimeId: snapshot.runtimeId,
         guildId: snapshot.guildId,
         revision: snapshot.revision,
+        ...(snapshot.state === "waiting"
+            ? { waitingUntil: snapshot.waitingUntil, serverTimeMs: Date.now() }
+            : {}),
         positionMs: snapshot.positionMs,
         controlVersion: snapshot.controlVersion,
         currentItemId: snapshot.currentItemId,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type { PlaybackSession } from "@discordmusic/core/model/playback-session.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
@@ -12,12 +13,7 @@ import type {
 } from "@discordmusic/adapters/session/playlist-import-types.js";
 
 const activeQueue = (value: PlaybackSession) =>
-    Boolean(
-        value.sessionId &&
-        ["starting", "transitioning", "playing", "paused"].includes(
-            value.state,
-        ),
-    );
+    Boolean(value.sessionId && acceptsQueueItems(value.state));
 
 export async function runPlaylistImport(
     options: PlaylistImportOptions,
@@ -235,11 +231,11 @@ export async function runPlaylistImport(
     };
 
     try {
-        await read();
-
         if (started) {
             release = options.retainQueue?.(input.guildId, targetSessionId!);
         }
+
+        await read();
 
         let preview = await options.youtube.preview(
             owner,

@@ -1,3 +1,4 @@
+import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type {
@@ -156,9 +157,7 @@ export class PlaybackQueue {
         return this.value;
     }
     private active() {
-        return ["starting", "transitioning", "playing", "paused"].includes(
-            this.value.state,
-        );
+        return acceptsQueueItems(this.value.state);
     }
     private update(
         change: Partial<QueueSnapshot>,
@@ -301,6 +300,14 @@ export class PlaybackQueue {
 
         this.catalog = catalog;
 
+        if (this.value.state === "waiting") {
+            return this.switchTo(
+                copyItem(items[0]!),
+                "completed",
+                Object.freeze(items.slice(1).map(copyItem)),
+            );
+        }
+
         return this.update(
             {
                 upcoming: Object.freeze([
@@ -374,6 +381,7 @@ export class PlaybackQueue {
     }
     private transitionCheck(
         request: QueueTransition,
+        allowReplay = false,
     ): QueueMutation | undefined {
         const denied = this.queueCheck(request.expectedQueueVersion);
 
@@ -396,7 +404,10 @@ export class PlaybackQueue {
             return rejected("STALE_CONTROL");
         }
 
-        if (!["playing", "paused"].includes(this.value.state)) {
+        if (
+            !["playing", "paused"].includes(this.value.state) &&
+            !(allowReplay && this.value.state === "waiting")
+        ) {
             return rejected("PLAYBACK_NOT_READY");
         }
 
@@ -419,7 +430,7 @@ export class PlaybackQueue {
         request: QueueTransition & { readonly itemId: string },
         replayItemId?: string,
     ): QueueMutation {
-        const denied = this.transitionCheck(request);
+        const denied = this.transitionCheck(request, true);
 
         if (denied) {
             return denied;
@@ -437,10 +448,15 @@ export class PlaybackQueue {
             return this.advance("skipped", index);
         }
 
-        const played = this.value.history.find(
-            (item) =>
-                item.itemId === request.itemId && item.outcome === "completed",
-        );
+        const waiting = this.value.state === "waiting";
+        const played =
+            waiting && request.itemId === this.value.currentItemId
+                ? this.currentItem()
+                : this.value.history.find(
+                      (item) =>
+                          item.itemId === request.itemId &&
+                          item.outcome === "completed",
+                  );
 
         if (!played) {
             return rejected("STALE_ITEM");
@@ -452,7 +468,7 @@ export class PlaybackQueue {
 
         return this.switchTo(
             copyItem({ ...played, itemId: replayItemId }),
-            "skipped",
+            waiting ? "completed" : "skipped",
             this.value.upcoming,
         );
     }
@@ -530,6 +546,16 @@ export class PlaybackQueue {
             ),
         );
     }
+    private currentItem(): QueueItem {
+        return {
+            itemId: this.value.currentItemId,
+            trackReference: this.value.track.trackReference,
+            ...(this.value.currentAddedBy
+                ? { addedBy: this.value.currentAddedBy }
+                : {}),
+        };
+    }
+
     private switchTo(
         next: QueueItem,
         outcome: "completed" | "skipped" | "unavailable",
@@ -537,11 +563,7 @@ export class PlaybackQueue {
     ): QueueMutation {
         this.lastPause = undefined;
         const previous = Object.freeze({
-            itemId: this.value.currentItemId,
-            trackReference: this.value.track.trackReference,
-            ...(this.value.currentAddedBy
-                ? { addedBy: this.value.currentAddedBy }
-                : {}),
+            ...this.currentItem(),
             outcome,
             positionMs: this.value.positionMs,
         });
@@ -549,6 +571,7 @@ export class PlaybackQueue {
         return this.update(
             {
                 currentItemId: next.itemId,
+                waitingUntil: undefined,
                 currentAddedBy: next.addedBy,
                 track: this.catalog.get(next.trackReference)!,
                 positionMs: 0,
@@ -596,15 +619,38 @@ export class PlaybackQueue {
 
         return true;
     }
+    private canComplete(itemId: string): boolean {
+        return (
+            itemId === this.value.currentItemId &&
+            (["playing", "paused"].includes(this.value.state) ||
+                (this.value.state === "transitioning" &&
+                    this.awaitingItem === itemId))
+        );
+    }
+
+    waitForTrack(itemId: string, waitingUntil: number): boolean {
+        if (!this.canComplete(itemId) || this.value.upcoming.length) {
+            return false;
+        }
+
+        this.awaitingItem = undefined;
+        this.lastPause = undefined;
+        this.update(
+            {
+                state: "waiting",
+                waitingUntil,
+                pauseRequested: false,
+                positionMs: Math.floor(this.value.track.durationSeconds * 1000),
+            },
+            false,
+            true,
+        );
+
+        return true;
+    }
+
     complete(itemId: string): boolean {
-        if (
-            itemId !== this.value.currentItemId ||
-            (!["playing", "paused"].includes(this.value.state) &&
-                !(
-                    this.value.state === "transitioning" &&
-                    this.awaitingItem === itemId
-                ))
-        ) {
+        if (!this.canComplete(itemId)) {
             return false;
         }
 
@@ -747,6 +793,7 @@ export class PlaybackQueue {
         this.update(
             {
                 state: "stopping",
+                waitingUntil: undefined,
                 upcoming: clearUpcoming
                     ? Object.freeze([])
                     : this.value.upcoming,
@@ -766,6 +813,7 @@ export class PlaybackQueue {
         this.update(
             {
                 state: !cleanupComplete ? "failed" : state,
+                waitingUntil: undefined,
                 cleanupComplete,
                 pauseRequested: false,
                 error: error

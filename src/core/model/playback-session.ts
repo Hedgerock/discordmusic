@@ -4,10 +4,21 @@ export type SessionState =
     | "playing"
     | "paused"
     | "transitioning"
+    | "waiting"
     | "stopping"
     | "completed"
     | "stopped"
     | "failed";
+export function acceptsQueueItems(state: SessionState): boolean {
+    return [
+        "starting",
+        "transitioning",
+        "playing",
+        "paused",
+        "waiting",
+    ].includes(state);
+}
+
 export interface SessionTrack {
     readonly trackReference: string;
     readonly title: string;
@@ -58,6 +69,7 @@ export interface PlaybackSession {
     readonly tracks: readonly SessionTrack[];
     readonly positionMs: number;
     readonly state: SessionState;
+    readonly waitingUntil?: number | undefined;
     readonly sessionId: string | null;
     readonly voiceChannelId: string | null;
     readonly track: SessionTrack | null;

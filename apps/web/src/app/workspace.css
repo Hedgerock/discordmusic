@@ -33,6 +33,17 @@
     height: clamp(160px, calc(100dvh - 544px), 536px);
     min-height: 0;
 }
+.player-deck:has([data-playback-state="waiting"]) .visualization-stage {
+    opacity: 0.72;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .player-deck .visualization-stage {
+        transition: opacity 320ms ease-out;
+    }
+}
+.playback-status [role="timer"] {
+    font-variant-numeric: tabular-nums;
+}
 .visualization-toolbar {
     height: 36px;
     flex-basis: 36px;

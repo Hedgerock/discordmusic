@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
@@ -68,6 +69,8 @@ type Cached = {
     expires: number;
     result: StartSessionResult | StartPlaylistResult | QueueCommandResult;
 };
+const nextTrackWaitMs = 120_000;
+
 export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     private readonly retained = new Map<string, number>();
     private readonly runtimeId: string;
@@ -126,9 +129,9 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             this.closing ||
             current?.sessionId !== sessionId ||
             current.cleanupComplete !== null ||
-            !["starting", "transitioning", "playing", "paused"].includes(
-                current.state,
-            )
+            (current.waitingUntil !== undefined &&
+                current.waitingUntil <= (this.options.now ?? Date.now)()) ||
+            !acceptsQueueItems(current.state)
         ) {
             throw new Error("Queue retention is unavailable.");
         }
@@ -161,25 +164,33 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
         signal.throwIfAborted();
 
-        if (!this.retained.has(current.sessionId) || current.upcoming.length) {
+        if (current.upcoming.length) {
             return;
         }
 
-        queue.awaitingItems(current.currentItemId);
-        this.publish(current.guildId);
+        if (
+            this.retained.has(current.sessionId) &&
+            queue.awaitingItems(current.currentItemId)
+        ) {
+            this.publish(current.guildId);
+        }
+
         await new Promise<void>((resolve, reject) => {
             let unsubscribe = () => {};
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            let expired = false;
             const check = () => {
                 const value = queue.snapshot();
 
                 if (
                     signal.aborted ||
-                    !this.retained.has(current.sessionId) ||
+                    value.currentItemId !== current.currentItemId ||
                     value.upcoming.length ||
                     value.cleanupComplete !== null ||
                     value.state === "stopping"
                 ) {
                     unsubscribe();
+                    clearTimeout(timer);
                     signal.removeEventListener("abort", check);
 
                     if (signal.aborted) {
@@ -187,6 +198,36 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     } else {
                         resolve();
                     }
+
+                    return;
+                }
+
+                // An accepted import may outlive the deadline, never reset it.
+                if (this.retained.has(current.sessionId)) {
+                    return;
+                }
+
+                if (expired) {
+                    queue.stopping(false);
+                    this.publish(current.guildId);
+                } else if (timer === undefined) {
+                    const deadline =
+                        (this.options.now ?? Date.now)() + nextTrackWaitMs;
+
+                    if (!queue.waitForTrack(current.currentItemId, deadline)) {
+                        unsubscribe();
+                        signal.removeEventListener("abort", check);
+                        resolve();
+
+                        return;
+                    }
+
+                    timer = setTimeout(() => {
+                        expired = true;
+                        check();
+                    }, nextTrackWaitMs);
+                    timer.unref();
+                    this.publish(current.guildId);
                 }
             };
 

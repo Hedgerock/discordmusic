@@ -14,6 +14,7 @@ export type PlaybackState =
     | "playing"
     | "paused"
     | "transitioning"
+    | "waiting"
     | "stopping"
     | "completed"
     | "stopped"
@@ -46,6 +47,7 @@ export interface BrowserPlayback {
     readonly tracks: readonly BrowserTrack[];
     readonly positionMs: number;
     readonly state: PlaybackState;
+    readonly waitingUntil?: number;
     readonly sessionId: string | null;
     readonly voiceChannelId: string | null;
     readonly track: BrowserTrack | null;
@@ -158,6 +160,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
             "playing",
             "paused",
             "transitioning",
+            "waiting",
             "stopping",
             "completed",
             "stopped",
@@ -272,6 +275,29 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         };
     };
     const upcoming = value.upcoming.map(decodeItem);
+    let waitingUntil: number | undefined;
+
+    if (value.state === "waiting") {
+        if (
+            upcoming.length ||
+            value.pauseRequested ||
+            !Number.isSafeInteger(value.waitingUntil) ||
+            !Number.isSafeInteger(value.serverTimeMs) ||
+            Number(value.waitingUntil) <= 0 ||
+            Number(value.serverTimeMs) <= 0
+        ) {
+            throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
+        }
+
+        // Translate the server deadline to the local clock, including after reload.
+        waitingUntil =
+            Date.now() +
+            Math.max(
+                0,
+                Number(value.waitingUntil) - Number(value.serverTimeMs),
+            );
+    }
+
     const history = value.history.map((item: unknown): BrowserHistory => {
         const parsed = decodeItem(item);
 
@@ -340,6 +366,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
         history,
         tracks,
         state: value.state as PlaybackState,
+        ...(waitingUntil !== undefined ? { waitingUntil } : {}),
         sessionId: value.sessionId as string | null,
         voiceChannelId: value.voiceChannelId as string | null,
         track: currentTrack,
@@ -503,7 +530,7 @@ export async function readPlayback(
             throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
         }
 
-        trace?.finish("ok", { ...snapshot, status });
+        trace?.finish("ok", { revision: snapshot.revision, status });
 
         return snapshot;
     } catch (cause: unknown) {
@@ -525,7 +552,6 @@ export async function readPlayback(
                       : "http_error"
                   : "transport_or_body",
             {
-                guildId,
                 status:
                     cause instanceof PlaybackApiFailure ? cause.status : status,
             },
@@ -894,10 +920,6 @@ type Reason =
 interface Fields {
     readonly reason?: Reason | undefined;
     readonly status?: number | undefined;
-    readonly runtimeId?: string | undefined;
-    readonly guildId?: string | undefined;
-    readonly sessionId?: string | null | undefined;
-    readonly currentItemId?: string | null | undefined;
     readonly revision?: number | undefined;
 }
 type Event =
@@ -939,23 +961,6 @@ export function browserTrace(
                     durationMs:
                         Math.round((performance.now() - started) * 10) / 10,
                 };
-
-                for (const key of [
-                    "runtimeId",
-                    "guildId",
-                    "sessionId",
-                    "currentItemId",
-                ] as const) {
-                    const value = fields[key];
-
-                    if (
-                        typeof value === "string" &&
-                        /^[a-f0-9-]{1,64}$/i.test(value)
-                    ) {
-                        record[key === "currentItemId" ? "itemId" : key] =
-                            value;
-                    }
-                }
 
                 for (const key of ["status", "revision"] as const) {
                     const value = fields[key];

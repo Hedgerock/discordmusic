@@ -96,6 +96,66 @@ function setup(repeatFirst = false, mode: "playlist" | "radio" = "playlist") {
 }
 
 describe("server-owned progressive playlist import", () => {
+    it("should_hold_a_waiting_session_during_the_first_access_check_of_an_accepted_import", async () => {
+        //given
+        vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+        const test = setup();
+        const { app, input, jobs, rest } = test;
+        const read = () => app.sessions.read(input.guildId)!;
+
+        app.sessions.start(sessionRequest);
+        await vi.advanceTimersByTimeAsync(0);
+        app.runs[0]!.result.resolve({
+            outcome: "completed",
+            cleanupComplete: true,
+        });
+        await vi.advanceTimersByTimeAsync(119_000);
+        const origin = read();
+        const access = deferred<void>();
+
+        expect(origin.state).toBe("waiting");
+        app.check.mockImplementationOnce(async () => {
+            await access.promise;
+
+            return {
+                status: "available",
+                actorVoiceChannelId: input.voiceChannelId,
+                canView: true,
+                canConnect: true,
+                botCanPlay: true,
+            };
+        });
+
+        //when
+        jobs.start(
+            {
+                ...input,
+                origin,
+                expectedSessionId: origin.sessionId,
+                expectedRevision: origin.revision,
+            },
+            () => {},
+        );
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(read().state).toBe("waiting");
+        access.resolve();
+        rest.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+
+        //then
+        expect(test.report().state).toBe("completed");
+        expect(read()).toMatchObject({
+            sessionId: origin.sessionId,
+            state: "playing",
+        });
+        expect([
+            read().track!.trackReference,
+            ...read().upcoming.map((item) => item.trackReference),
+        ]).toEqual(test.plan.tracks.map((track) => track.trackReference));
+    });
     it("should_keep_repeated_positions_behind_unchecked_earlier_entries", async () => {
         //given
         const test = setup(true);

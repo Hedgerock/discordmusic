@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { PlaylistImports } from "@discordmusic/adapters/session/playlist-imports.js";
 import { PlaylistImportFailure } from "@discordmusic/adapters/session/playlist-import-types.js";
 import { PlaylistImportRoutes } from "@discordmusic/adapters/http/playlist-import-routes.js";
@@ -821,14 +822,7 @@ export class WebPlaybackRoutes {
                                           );
                                       }
 
-                                      if (
-                                          ![
-                                              "starting",
-                                              "transitioning",
-                                              "playing",
-                                              "paused",
-                                          ].includes(snapshot.state)
-                                      ) {
+                                      if (!acceptsQueueItems(snapshot.state)) {
                                           throw new PlaybackFailure(
                                               "PLAYBACK_NOT_READY",
                                               409,

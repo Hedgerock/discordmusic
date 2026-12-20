@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import { ActionIcon } from "@discordmusic/web/app/action-button";
@@ -74,9 +75,7 @@ export default function QueuePanel({
             pendingFocus.current = null;
         }
     };
-    const active = ["starting", "transitioning", "playing", "paused"].includes(
-        snapshot.state,
-    );
+    const active = hasActiveQueue(snapshot);
 
     useEffect(() => {
         if (

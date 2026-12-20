@@ -41,12 +41,14 @@ import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-c
 import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
 import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
+import { QueueSessions } from "@discordmusic/adapters/session/queue-sessions.js";
 import { validateTrack } from "@discordmusic/adapters/audius/audius-source.js";
 import type { QueueSnapshot } from "@discordmusic/core/model/playback-queue.js";
 import { approvedMetadata } from "../support/approved-audius-metadata.js";
 import {
     deferred,
     sessionRequest as request,
+    sessionTrack,
 } from "../support/session-fixture.js";
 import type {
     AnalysisLease,
@@ -108,13 +110,43 @@ function setup(
     tracks?: readonly SessionTrack[],
     sourceCleanup?: (track: SessionTrack) => Promise<void>,
     waitForUpcoming?: (signal: AbortSignal) => Promise<void>,
+    persistent?: {
+        queue: PlaybackQueue;
+        signal: AbortSignal;
+        changed: () => void;
+    },
 ) {
     const controller = new AbortController();
     const trace: string[] = [];
     const snapshots: QueueSnapshot[] = [];
     const client = new EventEmitter() as unknown as Client;
     const permissions = { has: vi.fn(() => true) };
-    const guild = { id: request.guildId, voiceAdapterCreator: vi.fn() };
+    const guild = {
+        id: request.guildId,
+        voiceAdapterCreator: vi.fn(),
+        voiceStates: {
+            cache: new Map([
+                [
+                    "human",
+                    {
+                        id: "human",
+                        channelId: request.voiceChannelId,
+                        member: { user: { bot: false } },
+                    },
+                ],
+            ]),
+        },
+        members: { me: { id: "bot" } },
+        channels: { cache: new Map() },
+    };
+    const text = {
+        id: "fixed-text",
+        guild,
+        type: ChannelType.GuildText,
+        permissionsFor: () => permissions,
+    };
+
+    guild.channels.cache.set(text.id, text);
     const voice = {
         id: request.voiceChannelId,
         guild,
@@ -204,7 +236,9 @@ function setup(
     vi.mocked(prepareSessionChannels).mockResolvedValue({
         voice,
         member,
-        text: {} as Awaited<ReturnType<typeof prepareSessionChannels>>["text"],
+        text: text as unknown as Awaited<
+            ReturnType<typeof prepareSessionChannels>
+        >["text"],
     });
     vi.mocked(transcodeAudio).mockImplementation(
         vi.mocked(transcodeMp3).getMockImplementation()!,
@@ -225,9 +259,13 @@ function setup(
         guilds: [{ guildId: request.guildId, textChannelId: "fixed-text" }],
         ffmpegPath: "approved-ffmpeg.exe",
         verify,
-        signal: controller.signal,
+        signal: persistent?.signal ?? controller.signal,
+        ...(persistent ? { queue: persistent.queue } : {}),
         ...(waitForUpcoming ? { waitForUpcoming } : {}),
-        onSnapshot: (value) => snapshots.push(value),
+        onSnapshot: (value) => {
+            snapshots.push(value);
+            persistent?.changed();
+        },
         ...(analysis ? { analysis } : {}),
         ...(diagnosticLog ? { diagnosticLog } : {}),
         ...(tracks
@@ -304,6 +342,8 @@ function setup(
         snapshots,
         client,
         voice,
+        listeners: guild.voiceStates.cache,
+        textChannels: guild.channels.cache,
         permissions,
         connection,
         player,
@@ -1755,6 +1795,191 @@ describe("one voice connection across queue item lifecycles", () => {
         });
         expect(source.resolve).toHaveBeenCalledOnce();
     });
+});
+
+describe("persistent voice room", () => {
+    async function room() {
+        vi.clearAllMocks();
+        let app!: ReturnType<typeof setup>;
+        const sessions = new QueueSessions({
+            tracks: [sessionTrack],
+            guildIds: [request.guildId],
+            isReady: () => true,
+            createRuntime: (queue, signal, changed, wait) => {
+                app = setup(
+                    2,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    wait,
+                    { queue, signal, changed },
+                );
+
+                return app.adapter;
+            },
+        });
+        const read = () => sessions.read(request.guildId)!;
+
+        onTestFinished(async () => {
+            vi.useRealTimers();
+            await sessions.close();
+        });
+        sessions.start(request);
+        await app.ready(0);
+        vi.useFakeTimers();
+        const leave = () => {
+            const state = app.listeners.get("human")!;
+
+            app.listeners.delete("human");
+            (app.client as unknown as EventEmitter).emit(
+                Events.VoiceStateUpdate,
+                state,
+                { ...state, channelId: null, guild: app.voice.guild },
+            );
+        };
+        const finish = async () => {
+            app.finish(0);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(read().state).toBe("waiting");
+        };
+
+        return { app, sessions, read, leave, finish };
+    }
+
+    it("should_release_the_item_and_reuse_the_connection_on_add_then_close_at_expiry", async () => {
+        //given
+        const { app, sessions, read, finish } = await room();
+        const first = read();
+
+        await finish();
+        expect(app.trace).toContain("message-close-0");
+        expect(app.trace).toContain("process-close-0");
+        expect(app.connection.destroy).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(119_000);
+
+        //when
+        expect(
+            sessions.mutateQueue({
+                ...request,
+                action: "add",
+                requestId: "add",
+                sessionId: first.sessionId!,
+                expectedQueueVersion: read().queueVersion,
+            }).status,
+        ).toBe("applied");
+        await app.ready(1);
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        //then
+        expect(read()).toMatchObject({
+            sessionId: first.sessionId,
+            state: "playing",
+        });
+        expect(app.adapter.diagnostics()).toEqual({
+            connections: 1,
+            players: 1,
+            subscriptions: 1,
+        });
+        app.finish(1);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(read()).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+        });
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+        expect(app.client.eventNames()).toEqual([]);
+    });
+    it("should_ignore_bots_cancel_on_return_and_leave_after_fifteen_empty_seconds", async () => {
+        //given
+        const { app, read, leave } = await room();
+        const human = app.listeners.get("human")!;
+        const gateway = app.client as unknown as EventEmitter;
+
+        app.listeners.set("another-bot", {
+            ...human,
+            id: "another-bot",
+            member: { user: { bot: true } },
+        });
+        leave();
+        await vi.advanceTimersByTimeAsync(14_999);
+        app.listeners.set("human", human);
+        gateway.emit(
+            Events.VoiceStateUpdate,
+            { channelId: null },
+            { ...human, guild: app.voice.guild },
+        );
+        await vi.advanceTimersByTimeAsync(10);
+        expect(read().state).toBe("playing");
+
+        //when
+        leave();
+        await vi.advanceTimersByTimeAsync(14_999);
+        expect(read().state).toBe("playing");
+        await vi.advanceTimersByTimeAsync(1);
+
+        //then
+        expect(read()).toMatchObject({
+            state: "stopped",
+            cleanupComplete: true,
+        });
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+        expect(app.client.eventNames()).toEqual([]);
+    });
+    it.each([0, 110_000])(
+        "should_use_the_earlier_deadline_when_listener_leaves_at_%i_ms",
+        async (elapsed) => {
+            //given
+            const { read, leave, finish } = await room();
+
+            await finish();
+            await vi.advanceTimersByTimeAsync(elapsed);
+
+            //when
+            leave();
+            await vi.advanceTimersByTimeAsync(
+                Math.min(15_000, 120_000 - elapsed) - 1,
+            );
+            expect(read().state).toBe("waiting");
+            await vi.advanceTimersByTimeAsync(1);
+
+            //then
+            expect(read()).toMatchObject({
+                state: elapsed === 0 ? "stopped" : "completed",
+                cleanupComplete: true,
+            });
+        },
+    );
+    it.each(["text", "voice"])(
+        "should_end_wait_immediately_on_%s_loss",
+        async (kind) => {
+            //given
+            const { app, read, finish } = await room();
+
+            await finish();
+
+            //when
+            if (kind === "text") {
+                app.textChannels.clear();
+                (app.client as unknown as EventEmitter).emit(
+                    Events.ChannelDelete,
+                    { id: "fixed-text" },
+                );
+            } else {
+                app.connection.move(VoiceConnectionStatus.Disconnected);
+            }
+
+            await vi.advanceTimersByTimeAsync(0);
+
+            //then
+            expect(read()).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+            });
+            expect(app.connection.destroy).toHaveBeenCalledOnce();
+            expect(app.client.eventNames()).toEqual([]);
+        },
+    );
 });
 
 describe("voice retention while progressive import is pending", () => {

@@ -29,6 +29,7 @@ export const privateMarkers = [
     "web-test-private-discord-token",
     "web-test-private-audius-key",
     "web-test-private-oauth-secret",
+    "web-test-private-youtube-key",
 ];
 
 export function isolatedEnvironment(origin: string): NodeJS.ProcessEnv {
@@ -52,6 +53,7 @@ export function isolatedEnvironment(origin: string): NodeJS.ProcessEnv {
         DISCORD_TOKEN: privateMarkers[0],
         AUDIUS_API_KEY: privateMarkers[1],
         DISCORD_CLIENT_SECRET: privateMarkers[2],
+        YOUTUBE_API_KEY: privateMarkers[3],
     };
 }
 

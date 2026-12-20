@@ -133,7 +133,11 @@ export function queueRuntimeFromRunner(
                         queue.playing(current);
                     }
 
-                    if (!queue.snapshot().upcoming.length && waitForUpcoming) {
+                    if (
+                        outcome.cleanupComplete &&
+                        !queue.snapshot().upcoming.length &&
+                        waitForUpcoming
+                    ) {
                         try {
                             await waitForUpcoming(signal);
                         } catch (cause: unknown) {

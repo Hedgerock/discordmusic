@@ -56,6 +56,36 @@ const response = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
 
 describe("browser playback contract and ordering", () => {
+    it("should_translate_a_waiting_deadline_from_server_time_and_reject_missing_clocks", () => {
+        //given
+        const waiting = {
+            ...playing,
+            state: "waiting",
+            positionMs: 190_000,
+            waitingUntil: 160_000,
+            serverTimeMs: 100_000,
+        };
+        const now = vi.spyOn(Date, "now").mockReturnValue(500_000);
+
+        try {
+            //when
+            const parsed = parsePlayback(waiting);
+
+            //then
+            expect(parsed.waitingUntil).toBe(560_000);
+            expect(() =>
+                parsePlayback({ ...waiting, waitingUntil: undefined }),
+            ).toThrow();
+            expect(() =>
+                parsePlayback({ ...waiting, serverTimeMs: undefined }),
+            ).toThrow();
+            expect(() =>
+                parsePlayback({ ...waiting, pauseRequested: true }),
+            ).toThrow();
+        } finally {
+            now.mockRestore();
+        }
+    });
     it("should_send_one_batch_and_verify_receipt_when_selected_items_are_added", async () => {
         //given
         const ids = [

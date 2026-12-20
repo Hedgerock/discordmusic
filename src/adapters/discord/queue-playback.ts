@@ -36,6 +36,10 @@ import { MusicPlayback } from "@discordmusic/adapters/discord/music-playback.js"
 import { MusicVoiceSession } from "@discordmusic/adapters/discord/music-voice-session.js";
 import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
 import { watchMusicVoiceAccess } from "@discordmusic/adapters/discord/music-voice-access.js";
+import {
+    watchQueueListeners,
+    watchWaitingText,
+} from "@discordmusic/adapters/discord/queue-room.js";
 import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-channels.js";
 import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
 import {
@@ -326,6 +330,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
 
         this.rootCancellation = controller;
         let unwatch = () => {};
+        let stopWatchingListeners = () => {};
         let playback: MusicPlayback | undefined;
         let playingItemId = queue.snapshot().currentItemId;
         let failure: { cause: unknown } | undefined;
@@ -413,6 +418,14 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                             channels.voice.guild.voiceAdapterCreator,
                         signal: controller.signal,
                     });
+
+                    if (this.options.waitForUpcoming) {
+                        stopWatchingListeners = watchQueueListeners(
+                            this.client,
+                            channels.voice,
+                            () => controller.abort(new SessionStop()),
+                        );
+                    }
                 }
 
                 controller.signal.throwIfAborted();
@@ -505,11 +518,38 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                         trackReference: track.trackReference,
                     });
 
-                    if (deferredCompletion) {
-                        await this.options.waitForUpcoming!(controller.signal);
+                    if (
+                        deferredCompletion &&
+                        queue.snapshot().currentItemId === itemId
+                    ) {
+                        this.active = undefined;
+                        this.activeItemId = undefined;
+                        clearTimeout(this.pauseTimer);
+                        this.pauseTimer = undefined;
+                        const stopWatchingText = watchWaitingText(
+                            this.client,
+                            channels.text,
+                            () =>
+                                controller.abort(
+                                    new MusicPilotFailure(
+                                        "text channel permissions revoked",
+                                    ),
+                                ),
+                        );
+
+                        try {
+                            await this.options.waitForUpcoming!(
+                                this.voice.signal,
+                            );
+                            this.voice.signal.throwIfAborted();
+                        } finally {
+                            stopWatchingText();
+                        }
+
                         controller.signal.throwIfAborted();
 
                         if (
+                            queue.snapshot().state !== "stopping" &&
                             !queue.complete(itemId) &&
                             queue.snapshot().currentItemId === itemId
                         ) {
@@ -596,6 +636,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             controller.signal.removeEventListener("abort", aborted);
             complete = (this.voice?.close() ?? true) && complete;
             unwatch();
+            stopWatchingListeners();
             controller.abort();
             unlink();
         }

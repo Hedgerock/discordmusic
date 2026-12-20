@@ -4,7 +4,7 @@ import type { BrowserPlayback } from "@discordmusic/web/lib/playback.js";
 export const hasActiveQueue = (playback: BrowserPlayback | null): boolean =>
     Boolean(
         playback?.sessionId &&
-        ["starting", "transitioning", "playing", "paused"].includes(
+        ["starting", "transitioning", "playing", "paused", "waiting"].includes(
             playback.state,
         ),
     );

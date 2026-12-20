@@ -35,7 +35,7 @@ export default function QueueHistory({
     const played = [...(snapshot?.history ?? [])].reverse();
 
     if (
-        snapshot?.state === "completed" &&
+        (snapshot?.state === "completed" || snapshot?.state === "waiting") &&
         snapshot.currentItemId &&
         snapshot.track
     ) {

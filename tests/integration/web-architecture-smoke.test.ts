@@ -1,11 +1,12 @@
 import type { ChildProcess } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 
-import type { Browser, BrowserContext } from "playwright";
+import type { Browser, BrowserContext, ConsoleMessage } from "playwright";
 import {
     afterAll,
     beforeAll,
@@ -1465,6 +1466,39 @@ describe("production web page through the actual HTTP adapter", () => {
             .waitFor();
         expect(await rows.count()).toBe(0);
     }, 25_000);
+    it("should_keep_playback_and_login_details_out_of_the_console_when_diagnostics_are_off", async () => {
+        //given
+        const messages: string[] = [];
+        const capture = (message: ConsoleMessage) => {
+            messages.push(message.text());
+        };
+
+        context.on("console", capture);
+        onTestFinished(() => {
+            context.off("console", capture);
+        });
+        //when
+        const page = await openQueue();
+
+        onTestFinished(() => page.close());
+        const output = messages.join("\n");
+        const cookies = await context.cookies(origin);
+
+        //then
+        expect(output).not.toMatch(
+            /music-diagnostic|dm_session|csrf|oauth-private|Test listener/i,
+        );
+
+        for (const marker of [
+            ...privateMarkers,
+            ...cookies.map((cookie) => cookie.value),
+            sessionRequest.actorId,
+            sessionRequest.guildId,
+            sessionTrack.title,
+        ]) {
+            expect(output).not.toContain(marker);
+        }
+    }, 25000);
     it("should_correlate_browser_snapshot_and_sse_through_next_proxy_when_diagnostics_are_enabled", async () => {
         //given
         const records: Record<string, unknown>[] = [];
@@ -1520,6 +1554,15 @@ describe("production web page through the actual HTTP adapter", () => {
 
         expect(snapshot.requestId).toBeTypeOf("string");
         expect(opened.requestId).toBeTypeOf("string");
+
+        for (const record of records) {
+            expect(Object.keys(record)).not.toContainEqual(
+                expect.stringMatching(
+                    /^(runtimeId|guildId|sessionId|itemId|currentItemId)$/,
+                ),
+            );
+        }
+
         expect(backendRecords).toEqual(
             expect.arrayContaining([
                 expect.objectContaining({
@@ -5834,6 +5877,19 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(frontendOutput()).not.toContain(
                 "private-callback-on-failed-proxy",
             );
+
+            for (const path of [
+                "/api/session?note=private-query-marker",
+                "/auth/discord?code=private-query-marker",
+                `/api/guilds/${sessionRequest.guildId}/playback/events?diagnostic=private-query-marker`,
+            ]) {
+                const response = await fetch(origin + path);
+
+                expect(response.status).toBe(400);
+                expect(response.headers.get("cache-control")).toBe("no-store");
+            }
+
+            expect(frontendOutput()).not.toContain("private-query-marker");
         } finally {
             await new Promise<void>((resolve) =>
                 backend.listen(backendPort, "127.0.0.1", resolve),
@@ -5848,6 +5904,32 @@ describe("production web page through the actual HTTP adapter", () => {
         await page.close();
     });
 
+    it("should_report_only_the_setting_name_when_the_backend_origin_is_malformed", () => {
+        //given
+        const env = isolatedEnvironment(
+            "http://user:private-origin-marker@invalid host",
+        );
+
+        //when
+        const result = spawnSync(
+            process.execPath,
+            [
+                "--input-type=module",
+                "-e",
+                "await import('./apps/web/next.config.mjs')",
+            ],
+            { env, encoding: "utf8", windowsHide: true },
+        );
+
+        //then
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(
+            "WEB_API_ORIGIN must be a loopback HTTP origin.",
+        );
+        expect(result.stdout + result.stderr).not.toContain(
+            "private-origin-marker",
+        );
+    });
     it("should_keep_private_values_out_when_browser_assets_are_built", async () => {
         //given
         expect(fixture).toBeDefined();
@@ -5861,6 +5943,7 @@ describe("production web page through the actual HTTP adapter", () => {
         for (const marker of privateMarkers) {
             expect(script).not.toContain(marker);
             expect(html).not.toContain(marker);
+            expect(frontendOutput()).not.toContain(marker);
         }
 
         expect(externalRequests).toEqual([]);
@@ -6352,6 +6435,45 @@ describe("production web page through the actual HTTP adapter", () => {
             ).toBe(0);
             await page.keyboard.press("Escape");
             await page.mouse.up();
+        }, 25000);
+        it("should_show_the_server_deadline_and_replay_the_last_item_without_a_new_session", async () => {
+            //given
+            const page = await openVisual({});
+            const read = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!;
+            const initial = read();
+
+            //when
+            auth!.playback.runs[0]!.result.resolve({
+                outcome: "completed",
+                cleanupComplete: true,
+            });
+            await page.locator('[data-playback-state="waiting"]').waitFor();
+            const clock = page.getByRole("timer");
+
+            //then
+            expect(await clock.innerText()).toMatch(/^(2:00|1:5\d)$/);
+            expect(
+                await page
+                    .getByRole("button", { name: "Сыграть снова", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+            expect(
+                await page
+                    .getByRole("button", { name: "Остановить", exact: true })
+                    .isEnabled(),
+            ).toBe(true);
+            await page
+                .getByRole("button", { name: "История и отчёт добавления" })
+                .click();
+            await page.getByRole("button", { name: /^Сыграть снова:/ }).click();
+            await page.locator('[data-playback-state="playing"]').waitFor();
+            expect(await clock.count()).toBe(0);
+            expect(read().sessionId).toBe(initial.sessionId);
+            expect(read().currentItemId).not.toBe(initial.currentItemId);
+            expect(read().history).toMatchObject([
+                { itemId: initial.currentItemId, outcome: "completed" },
+            ]);
         }, 25000);
         it("should_keep_the_deck_and_history_geometry_stable_and_replay_completed_tracks", async () => {
             //given
