@@ -22,9 +22,10 @@ Two Discord accounts passed the [shared-room checks][shared-room] in Chrome and
 Edge. After a [backend restart][restart], sign in again in the open tab, select
 the room, and start playback explicitly. The queue starts empty.
 
-The next checks cover larger text and narrow windows, followed by the full
-browser/version matrix and limited deployment. Preparation delay is tracked
-separately.
+The [beta checklist][beta] includes a two-minute wait after the queue ends,
+automatic voice channel selection, and per-server text channel setup. Compact
+link display and channel list scrolling are planned before the final Chrome and
+Edge checks. Preparation delay is tracked separately.
 
 - **Capability:** Discord OAuth and server/channel selection **State:**
   Implemented; live verification recorded
@@ -215,6 +216,7 @@ separately. Spotify remains planned.
 [navigation]: ../../README.md
 [youtube-music]: ../roadmap/youtube-music.md
 [shared-room]: ../testing/shared-room-testing.md
+[beta]: ../roadmap/first-release.md#до-запуска-беты
 [restart]:
   ../testing/persistent-runtime-testing.md#перезапуск-во-время-воспроизведения
 [imports]: ../contracts/progressive-playlist-import.md

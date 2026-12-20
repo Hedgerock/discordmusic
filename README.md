@@ -105,9 +105,13 @@ start a track. [Recovery checks][restart-testing]
 
 <a id="first-release-target"></a>
 
-1. Verify readability at larger text sizes and in narrow windows.
-2. Complete Chrome and Edge release acceptance.
-3. Deploy the first limited beta.
+1. Keep the bot in the voice channel for two minutes after the queue ends.
+2. Detect the listener's voice channel and follow room changes in the panel.
+3. Recognize new Discord servers and save a text channel for each server without
+   requiring anyone to copy IDs.
+4. Make long links and channel lists easier to read in narrow windows and at
+   larger text sizes.
+5. Complete Chrome and Edge release checks and deploy the limited beta.
 
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
 mini-player have separate roadmap items. Preparation latency and code
