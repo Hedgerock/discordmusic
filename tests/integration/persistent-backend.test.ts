@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { Client, Events } from "discord.js";
-import type { Guild } from "discord.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChannelType, Client, Events } from "discord.js";
+import type { Guild, TextChannel } from "discord.js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { queueRuntimeFromRunner } from "../support/queue-runtime.js";
 import type { QueueRuntimeFactory } from "@discordmusic/adapters/session/queue-sessions.js";
 import { startMusicBackend } from "@discordmusic/app/start-music-backend.js";
+import { readPersistentConfig } from "@discordmusic/app/persistent-config.js";
 import type { MusicBackend } from "@discordmusic/app/start-music-backend.js";
 import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
@@ -98,6 +102,37 @@ function setup() {
 }
 const opened: MusicBackend[] = [];
 
+function storedSettings() {
+    const directory = mkdtempSync(join(tmpdir(), "music-backend-"));
+    const file = join(directory, "guild-settings.sqlite");
+
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+
+    return (text = "", extra = "") =>
+        readPersistentConfig(
+            {
+                DISCORD_TOKEN: config.token,
+                DISCORD_GUILD_ID: request.guildId,
+                DISCORD_TEXT_CHANNEL_ID: text,
+                DISCORD_ADDITIONAL_GUILDS: extra,
+                SERVER_PORT: "0",
+            },
+            file,
+        );
+}
+
+function textChannel(guildId: string, id: string, allowed = true) {
+    return {
+        id,
+        type: ChannelType.GuildText,
+        guild: {
+            id: guildId,
+            members: { fetchMe: vi.fn().mockResolvedValue({}) },
+        },
+        permissionsFor: () => ({ has: () => allowed }),
+    } as unknown as TextChannel;
+}
+
 async function open(context: ReturnType<typeof setup>, signal?: AbortSignal) {
     const backend = await startMusicBackend(config, {
         ...context.dependencies,
@@ -115,6 +150,131 @@ describe("persistent Discord client and session assembly", () => {
         }
 
         vi.useRealTimers();
+    });
+    it("should_reopen_both_guilds_without_replaying_anything_after_a_channel_change", async () => {
+        //given
+        const load = storedSettings();
+        const first = load("111", "222:333");
+        const initial = setup();
+
+        vi.spyOn(initial.client.channels, "fetch").mockImplementation(
+            async (id) =>
+                textChannel(id === "111" ? request.guildId : "222", id),
+        );
+        const backend = await startMusicBackend(first.config, {
+            ...initial.dependencies,
+            settings: first.settings,
+        });
+
+        opened.push(backend);
+        expect((await backend.commands.start.execute(request)).status).toBe(
+            "accepted",
+        );
+        await vi.waitFor(() => expect(initial.run).toHaveBeenCalledOnce());
+        expect(await backend.close()).toBe(true);
+
+        //when
+        const update = load("444", "222");
+        const next = setup();
+        const fetch = vi
+            .spyOn(next.client.channels, "fetch")
+            .mockResolvedValue(textChannel(request.guildId, "444"));
+        const updated = await startMusicBackend(update.config, {
+            ...next.dependencies,
+            settings: update.settings,
+        });
+
+        opened.push(updated);
+        expect(fetch).toHaveBeenCalledExactlyOnceWith("444", { force: true });
+        expect(await updated.close()).toBe(true);
+        const saved = load("", "222");
+        const final = setup();
+        const unchanged = vi.spyOn(final.client.channels, "fetch");
+        const restored = await startMusicBackend(saved.config, {
+            ...final.dependencies,
+            settings: saved.settings,
+        });
+
+        opened.push(restored);
+
+        //then
+        expect(unchanged).not.toHaveBeenCalled();
+        expect(saved.config.guilds).toEqual([
+            { guildId: request.guildId, textChannelId: "444" },
+            { guildId: "222", textChannelId: "333" },
+        ]);
+
+        for (const { guildId } of saved.config.guilds) {
+            expect(restored.readSnapshot(guildId)).toMatchObject({
+                state: "idle",
+                sessionId: null,
+                upcoming: [],
+                history: [],
+            });
+        }
+
+        expect(final.run).not.toHaveBeenCalled();
+    });
+    it.each([
+        "other guild",
+        "other channel",
+        "no send permission",
+        "unavailable",
+    ])(
+        "should_keep_the_previous_channel_when_verification_fails_due_to_%s",
+        async (reason) => {
+            //given
+            const load = storedSettings();
+
+            load("111").settings.commit();
+            const update = load("444");
+            const context = setup();
+
+            vi.spyOn(context.client.channels, "fetch").mockResolvedValue(
+                reason === "unavailable"
+                    ? null
+                    : textChannel(
+                          reason === "other guild" ? "222" : request.guildId,
+                          reason === "other channel" ? "555" : "444",
+                          reason !== "no send permission",
+                      ),
+            );
+
+            //when
+            await expect(
+                startMusicBackend(update.config, {
+                    ...context.dependencies,
+                    settings: update.settings,
+                }),
+            ).rejects.toThrow("guild text channel verification");
+
+            //then
+            expect(context.client.destroy).toHaveBeenCalledOnce();
+            expect(load().config.guilds[0]?.textChannelId).toBe("111");
+        },
+    );
+    it("should_close_the_backend_when_a_concurrent_write_prevents_saving", async () => {
+        //given
+        const load = storedSettings();
+        const update = load("444");
+        const context = setup();
+
+        vi.spyOn(context.client.channels, "fetch").mockResolvedValue(
+            textChannel(request.guildId, "444"),
+        );
+        load("111").settings.commit();
+
+        //when
+        await expect(
+            startMusicBackend(update.config, {
+                ...context.dependencies,
+                settings: update.settings,
+            }),
+        ).rejects.toThrow("guild settings save");
+
+        //then
+        expect(context.client.destroy).toHaveBeenCalledOnce();
+        expect(load().config.guilds[0]?.textChannelId).toBe("111");
     });
     it("should_link_http_access_and_new_session_when_diagnostics_are_enabled", async () => {
         //given

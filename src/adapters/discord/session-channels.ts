@@ -1,5 +1,10 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
-import type { Client } from "discord.js";
+import type {
+    Client,
+    GuildMember,
+    TextChannel,
+    VoiceChannel,
+} from "discord.js";
 
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
 
@@ -7,14 +12,66 @@ export interface GuildPlaybackConfig {
     readonly guildId: string;
     readonly textChannelId: string;
 }
-export async function prepareSessionChannels(
+async function fetchTextChannel(
     client: Client,
     guild: GuildPlaybackConfig,
-    voiceChannelId: string,
     signal: AbortSignal,
 ) {
     signal.throwIfAborted();
-    const voice = await client.channels.fetch(voiceChannelId, { force: true });
+    const text = await client.channels.fetch(guild.textChannelId, {
+        force: true,
+    });
+
+    signal.throwIfAborted();
+
+    if (
+        !text ||
+        text.id !== guild.textChannelId ||
+        text.type !== ChannelType.GuildText ||
+        text.guild.id !== guild.guildId
+    ) {
+        throw new MusicPilotFailure("text channel validation");
+    }
+
+    return text;
+}
+
+function checkTextPermissions(text: TextChannel, member: GuildMember) {
+    if (
+        !text
+            .permissionsFor(member)
+            ?.has([
+                PermissionFlagsBits.ViewChannel,
+                PermissionFlagsBits.SendMessages,
+            ])
+    ) {
+        throw new MusicPilotFailure("text channel permissions");
+    }
+}
+
+export async function verifyTextChannel(
+    client: Client,
+    guild: GuildPlaybackConfig,
+    signal: AbortSignal,
+) {
+    const text = await fetchTextChannel(client, guild, signal);
+    const member = await text.guild.members.fetchMe({ force: true });
+
+    signal.throwIfAborted();
+    checkTextPermissions(text, member);
+}
+
+export async function prepareSessionChannels(
+    client: Client,
+    guild: GuildPlaybackConfig,
+    channel: string | VoiceChannel,
+    signal: AbortSignal,
+) {
+    signal.throwIfAborted();
+    const voice =
+        typeof channel === "string"
+            ? await client.channels.fetch(channel, { force: true })
+            : channel;
 
     signal.throwIfAborted();
 
@@ -26,20 +83,7 @@ export async function prepareSessionChannels(
         throw new MusicPilotFailure("voice channel validation");
     }
 
-    const text = await client.channels.fetch(guild.textChannelId, {
-        force: true,
-    });
-
-    signal.throwIfAborted();
-
-    if (
-        !text ||
-        text.type !== ChannelType.GuildText ||
-        text.guild.id !== guild.guildId
-    ) {
-        throw new MusicPilotFailure("text channel validation");
-    }
-
+    const text = await fetchTextChannel(client, guild, signal);
     const member = await voice.guild.members.fetchMe({ force: true });
 
     signal.throwIfAborted();
@@ -56,16 +100,7 @@ export async function prepareSessionChannels(
         throw new MusicPilotFailure("voice channel permissions");
     }
 
-    if (
-        !text
-            .permissionsFor(member)
-            ?.has([
-                PermissionFlagsBits.ViewChannel,
-                PermissionFlagsBits.SendMessages,
-            ])
-    ) {
-        throw new MusicPilotFailure("text channel permissions");
-    }
+    checkTextPermissions(text, member);
 
     return { voice, text, member };
 }

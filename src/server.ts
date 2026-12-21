@@ -1,5 +1,5 @@
 import { BackendFailure } from "@discordmusic/app/backend-failure.js";
-import { readBackendConfig } from "@discordmusic/app/backend-config.js";
+import { readPersistentConfig } from "@discordmusic/app/persistent-config.js";
 
 const shutdown = new AbortController();
 let deadline: NodeJS.Timeout | undefined;
@@ -18,10 +18,11 @@ process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
 try {
-    const config = readBackendConfig(process.env);
+    const { config, settings } = readPersistentConfig(process.env);
     const { startMusicBackend } =
         await import("@discordmusic/app/start-music-backend.js");
     const backend = await startMusicBackend(config, {
+        settings,
         signal: shutdown.signal,
     });
 

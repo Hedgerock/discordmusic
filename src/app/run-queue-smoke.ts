@@ -135,7 +135,12 @@ export async function runQueueSmoke(
         const useCase = new RequestQueuePlayback(
             new DiscordPlaybackAccess(
                 client,
-                config.backend.guilds,
+                new Map(
+                    config.backend.guilds.map((guild) => [
+                        guild.guildId,
+                        guild,
+                    ]),
+                ),
                 () => client.isReady(),
                 controller.signal,
             ),

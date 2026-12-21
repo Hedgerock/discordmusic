@@ -5,12 +5,18 @@
 ## Run the persistent backend
 
 Populate the existing local `.env` with `DISCORD_TOKEN`, `DISCORD_GUILD_ID`, and
-`DISCORD_TEXT_CHANNEL_ID`. `SERVER_PORT` defaults to `3001`; the backend binds
-to `127.0.0.1`. Stop `http:smoke` before starting this service on the same port.
+`DISCORD_TEXT_CHANNEL_ID` for the first start. `SERVER_PORT` defaults to `3001`.
+The backend binds to `127.0.0.1`. Stop `http:smoke` before using the same port.
 
 ```powershell
 npm.cmd run server:start
 ```
+
+After a successful start, the backend stores the verified text channel in
+`data/guild-settings.sqlite`. Keep the guild ID set. Leave the text channel
+empty to reuse the saved value or set a new one and restart to change it. Smoke
+commands still require an explicit channel. See the [multi-server
+example][settings] for `DISCORD_ADDITIONAL_GUILDS`.
 
 `/api/health` returns `200` while the Discord runtime is ready and `503` while
 unavailable. The page displays this readiness and provides playback controls
@@ -175,3 +181,4 @@ provide general search or a queue.
 [doc-14]: ../testing/audius-source-pilot-testing.md
 [doc-15]: ../testing/results/2026-12-02-audius-source-preflight.md
 [navigation]: ../../README.md
+[settings]: ../development/sources-and-runtime.md#настройки-серверов

@@ -11,6 +11,14 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The backend saves verified text channels per Discord server in local SQLite.
+  Existing environment settings remain valid. Queue, history and login sessions
+  still expire on restart.
+
+- Concurrent directory reads for one server share a pending channel request.
+  Each listener keeps independent access checks. Playback admission reuses the
+  voice channel fetched for that command.
+
 - Open players follow the signed-in listener across Discord voice channels.
   Leaving the active room disables playback and queue controls. Returning
   restores them after a fresh access check. Other listeners keep their music.

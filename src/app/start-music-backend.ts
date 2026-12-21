@@ -19,6 +19,7 @@ import { verifyFfmpeg } from "@discordmusic/adapters/audio/ffmpeg-opus.js";
 import { AudioAnalysis } from "@discordmusic/adapters/audio/audio-analysis.js";
 import type { AnalysisPool } from "@discordmusic/adapters/audio/audio-analysis.js";
 import { DiscordPlaybackAccess } from "@discordmusic/adapters/discord/playback-access.js";
+import { verifyTextChannel } from "@discordmusic/adapters/discord/session-channels.js";
 import { sessionTrack } from "@discordmusic/adapters/discord/session-runner.js";
 import { bounded } from "@discordmusic/adapters/music/pilot-control.js";
 import { SessionUnavailable } from "@discordmusic/adapters/session/playback-sessions.js";
@@ -32,7 +33,10 @@ import type { QueueCommandsPort } from "@discordmusic/core/port/queue-commands-p
 import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access-port.js";
 import type { PlaybackSessionsPort } from "@discordmusic/core/port/playback-sessions-port.js";
 import { DiscordOAuth } from "@discordmusic/adapters/auth/discord-oauth.js";
-import { DiscordWebDirectory } from "@discordmusic/adapters/discord/web-directory.js";
+import {
+    DiscordWebDirectory,
+    GuildChannelReads,
+} from "@discordmusic/adapters/discord/web-directory.js";
 import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import type { WebAuthOptions } from "@discordmusic/adapters/http/web-auth-handler.js";
@@ -44,11 +48,13 @@ import {
 } from "@discordmusic/core/use-case/control-playback.js";
 import { BackendFailure } from "@discordmusic/app/backend-failure.js";
 import type { BackendConfig } from "@discordmusic/app/backend-config.js";
+import type { PendingGuildSettings } from "@discordmusic/app/persistent-config.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createVoiceSmokeClient } from "@discordmusic/app/run-voice-smoke.js";
 import { readPlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 
 export interface BackendDependencies {
+    readonly settings?: PendingGuildSettings;
     readonly signal?: AbortSignal;
     readonly youtube?: {
         readonly extractor: YoutubeExtractor;
@@ -186,8 +192,12 @@ export async function startMusicBackend(
         return ready;
     };
     const analysis = dependencies.analysis ?? new AudioAnalysis();
+    const guilds = new Map(
+        config.guilds.map((guild) => [guild.guildId, guild]),
+    );
+    const configuredGuildIds = [...guilds.keys()];
     const sessions = new QueueSessions({
-        guildIds: config.guilds.map((guild) => guild.guildId),
+        guildIds: configuredGuildIds,
         tracks: [sessionTrack],
         isReady,
         createRuntime:
@@ -221,7 +231,7 @@ export async function startMusicBackend(
         const combined = AbortSignal.any([lifecycle.signal, signal]);
         const access =
             dependencies.createAccess?.(client, isReady, combined) ??
-            new DiscordPlaybackAccess(client, config.guilds, isReady, combined);
+            new DiscordPlaybackAccess(client, guilds, isReady, combined);
         const observedAccess: PlaybackAccessPort = trace
             ? {
                   check: (...args) =>
@@ -302,7 +312,7 @@ export async function startMusicBackend(
         };
     };
     const commands = createCommands(lifecycle.signal);
-    const configuredGuildIds = config.guilds.map((guild) => guild.guildId);
+    const channelReads = new GuildChannelReads();
     const webAuth = new WebAuthRoutes(
         config.auth
             ? {
@@ -316,7 +326,12 @@ export async function startMusicBackend(
                   directory:
                       dependencies.webAuth?.directory ??
                       ((signal) =>
-                          new DiscordWebDirectory(client, isReady, signal)),
+                          new DiscordWebDirectory(
+                              client,
+                              isReady,
+                              signal,
+                              channelReads,
+                          )),
                   ...(dependencies.webAuth?.store
                       ? { store: dependencies.webAuth.store }
                       : {}),
@@ -409,6 +424,7 @@ export async function startMusicBackend(
         shardId?: number,
     ) => {
         gatewayReady = false;
+        channelReads.clear();
 
         if (
             shardId !== undefined &&
@@ -476,6 +492,7 @@ export async function startMusicBackend(
             diagnostics?.scope().emit("backend.stopping");
             closing = true;
             gatewayReady = false;
+            channelReads.clear();
             const webClosed = webAuth.close();
 
             lifecycle.abort();
@@ -561,6 +578,21 @@ export async function startMusicBackend(
             phase,
             lifecycle.signal,
         );
+        const pending = dependencies.settings;
+
+        if (pending?.changes.length) {
+            phase = "guild text channel verification";
+
+            for (const guild of pending.changes) {
+                await bounded(
+                    verifyTextChannel(client, guild, lifecycle.signal),
+                    10_000,
+                    phase,
+                    lifecycle.signal,
+                );
+            }
+        }
+
         phase = "HTTP startup";
         await bounded(
             new Promise<void>((resolve, reject) => {
@@ -586,6 +618,12 @@ export async function startMusicBackend(
             lifecycle.signal,
         );
         lifecycle.signal.throwIfAborted();
+
+        if (pending?.changes.length) {
+            phase = "guild settings save";
+            pending.commit();
+        }
+
         started = true;
         diagnostics?.scope().emit("backend.ready");
 

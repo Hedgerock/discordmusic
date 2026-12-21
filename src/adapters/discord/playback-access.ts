@@ -14,7 +14,7 @@ import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session
 export class DiscordPlaybackAccess implements PlaybackAccessPort {
     constructor(
         private readonly client: Client,
-        private readonly guilds: readonly GuildPlaybackConfig[],
+        private readonly guilds: ReadonlyMap<string, GuildPlaybackConfig>,
         private readonly isReady: () => boolean,
         private readonly signal: AbortSignal,
     ) {}
@@ -28,9 +28,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        const configured = this.guilds.find(
-            (guild) => guild.guildId === guildId,
-        );
+        const configured = this.guilds.get(guildId);
         const guild = this.client.guilds.cache.get(guildId);
 
         if (!configured || !guild || !guild.available) {
@@ -64,6 +62,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
                 if (
                     voiceChannelId !== null &&
                     (!voice ||
+                        voice.id !== voiceChannelId ||
                         voice.type !== ChannelType.GuildVoice ||
                         voice.guild.id !== guildId)
                 ) {
@@ -90,17 +89,12 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
                     : false;
                 let botCanPlay = true;
 
-                if (
-                    action === "start" &&
-                    voiceChannelId !== null &&
-                    canView &&
-                    canConnect
-                ) {
+                if (action === "start" && voice && canView && canConnect) {
                     try {
                         await prepareSessionChannels(
                             this.client,
                             configured,
-                            voiceChannelId,
+                            voice,
                             this.signal,
                         );
                     } catch (cause: unknown) {

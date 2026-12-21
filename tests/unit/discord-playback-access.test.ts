@@ -44,6 +44,7 @@ function setup() {
             value === member ? actorPermissions : botPermissions,
     };
     const text = {
+        id: "345678901234567890",
         type: ChannelType.GuildText,
         guild,
         permissionsFor: () => botPermissions,
@@ -58,7 +59,15 @@ function setup() {
     const cancellation = new AbortController();
     const access = new DiscordPlaybackAccess(
         client,
-        [{ guildId: request.guildId, textChannelId: "345678901234567890" }],
+        new Map([
+            [
+                request.guildId,
+                {
+                    guildId: request.guildId,
+                    textChannelId: "345678901234567890",
+                },
+            ],
+        ]),
         ready,
         cancellation.signal,
     );
@@ -85,6 +94,32 @@ function setup() {
 }
 describe("fresh Discord playback access", () => {
     afterEach(() => vi.useRealTimers());
+    it("should_reuse_the_voice_read_only_within_one_start_check", async () => {
+        //given
+        const context = setup();
+        const fetch = vi.mocked(context.client.channels.fetch);
+
+        //when
+        const first = await context.check();
+
+        context.botPermissions.has.mockReturnValue(false);
+        const second = await context.check();
+
+        //then
+        expect(first).toMatchObject({ status: "available", botCanPlay: true });
+        expect(second).toMatchObject({
+            status: "available",
+            botCanPlay: false,
+        });
+        expect(fetch.mock.calls.map(([id]) => id)).toEqual([
+            request.voiceChannelId,
+            "345678901234567890",
+            request.voiceChannelId,
+            "345678901234567890",
+        ]);
+        expect(context.guild.members.fetchMe).toHaveBeenCalledTimes(2);
+        await context.client.destroy();
+    });
     it("should_return_verified_server_nickname_when_member_is_fetched_for_control", async () => {
         //given
         const context = setup();

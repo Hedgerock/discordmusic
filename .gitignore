@@ -19,6 +19,9 @@ node_modules/
 /logs/
 *.log
 
+# Local Discord settings and SQLite journals
+/data/guild-settings.sqlite*
+
 # Local IntelliJ IDEA project files
 /.idea/
 *.iml

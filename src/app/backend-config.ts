@@ -21,17 +21,24 @@ export interface BackendConfig {
 export function readBackendConfig(
     environment: NodeJS.ProcessEnv,
 ): BackendConfig {
+    const options = readBackendOptions(environment);
+    const guildId = readId(environment.DISCORD_GUILD_ID, "DISCORD_GUILD_ID");
+    const textChannelId = readId(
+        environment.DISCORD_TEXT_CHANNEL_ID,
+        "DISCORD_TEXT_CHANNEL_ID",
+    );
+
+    return { ...options, guilds: [{ guildId, textChannelId }] };
+}
+export function readBackendOptions(
+    environment: NodeJS.ProcessEnv,
+): Omit<BackendConfig, "guilds"> {
     const token = environment.DISCORD_TOKEN?.trim();
 
     if (!token) {
         throw new BackendFailure("configuration: DISCORD_TOKEN is required");
     }
 
-    const guildId = readId(environment.DISCORD_GUILD_ID, "DISCORD_GUILD_ID");
-    const textChannelId = readId(
-        environment.DISCORD_TEXT_CHANNEL_ID,
-        "DISCORD_TEXT_CHANNEL_ID",
-    );
     const ffmpegPath =
         environment.FFMPEG_PATH?.trim() ||
         fileURLToPath(
@@ -74,7 +81,6 @@ export function readBackendConfig(
 
     return {
         token,
-        guilds: [{ guildId, textChannelId }],
         ffmpegPath,
         port: Number(portText),
         ...(apiKey ? { apiKey } : {}),

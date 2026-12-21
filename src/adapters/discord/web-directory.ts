@@ -1,6 +1,7 @@
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import type {
     Client,
+    Guild,
     GuildBasedChannel,
     GuildMember,
     VoiceChannel,
@@ -37,11 +38,60 @@ function accessibleVoice(
     );
 }
 
+const fetchChannels = (guild: Guild) => guild.channels.fetch();
+
+// Only share an unfinished Discord read. Membership, permissions and current
+// voice are evaluated independently for every request.
+export class GuildChannelReads {
+    private generation = 0;
+    private readonly pending = new Map<
+        Guild,
+        ReturnType<typeof fetchChannels>
+    >();
+
+    read(guild: Guild, signal: AbortSignal) {
+        const existing = this.pending.get(guild);
+
+        if (existing) {
+            return existing;
+        }
+
+        const release = () => {
+            signal.removeEventListener("abort", release);
+
+            if (this.pending.get(guild) === reading) {
+                this.pending.delete(guild);
+            }
+        };
+        const generation = this.generation;
+        const reading = fetchChannels(guild)
+            .then((channels) => {
+                if (generation !== this.generation) {
+                    throw new Error("Discord connection changed");
+                }
+
+                return channels;
+            })
+            .finally(release);
+
+        this.pending.set(guild, reading);
+        signal.addEventListener("abort", release, { once: true });
+
+        return reading;
+    }
+
+    clear() {
+        this.generation++;
+        this.pending.clear();
+    }
+}
+
 export class DiscordWebDirectory implements UserDirectoryPort {
     constructor(
         private readonly client: Client,
         private readonly isReady: () => boolean,
         private readonly signal: AbortSignal,
+        private readonly reads = new GuildChannelReads(),
     ) {}
     private ready() {
         return !this.signal.aborted && this.isReady();
@@ -138,7 +188,7 @@ export class DiscordWebDirectory implements UserDirectoryPort {
                 return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
             }
 
-            const fetched = await guild.channels.fetch();
+            const fetched = await this.reads.read(guild, this.signal);
 
             if (!this.ready() || !guild.available) {
                 return { status: "rejected", code: "DISCORD_UNAVAILABLE" };

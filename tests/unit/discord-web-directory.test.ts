@@ -7,7 +7,10 @@ import type {
 } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 
-import { DiscordWebDirectory } from "@discordmusic/adapters/discord/web-directory.js";
+import {
+    DiscordWebDirectory,
+    GuildChannelReads,
+} from "@discordmusic/adapters/discord/web-directory.js";
 import {
     deferred,
     sessionRequest as request,
@@ -53,15 +56,134 @@ function setup() {
     client.guilds.cache.set(guild.id, guild as unknown as Guild);
     const ready = vi.fn(() => true);
     const cancellation = new AbortController();
+    const reads = new GuildChannelReads();
     const directory = new DiscordWebDirectory(
         client,
         ready,
         cancellation.signal,
+        reads,
     );
 
-    return { client, guild, permissions, ready, cancellation, directory };
+    return {
+        client,
+        guild,
+        permissions,
+        ready,
+        cancellation,
+        directory,
+        reads,
+    };
 }
 describe("fresh Discord web directory", () => {
+    it("should_share_only_the_pending_channel_list_while_filtering_each_listener_separately", async () => {
+        //given
+        const { client, ready, guild, reads, directory } = setup();
+        const second = new DiscordWebDirectory(
+            client,
+            ready,
+            new AbortController().signal,
+            reads,
+        );
+        const other = "567890123456789012";
+        const pending = deferred<typeof guild.channels.cache>();
+
+        guild.channels.fetch.mockReturnValueOnce(pending.promise);
+        guild.members.fetch.mockImplementation(async ({ user }) => ({
+            id: user,
+        }));
+        const voice = guild.channels.cache.get(request.voiceChannelId)!;
+
+        Object.defineProperty(voice, "permissionsFor", {
+            value: (member: GuildMember) => ({
+                has: () => member.id === request.actorId,
+            }),
+        });
+
+        //when
+        const a = directory.listVoiceChannels(request.actorId, guild.id);
+        const b = second.listVoiceChannels(other, guild.id);
+
+        await vi.waitFor(() =>
+            expect(guild.channels.fetch).toHaveBeenCalledOnce(),
+        );
+        pending.resolve(guild.channels.cache);
+
+        //then
+        expect(await a).toMatchObject({
+            status: "available",
+            channels: [{ isCurrent: true }],
+        });
+        expect(await b).toEqual({ status: "available", channels: [] });
+        expect(guild.members.fetch).toHaveBeenCalledTimes(2);
+        expect(guild.channels.fetch).toHaveBeenCalledOnce();
+        await second.listVoiceChannels(other, guild.id);
+        expect(guild.channels.fetch).toHaveBeenCalledTimes(2);
+        await client.destroy();
+    });
+    it("should_retry_immediately_after_a_channel_read_error", async () => {
+        //given
+        const { client, guild, directory } = setup();
+
+        guild.channels.fetch.mockRejectedValueOnce(new Error("unavailable"));
+
+        //when
+        const failed = await directory.listVoiceChannels(
+            request.actorId,
+            guild.id,
+        );
+        const next = await directory.listVoiceChannels(
+            request.actorId,
+            guild.id,
+        );
+
+        //then
+        expect(failed.status).toBe("rejected");
+        expect(next.status).toBe("available");
+        expect(guild.channels.fetch).toHaveBeenCalledTimes(2);
+        await client.destroy();
+    });
+    it.each(["abort", "disconnect"])(
+        "should_keep_the_replacement_read_when_a_late_response_arrives_after_%s",
+        async (reason) => {
+            //given
+            const { client, guild, reads, cancellation } = setup();
+            const key = guild as unknown as Guild;
+            const old = deferred<typeof guild.channels.cache>();
+            const pending = deferred<typeof guild.channels.cache>();
+            const signal = new AbortController().signal;
+
+            guild.channels.fetch
+                .mockReturnValueOnce(old.promise)
+                .mockReturnValueOnce(pending.promise);
+            const previous = reads.read(key, cancellation.signal);
+
+            //when
+            if (reason === "abort") {
+                cancellation.abort();
+            } else {
+                reads.clear();
+            }
+
+            const fresh = reads.read(key, signal);
+
+            old.resolve(guild.channels.cache);
+
+            if (reason === "disconnect") {
+                await expect(previous).rejects.toThrow(
+                    "Discord connection changed",
+                );
+            } else {
+                await previous;
+            }
+
+            //then
+            expect(reads.read(key, signal)).toBe(fresh);
+            expect(guild.channels.fetch).toHaveBeenCalledTimes(2);
+            pending.resolve(guild.channels.cache);
+            await fresh;
+            await client.destroy();
+        },
+    );
     it("should_return_only_present_guilds_with_fresh_membership_when_list_is_requested", async () => {
         //given
         const context = setup();
