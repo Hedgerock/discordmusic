@@ -250,7 +250,7 @@ export default function RoomPicker({
                 )}
             </nav>
             <p className="room-access-hint">
-                После смены канала в Discord обновите доступ.
+                Если список не обновился, нажмите «Обновить доступ».
             </p>
         </div>
     );

@@ -11,6 +11,10 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- Open players follow the signed-in listener across Discord voice channels.
+  Leaving the active room disables playback and queue controls. Returning
+  restores them after a fresh access check. Other listeners keep their music.
+
 - Empty history tabs show the music mascot. Loading and import indicators
   respect the system motion preference.
 

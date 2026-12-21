@@ -28,12 +28,14 @@ import {
     WebPlaybackRoutes,
 } from "@discordmusic/adapters/http/web-playback-handler.js";
 import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playback-handler.js";
+import { VoiceRoomChanges } from "@discordmusic/adapters/http/voice-room-changes.js";
 
 export interface WebAuthOptions {
     readonly config: WebAuthConfig;
     readonly provider: OAuthProvider;
     readonly configuredGuildIds: readonly string[];
     readonly directory: (signal: AbortSignal) => UserDirectoryPort;
+    readonly watchVoice?: (changed: (actorId?: string) => void) => () => void;
     readonly store?: WebSessions;
     readonly maxInFlight?: number;
     readonly playback?: WebPlaybackOptions;
@@ -149,13 +151,21 @@ export class WebAuthRoutes {
     private readonly operations = new Map<AbortController, Promise<unknown>>();
     private closeResult?: Promise<boolean>;
     private readonly playback: WebPlaybackRoutes;
+    private readonly voice = new VoiceRoomChanges();
+    private readonly stopVoice?: () => void;
     private readonly stopObserving: () => void;
     constructor(private readonly options?: WebAuthOptions) {
         this.store = options?.store ?? new WebSessions();
         this.playback = new WebPlaybackRoutes(options?.playback);
-        this.stopObserving = this.store.onInvalidated((key) =>
-            this.playback.revoke(key),
-        );
+
+        if (options?.watchVoice) {
+            this.stopVoice = options.watchVoice((id) => this.voice.changed(id));
+        }
+
+        this.stopObserving = this.store.onInvalidated((key) => {
+            this.voice.revoke(key);
+            this.playback.revoke(key);
+        });
     }
     private name(kind: "session" | "login"): string {
         return `${this.options?.config.secureCookies ? "__Host-" : ""}dm_${kind}`;
@@ -246,6 +256,7 @@ export class WebAuthRoutes {
                 "/auth/discord/callback",
                 "/auth/logout",
                 "/api/session",
+                "/api/session/voice",
                 "/api/guilds",
             ].includes(path ?? "") &&
             !channels &&
@@ -464,6 +475,45 @@ export class WebAuthRoutes {
 
         const session = this.requireSession(request);
 
+        if (path === "/api/session/voice") {
+            const revision = request.headers["x-voice-revision"];
+
+            if (
+                !this.stopVoice ||
+                url.search ||
+                (revision !== undefined &&
+                    (typeof revision !== "string" ||
+                        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+                            revision,
+                        )))
+            ) {
+                throw new AuthFailure("INVALID_REQUEST", 400);
+            }
+
+            const voiceRevision = await this.voice.wait(
+                session,
+                revision,
+                signal,
+            );
+
+            checkAbort(signal);
+
+            // A replacement login may have set a new cookie during the wait.
+            if (!this.store.valid(session)) {
+                response.writeHead(401).end();
+
+                return;
+            }
+
+            response
+                .writeHead(200, {
+                    "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(JSON.stringify({ voiceRevision }));
+
+            return;
+        }
+
         if (playbackPath(path)) {
             await this.playback.route(request, response, path, {
                 session,
@@ -519,6 +569,9 @@ export class WebAuthRoutes {
                 user: session.user,
                 csrfToken: session.csrfToken,
                 expiresAt: session.expiresAt,
+                ...(this.stopVoice
+                    ? { voiceRevision: this.voice.revision(session) }
+                    : {}),
             };
         } else {
             if (guildId !== undefined && !isDiscordId(guildId)) {
@@ -626,6 +679,7 @@ export class WebAuthRoutes {
     close(timeoutMs = 20_000): Promise<boolean> {
         this.closeResult ??= (async () => {
             this.lifecycle.abort();
+            this.stopVoice?.();
             const playbackClosing = this.playback.close();
 
             this.store.close();

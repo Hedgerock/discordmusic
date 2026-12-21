@@ -20,6 +20,7 @@ import ActionButton from "@discordmusic/web/app/action-button";
 import ParticipantName from "@discordmusic/web/app/participant-name";
 import AccountAvatar from "@discordmusic/web/app/account-avatar";
 import RoomPicker from "@discordmusic/web/app/room-picker";
+import { useVoiceRoom } from "@discordmusic/web/hooks/use-voice-room";
 import PlaybackPanel from "@discordmusic/web/app/playback-panel";
 import {
     WorkspaceOpening,
@@ -91,6 +92,15 @@ export default function AuthPanel({
     const fullRead = useRef(false);
 
     const accessVersion = useRef(0);
+
+    useVoiceRoom(
+        view.kind === "authenticated" ? view.session.voiceRevision : undefined,
+        () => {
+            if (!ending.current && confirmedSession.current) {
+                setRefresh((value) => value + 1);
+            }
+        },
+    );
 
     const clearAccess = () => {
         accessVersion.current++;
@@ -472,6 +482,10 @@ export default function AuthPanel({
     const unavailable =
         view.kind === "unavailable" ||
         (view.kind === "authenticated" && guildsState === "failed");
+    const verifiedChannels =
+        validatedRefresh === refresh && channelsState === "ready"
+            ? channels
+            : [];
 
     return (
         <section
@@ -594,7 +608,15 @@ export default function AuthPanel({
                     key={`${view.session.csrfToken}:${guildId}`}
                     session={view.session}
                     guildId={guildId}
-                    channelId={channelsState === "ready" ? channelId : ""}
+                    channels={verifiedChannels}
+                    channelId={
+                        verifiedChannels.some(
+                            (channel) =>
+                                channel.id === channelId && channel.isCurrent,
+                        )
+                            ? channelId
+                            : ""
+                    }
                     onAuthRequired={() => setRefresh((value) => value + 1)}
                     onCheckService={onCheckService}
                 />

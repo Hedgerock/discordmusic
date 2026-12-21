@@ -1,9 +1,13 @@
+import { EventEmitter, once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import { Events } from "discord.js";
+import type { Client } from "discord.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
+import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import type {
@@ -34,6 +38,7 @@ async function setup(
         maxInFlight?: number;
         secure?: boolean;
         disabled?: boolean;
+        voice?: EventEmitter;
     } = {},
 ) {
     const provider = {
@@ -74,6 +79,16 @@ async function setup(
                   provider,
                   configuredGuildIds: [request.guildId],
                   directory: () => directory,
+                  ...(options.voice
+                      ? {
+                            watchVoice: (changed) =>
+                                watchVoiceRooms(
+                                    options.voice as unknown as Client,
+                                    [request.guildId],
+                                    changed,
+                                ),
+                        }
+                      : {}),
                   ...(options.store ? { store: options.store } : {}),
                   ...(options.maxInFlight
                       ? { maxInFlight: options.maxInFlight }
@@ -119,6 +134,7 @@ async function setup(
             user: OAuthIdentity["user"];
             csrfToken: string;
             expiresAt: number;
+            voiceRevision?: string;
         };
 
         return { cookie, profile, response, pending };
@@ -164,6 +180,112 @@ describe("HTTP OAuth and web sessions", () => {
             );
             await closed;
         }
+    });
+    it("should_notify_only_the_moving_listener_without_revealing_voice_metadata", async () => {
+        //given
+        const voice = new EventEmitter();
+        const context = await setup({ voice, maxInFlight: 1 });
+        const a = await context.login();
+        const bId = "123456789012345679";
+
+        context.provider.exchange.mockResolvedValueOnce({
+            ...identity(),
+            user: { id: bId, displayName: "Another" },
+        });
+        const b = await context.login();
+        const url = context.origin + "/api/session/voice";
+        const revision = async (cookie: string) =>
+            (await context.get("/api/session/voice", cookie)).json();
+        const move = (
+            from: string | null,
+            to: string | null,
+            guildId = request.guildId,
+        ) =>
+            voice.emit(
+                Events.VoiceStateUpdate,
+                { channelId: from },
+                {
+                    guild: { id: guildId },
+                    id: request.actorId,
+                    channelId: to,
+                },
+            );
+        const wait = () =>
+            fetch(url, {
+                headers: {
+                    Cookie: a.cookie,
+                    "X-Voice-Revision": a.profile.voiceRevision!,
+                },
+            });
+
+        expect((await context.get("/api/session/voice")).status).toBe(401);
+        const invalid = await fetch(url, {
+            headers: { Cookie: a.cookie, "X-Voice-Revision": "-".repeat(36) },
+        });
+
+        expect(invalid.status).toBe(400);
+        expect(
+            (await context.get("/api/session/voice?user=other", a.cookie))
+                .status,
+        ).toBe(400);
+        expect(a.profile.voiceRevision).toBeDefined();
+        move(null, request.voiceChannelId, "999999999999999999");
+        move(request.voiceChannelId, request.voiceChannelId);
+        expect(await revision(a.cookie)).toEqual({
+            voiceRevision: a.profile.voiceRevision,
+        });
+        const received = once(context.server, "request");
+        const pending = wait();
+
+        await received;
+        expect((await context.get("/api/guilds", b.cookie)).status).toBe(200);
+
+        //when
+        move(null, request.voiceChannelId);
+        const reply = await pending;
+        const updated = await revision(a.cookie);
+
+        //then
+        expect(reply.headers.get("cache-control")).toBe("no-store");
+        expect(await reply.json()).toEqual(updated);
+        expect(updated).toEqual({ voiceRevision: expect.any(String) });
+        expect(updated).not.toEqual({ voiceRevision: a.profile.voiceRevision });
+        expect(await (await wait()).json()).toEqual(updated);
+        expect(await revision(b.cookie)).toEqual({
+            voiceRevision: b.profile.voiceRevision,
+        });
+        expect(context.provider.guildIds).toHaveBeenCalledTimes(1);
+        voice.emit(Events.ShardResume, 0);
+        expect(await revision(b.cookie)).not.toEqual({
+            voiceRevision: b.profile.voiceRevision,
+        });
+        await context.routes.close();
+        expect(voice.listenerCount(Events.VoiceStateUpdate)).toBe(0);
+        expect(voice.listenerCount(Events.ShardResume)).toBe(0);
+        expect(voice.listenerCount(Events.ShardReady)).toBe(0);
+    });
+    it("should_end_pending_room_wait_when_the_session_logs_out", async () => {
+        //given
+        const context = await setup({ voice: new EventEmitter() });
+        const { cookie, profile } = await context.login();
+        const received = once(context.server, "request");
+        const wait = fetch(context.origin + "/api/session/voice", {
+            headers: {
+                Cookie: cookie,
+                "X-Voice-Revision": profile.voiceRevision!,
+            },
+        });
+
+        await received;
+
+        //when
+        await context.logout(cookie, profile.csrfToken);
+        const reply = await wait;
+
+        //then
+        expect(reply.status).toBe(401);
+        expect(reply.headers.has("set-cookie")).toBe(false);
+        expect(await reply.text()).toBe("");
     });
     it("should_complete_bound_login_and_expose_only_public_profile_when_callback_is_valid", async () => {
         //given

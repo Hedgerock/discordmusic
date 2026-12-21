@@ -22,6 +22,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
         member: true,
         voiceAccess: true,
         inVoice: true,
+        otherVoice: false,
         beforeVoiceRead: undefined as (() => void) | undefined,
         decline: false,
         failExchange: false,
@@ -102,6 +103,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
             playlistPreview?: WebPlaybackOptions["playlistPreview"];
             youtube?: WebPlaybackOptions["youtube"];
             playbackNow?: () => number;
+            watchVoice?: (changed: (actorId?: string) => void) => () => void;
         } = {},
     ) => {
         clearInterval(visualClock);
@@ -173,6 +175,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
         controls.member = true;
         controls.voiceAccess = true;
         controls.inVoice = true;
+        controls.otherVoice = false;
         controls.beforeVoiceRead = undefined;
         controls.decline = false;
         controls.failExchange = false;
@@ -190,6 +193,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
                 secureCookies: false,
             },
             provider,
+            ...(options.watchVoice ? { watchVoice: options.watchVoice } : {}),
             playback: {
                 ...playback.options,
                 ...(options.playbackNow ? { now: options.playbackNow } : {}),
@@ -216,8 +220,9 @@ export async function createBrowserOAuth(publicOrigin: string) {
                                       id: request.guildId,
                                       name: "Test guild",
                                       hasCurrentVoice:
-                                          controls.voiceAccess &&
-                                          controls.inVoice,
+                                          controls.otherVoice ||
+                                          (controls.voiceAccess &&
+                                              controls.inVoice),
                                       ...(controls.guildIconUrl
                                           ? { iconUrl: controls.guildIconUrl }
                                           : {}),
@@ -232,15 +237,26 @@ export async function createBrowserOAuth(publicOrigin: string) {
                     return controls.member
                         ? {
                               status: "available",
-                              channels: controls.voiceAccess
-                                  ? [
-                                        {
-                                            id: request.voiceChannelId,
-                                            name: "Main voice",
-                                            isCurrent: controls.inVoice,
-                                        },
-                                    ]
-                                  : [],
+                              channels: [
+                                  ...(controls.voiceAccess
+                                      ? [
+                                            {
+                                                id: request.voiceChannelId,
+                                                name: "Main voice",
+                                                isCurrent: controls.inVoice,
+                                            },
+                                        ]
+                                      : []),
+                                  ...(controls.otherVoice
+                                      ? [
+                                            {
+                                                id: "345678901234567890",
+                                                name: "Other voice",
+                                                isCurrent: true,
+                                            },
+                                        ]
+                                      : []),
+                              ],
                           }
                         : { status: "rejected", code: "FORBIDDEN" };
                 },

@@ -6075,6 +6075,234 @@ describe("production web page through the actual HTTP adapter", () => {
         const guild = sessionRequest.guildId;
         const channel = sessionRequest.voiceChannelId;
 
+        function liveRoom() {
+            let notify: (actorId?: string) => void;
+
+            auth!.reset(sessionTrack, {
+                watchVoice: (changed) => {
+                    notify = changed;
+
+                    return () => {};
+                },
+            });
+            auth!.playback.controls.autoPlaying = true;
+            auth!.controls.inVoice = false;
+
+            return (room: "main" | "other" | "outside") => {
+                auth!.controls.inVoice = room === "main";
+                auth!.controls.otherVoice = room === "other";
+                notify(sessionRequest.actorId);
+            };
+        }
+
+        it("should_follow_join_move_leave_and_return_without_restarting_music", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            await page.goto(origin + "/auth/discord");
+            await page
+                .getByText(/^Войдите в голосовой канал Discord/)
+                .waitFor();
+            const main = page.locator(`[data-selected-channel="${channel}"]`);
+            const other = page.locator(
+                '[data-selected-channel="345678901234567890"]',
+            );
+            const pause = page.getByRole("button", {
+                name: "Пауза",
+                exact: true,
+            });
+
+            //when
+            move("main");
+            await main.waitFor();
+            expect(auth!.playback.controls.starts).toBe(0);
+            await page
+                .getByRole("button", { name: "Включить трек", exact: true })
+                .click();
+            await page.locator('[data-playback-state="playing"]').waitFor();
+            await addItems(page, 1);
+            await page.locator(".queue-row").first().waitFor();
+            const initial = auth!.playback.sessions.read(guild)!;
+
+            move("other");
+            await other.waitFor();
+            await page
+                .getByText(/^Музыка играет в канале „Main voice“/)
+                .waitFor();
+
+            //then
+            expect(await pause.isEnabled()).toBe(false);
+            expect(
+                await page
+                    .getByRole("button", { name: "Остановить", exact: true })
+                    .isEnabled(),
+            ).toBe(false);
+            expect(
+                await page
+                    .getByRole("button", { name: /^Удалить трек 1:/ })
+                    .isEnabled(),
+            ).toBe(false);
+            await page.locator(`[data-channel-id="${channel}"]`).click();
+            expect(await pause.isEnabled()).toBe(false);
+            move("outside");
+            await page.locator('[data-selected-channel=""]').waitFor();
+            expect(await pause.isEnabled()).toBe(false);
+            auth!.controls.voiceAccess = false;
+            move("other");
+            await other.waitFor();
+            await page
+                .getByText(
+                    "Для управления подключитесь к голосовому каналу бота.",
+                    { exact: true },
+                )
+                .waitFor();
+            expect(
+                await page.locator(".player-deck").innerText(),
+            ).not.toContain("Main voice");
+            auth!.controls.voiceAccess = true;
+            move("main");
+            await main.waitFor();
+            await pause.click();
+            await page.locator('[data-playback-state="paused"]').waitFor();
+            expect(auth!.playback.sessions.read(guild)).toMatchObject({
+                sessionId: initial.sessionId,
+                currentItemId: initial.currentItemId,
+                upcoming: initial.upcoming,
+            });
+            expect(auth!.playback.controls.starts).toBe(1);
+            expect(auth!.playback.controls.stops).toBe(0);
+        }, 25_000);
+
+        it("should_retry_a_denied_playback_read_on_return_to_an_accessible_room", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            auth!.playback.controls.read = false;
+            move("other");
+            await page.goto(origin + "/auth/discord");
+            await page
+                .getByText(
+                    "Доступ к этому каналу больше не подтверждён. Обновите доступ.",
+                    { exact: true },
+                )
+                .waitFor();
+
+            //when
+            auth!.playback.controls.read = true;
+            move("main");
+
+            //then
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            await page
+                .getByText("Музыка пока не играет", { exact: true })
+                .waitFor();
+            await vi.waitFor(async () =>
+                expect(
+                    await page
+                        .getByRole("button", {
+                            name: "Включить трек",
+                            exact: true,
+                        })
+                        .isEnabled(),
+                ).toBe(true),
+            );
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+        it("should_ignore_an_old_directory_result_after_a_second_voice_move", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+            const started = deferred<undefined>();
+            const release = deferred<undefined>();
+            const finished = deferred<undefined>();
+
+            onTestFinished(() => {
+                release.resolve(undefined);
+
+                return page.close();
+            });
+            await page.goto(origin + "/auth/discord");
+            await page
+                .getByText(/^Войдите в голосовой канал Discord/)
+                .waitFor();
+            await page.route(
+                "**/api/guilds",
+                async (route) => {
+                    const response = await route.fetch();
+
+                    started.resolve(undefined);
+                    await release.promise;
+
+                    try {
+                        await route.fulfill({ response });
+                    } finally {
+                        finished.resolve(undefined);
+                    }
+                },
+                { times: 1 },
+            );
+
+            //when
+            move("main");
+            await started.promise;
+            move("other");
+            const selected = page.locator(
+                '[data-selected-channel="345678901234567890"]',
+            );
+
+            await selected.waitFor();
+            release.resolve(undefined);
+            await finished.promise;
+
+            //then
+            expect(await selected.isVisible()).toBe(true);
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+        it("should_recheck_current_voice_after_a_lost_notification_connection", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+            const first = deferred<undefined>();
+            const disconnect = deferred<undefined>();
+
+            onTestFinished(() => {
+                disconnect.resolve(undefined);
+
+                return page.close();
+            });
+            await page.route(
+                "**/api/session/voice",
+                async (route) => {
+                    first.resolve(undefined);
+                    await disconnect.promise;
+                    await route.abort();
+                },
+                { times: 1 },
+            );
+            await page.goto(origin + "/auth/discord");
+            await page
+                .getByText(/^Войдите в голосовой канал Discord/)
+                .waitFor();
+            await first.promise;
+
+            //when
+            move("main");
+            disconnect.resolve(undefined);
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+
+            //then
+            expect(auth!.controls.guildReads).toBe(2);
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+
         async function openRoom() {
             auth!.reset();
             await context.clearCookies();

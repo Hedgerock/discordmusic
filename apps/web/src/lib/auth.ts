@@ -6,6 +6,7 @@ export interface BrowserSession {
     };
     readonly csrfToken: string;
     readonly expiresAt: number;
+    readonly voiceRevision?: string;
 }
 export interface BrowserGuild {
     readonly id: string;
@@ -42,7 +43,11 @@ const named = (value: unknown): value is BrowserGuild =>
 
 // Backend reads have a 20-second operation budget; allow transport and JSON consumption.
 export const authReadTimeoutMs = 25_000;
-async function json(path: string, parent: AbortSignal): Promise<unknown> {
+async function json(
+    path: string,
+    parent: AbortSignal,
+    headers?: Record<string, string>,
+): Promise<unknown> {
     const timeout = new AbortController();
     const signal = AbortSignal.any([parent, timeout.signal]);
     const deadline = setTimeout(
@@ -54,6 +59,7 @@ async function json(path: string, parent: AbortSignal): Promise<unknown> {
         signal.throwIfAborted();
         const response = await fetch(path, {
             signal,
+            ...(headers ? { headers } : {}),
             cache: "no-store",
             credentials: "same-origin",
             redirect: "error",
@@ -127,6 +133,32 @@ export function authMessage(code: string): string {
     );
 }
 
+function isVoiceRevision(value: unknown): value is string {
+    return (
+        typeof value === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+            value,
+        )
+    );
+}
+
+export async function waitForVoiceRoom(
+    revision: string | undefined,
+    signal: AbortSignal,
+) {
+    const value = await json(
+        "/api/session/voice",
+        signal,
+        revision ? { "X-Voice-Revision": revision } : undefined,
+    );
+
+    if (!object(value) || !isVoiceRevision(value.voiceRevision)) {
+        throw new ApiFailure(503, "INVALID_RESPONSE");
+    }
+
+    return value.voiceRevision;
+}
+
 export async function readSession(
     signal: AbortSignal,
 ): Promise<BrowserSession | null> {
@@ -171,6 +203,9 @@ export async function readSession(
         },
         csrfToken: value.csrfToken,
         expiresAt: value.expiresAt,
+        ...(isVoiceRevision(value.voiceRevision)
+            ? { voiceRevision: value.voiceRevision }
+            : {}),
     };
 }
 export async function readGuilds(

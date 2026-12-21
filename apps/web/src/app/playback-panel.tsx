@@ -12,7 +12,10 @@ import type { ImportHistory } from "@discordmusic/web/lib/import-history";
 import PlaylistPreviewPanel from "@discordmusic/web/app/playlist-preview-panel";
 import VisualizationPanel from "@discordmusic/web/app/visualization-panel";
 import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
-import type { BrowserSession } from "@discordmusic/web/lib/auth";
+import type {
+    BrowserChannel,
+    BrowserSession,
+} from "@discordmusic/web/lib/auth";
 import {
     applyPosition,
     browserTrace,
@@ -128,12 +131,14 @@ export default function PlaybackPanel({
     session,
     guildId,
     channelId,
+    channels,
     onAuthRequired,
     onCheckService,
 }: {
     readonly session: BrowserSession;
     readonly guildId: string;
     readonly channelId: string;
+    readonly channels: readonly BrowserChannel[];
     readonly onAuthRequired: () => void;
     readonly onCheckService: () => void;
 }) {
@@ -166,6 +171,8 @@ export default function PlaybackPanel({
     const mounted = useRef(false);
 
     const synchronize = useRef<() => Promise<void>>(async () => {});
+
+    const readDenied = useRef(false);
 
     const confirmQueue = useRef<
         (
@@ -448,6 +455,7 @@ export default function PlaybackPanel({
                     cause instanceof PlaybackApiFailure &&
                     [403, 404].includes(cause.status)
                 ) {
+                    readDenied.current = true;
                     setInterrupted(false);
                     setConnection("offline");
                     setMessage(playbackError(cause.code));
@@ -478,12 +486,20 @@ export default function PlaybackPanel({
         };
     }, [features, guildId, session.csrfToken, onCheckService]);
 
+    useEffect(() => {
+        if (channelId && readDenied.current) {
+            readDenied.current = false;
+            setMessage("");
+            void synchronize.current();
+        }
+    }, [channelId]);
+
     const run = async (
         action: "start" | "stop" | "pause" | "resume" | "queue",
         operation?: QueueOperation,
         requestedTrack?: string,
     ) => {
-        if (command.current || connection !== "live") {
+        if (command.current || connection !== "live" || !channelId) {
             return false;
         }
 
@@ -495,7 +511,8 @@ export default function PlaybackPanel({
 
         if (
             !current ||
-            (action === "start" && (!startReference || !channelId)) ||
+            (hasActiveQueue(current) && current.voiceChannelId !== channelId) ||
+            (action === "start" && !startReference) ||
             (action !== "start" && !current.sessionId)
         ) {
             return false;
@@ -685,16 +702,25 @@ export default function PlaybackPanel({
     };
     const busy = hasActiveQueue(snapshot) || snapshot?.state === "stopping";
     const confirmed = connection === "live";
+    const otherRoom = busy && channelId !== snapshot?.voiceChannelId;
+    const canControl = confirmed && Boolean(channelId) && !otherRoom;
+    const roomName = otherRoom
+        ? channels.find((room) => room.id === snapshot?.voiceChannelId)?.name
+        : undefined;
+    const roomHint =
+        confirmed && otherRoom
+            ? roomName
+                ? `Музыка играет в канале „${roomName}“. Подключитесь к нему для управления.`
+                : "Для управления подключитесь к голосовому каналу бота."
+            : "";
     const selected = snapshot && (snapshot.track ?? catalog);
     const canReplay = Boolean(
-        confirmed &&
+        canControl &&
         !pending &&
-        channelId &&
         snapshot &&
         snapshot.cleanupComplete !== false &&
         (busy
-            ? channelId === snapshot.voiceChannelId &&
-              ["playing", "paused", "waiting"].includes(snapshot.state)
+            ? ["playing", "paused", "waiting"].includes(snapshot.state)
             : snapshot.cleanupComplete === true),
     );
     const replay = (itemId: string, trackReference: string) => {
@@ -775,7 +801,7 @@ export default function PlaybackPanel({
                                 : connection === "offline"
                                   ? "Связь потеряна. Состояние не подтверждено; музыка на сервере может продолжаться."
                                   : snapshot
-                                    ? labels[snapshot.state]
+                                    ? roomHint || labels[snapshot.state]
                                     : "Получаем состояние…"}
                             {confirmed &&
                                 snapshot?.waitingUntil !== undefined && (
@@ -845,7 +871,7 @@ export default function PlaybackPanel({
                             className="player-button"
                             label="Предыдущий трек"
                             disabled={
-                                !confirmed ||
+                                !canControl ||
                                 pending ||
                                 !snapshot ||
                                 !["playing", "paused"].includes(
@@ -867,10 +893,9 @@ export default function PlaybackPanel({
                             label="Включить трек"
                             hidden={busy}
                             disabled={
-                                !confirmed ||
+                                !canControl ||
                                 pending ||
                                 busy ||
-                                !channelId ||
                                 !catalog ||
                                 snapshot?.cleanupComplete === false
                             }
@@ -891,7 +916,7 @@ export default function PlaybackPanel({
                                       : "Пауза"
                             }
                             disabled={
-                                !confirmed ||
+                                !canControl ||
                                 pending ||
                                 !snapshot ||
                                 (snapshot.state === "waiting"
@@ -934,7 +959,7 @@ export default function PlaybackPanel({
                             className="player-button"
                             label="Следующий трек"
                             disabled={
-                                !confirmed ||
+                                !canControl ||
                                 pending ||
                                 !snapshot ||
                                 !["playing", "paused"].includes(
@@ -952,7 +977,7 @@ export default function PlaybackPanel({
                             className="player-button"
                             label="Остановить"
                             disabled={
-                                !confirmed ||
+                                !canControl ||
                                 pending ||
                                 !busy ||
                                 snapshot?.state === "stopping"
@@ -971,7 +996,7 @@ export default function PlaybackPanel({
                         role="status"
                         aria-live="polite"
                     >
-                        {message ? (
+                        {roomHint ? null : message ? (
                             <p className="account-message">{message}</p>
                         ) : (
                             !channelId && (
@@ -1002,7 +1027,7 @@ export default function PlaybackPanel({
                             guildId={guildId}
                             csrfToken={session.csrfToken}
                             playback={snapshot}
-                            online={confirmed && !pending}
+                            online={canControl && !pending}
                             channelId={channelId}
                             onStartResult={reconcilePlaylistStart}
                             onQueueResult={reconcileBatch}
@@ -1013,7 +1038,7 @@ export default function PlaybackPanel({
                             <QueuePanel
                                 snapshot={snapshot}
                                 online={connection !== "offline"}
-                                disabled={!confirmed || pending}
+                                disabled={!canControl || pending}
                                 onCommand={(operation) =>
                                     run("queue", operation)
                                 }

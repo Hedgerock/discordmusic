@@ -33,6 +33,7 @@ import type { PlaybackAccessPort } from "@discordmusic/core/port/playback-access
 import type { PlaybackSessionsPort } from "@discordmusic/core/port/playback-sessions-port.js";
 import { DiscordOAuth } from "@discordmusic/adapters/auth/discord-oauth.js";
 import { DiscordWebDirectory } from "@discordmusic/adapters/discord/web-directory.js";
+import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import type { WebAuthOptions } from "@discordmusic/adapters/http/web-auth-handler.js";
 import {
@@ -301,6 +302,7 @@ export async function startMusicBackend(
         };
     };
     const commands = createCommands(lifecycle.signal);
+    const configuredGuildIds = config.guilds.map((guild) => guild.guildId);
     const webAuth = new WebAuthRoutes(
         config.auth
             ? {
@@ -308,9 +310,9 @@ export async function startMusicBackend(
                   provider:
                       dependencies.webAuth?.provider ??
                       new DiscordOAuth(config.auth),
-                  configuredGuildIds: config.guilds.map(
-                      (guild) => guild.guildId,
-                  ),
+                  configuredGuildIds,
+                  watchVoice: (changed) =>
+                      watchVoiceRooms(client, configuredGuildIds, changed),
                   directory:
                       dependencies.webAuth?.directory ??
                       ((signal) =>
