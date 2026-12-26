@@ -8,6 +8,28 @@ import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import type { ImportHistory } from "@discordmusic/web/lib/import-history";
 import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
 
+function recentTracks(snapshot: BrowserPlayback | null) {
+    const played = [...(snapshot?.history ?? [])].reverse();
+
+    if (
+        (snapshot?.state === "completed" || snapshot?.state === "waiting") &&
+        snapshot.currentItemId &&
+        snapshot.track
+    ) {
+        played.unshift({
+            itemId: snapshot.currentItemId,
+            trackReference: snapshot.track.trackReference,
+            outcome: "completed",
+            positionMs: snapshot.positionMs,
+            ...(snapshot.currentAddedBy
+                ? { addedBy: snapshot.currentAddedBy }
+                : {}),
+        });
+    }
+
+    return played.slice(0, 20);
+}
+
 export default function QueueHistory({
     snapshot,
     report,
@@ -33,25 +55,7 @@ export default function QueueHistory({
         }
     }, [open]);
 
-    const played = [...(snapshot?.history ?? [])].reverse();
-
-    if (
-        (snapshot?.state === "completed" || snapshot?.state === "waiting") &&
-        snapshot.currentItemId &&
-        snapshot.track
-    ) {
-        played.unshift({
-            itemId: snapshot.currentItemId,
-            trackReference: snapshot.track.trackReference,
-            outcome: "completed",
-            positionMs: snapshot.positionMs,
-            ...(snapshot.currentAddedBy
-                ? { addedBy: snapshot.currentAddedBy }
-                : {}),
-        });
-    }
-
-    const visibleHistory = played.slice(0, 20);
+    const visibleHistory = recentTracks(snapshot);
     const empty =
         tab === "played" ? !visibleHistory.length : !report?.excluded.length;
 

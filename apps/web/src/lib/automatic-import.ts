@@ -22,6 +22,28 @@ export function sameImportContext(
     );
 }
 
+export function importCapacity(
+    playback: BrowserPlayback | null,
+    limit: number,
+) {
+    return hasActiveQueue(playback)
+        ? Math.max(0, limit - (playback?.upcoming.length ?? 0))
+        : limit + 1;
+}
+
+export function canStartPlaylist(
+    playback: BrowserPlayback | null,
+    channelId: string,
+) {
+    return Boolean(
+        playback &&
+        channelId &&
+        (playback.state === "idle" ||
+            (["completed", "stopped", "failed"].includes(playback.state) &&
+                playback.cleanupComplete === true)),
+    );
+}
+
 export function automaticImport(
     preview: BrowserPlaylistPreview,
     playback: BrowserPlayback,
@@ -30,12 +52,33 @@ export function automaticImport(
     const available = preview.items.filter(
         (item) => item.status === "admitted",
     );
-    const capacity = hasActiveQueue(playback)
-        ? Math.max(0, upcomingQueueLimit - playback.upcoming.length)
-        : upcomingQueueLimit + 1;
+    const capacity = importCapacity(playback, upcomingQueueLimit);
 
     return {
         selected: available.slice(0, capacity).map((item) => item.position),
         excluded: available.slice(capacity),
     };
+}
+
+export function selectedPlaylistItems(
+    selection: BrowserPlaylistPreview,
+    positions: readonly number[],
+) {
+    const selected = new Set(positions);
+
+    return selection.items.flatMap((item) =>
+        selected.has(item.position) &&
+        item.status === "admitted" &&
+        item.videoId
+            ? [
+                  {
+                      position: item.position,
+                      videoId: item.videoId,
+                      ...(selection.previewId
+                          ? { trackReference: item.trackReference }
+                          : {}),
+                  },
+              ]
+            : [],
+    );
 }

@@ -45,6 +45,92 @@ function GuildSetup({ guild }: { readonly guild: BrowserGuild }) {
     );
 }
 
+function VoiceChannels({
+    channels,
+    channelId,
+    channelsState,
+    channelsError,
+    disabled,
+    retryDisabled,
+    onChannel,
+    onRetry,
+}: {
+    readonly channels: readonly BrowserChannel[];
+    readonly channelId: string;
+    readonly channelsState: "idle" | "loading" | "ready" | "failed";
+    readonly channelsError: string;
+    readonly disabled: boolean;
+    readonly retryDisabled: boolean;
+    readonly onChannel: (id: string) => void;
+    readonly onRetry: () => void;
+}) {
+    return (
+        <>
+            {channelsState === "loading" && (
+                <p role="status">Получаем голосовые каналы…</p>
+            )}
+            {channelsState === "failed" && (
+                <div role="status">
+                    <p>Не удалось получить каналы. Обновите доступ.</p>
+                    {channelsError && <p>{channelsError}</p>}
+                    <ActionButton
+                        label="Повторить загрузку каналов"
+                        kind="refresh"
+                        disabled={retryDisabled}
+                        onClick={onRetry}
+                    />
+                </div>
+            )}
+            {channelsState === "ready" &&
+                (channels.length === 0 ? (
+                    <p>Доступных голосовых каналов нет.</p>
+                ) : (
+                    <div
+                        role="group"
+                        aria-label="Голосовой канал"
+                        data-selected-channel={channelId}
+                    >
+                        <div className="channel-tools">
+                            <span>Голосовые каналы</span>
+                            <ActionButton
+                                label="Сбросить выбор канала"
+                                kind="reset"
+                                className="room-reset"
+                                disabled={disabled || !channelId}
+                                onClick={() => onChannel("")}
+                            />
+                        </div>
+                        <ul>
+                            {channels.map((channel) => (
+                                <li key={channel.id}>
+                                    <button
+                                        type="button"
+                                        className="room-node channel-node"
+                                        data-channel-id={channel.id}
+                                        aria-label={`Голосовой канал: ${channel.name}`}
+                                        aria-pressed={channelId === channel.id}
+                                        disabled={disabled}
+                                        onClick={() => onChannel(channel.id)}
+                                    >
+                                        <ActionIcon kind="voice" />
+                                        <span
+                                            className="room-node-name"
+                                            title={channel.name}
+                                        >
+                                            {channel.name}
+                                            {channel.isCurrent && (
+                                                <small>Вы здесь</small>
+                                            )}
+                                        </span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+        </>
+    );
+}
 export default function RoomPicker({
     guilds,
     channels,
@@ -172,115 +258,16 @@ export default function RoomPicker({
                                     className="room-children"
                                 >
                                     {guild.id === guildId && (
-                                        <>
-                                            {channelsState === "loading" && (
-                                                <p role="status">
-                                                    Получаем голосовые каналы…
-                                                </p>
-                                            )}
-                                            {channelsState === "failed" && (
-                                                <div role="status">
-                                                    <p>
-                                                        Не удалось получить
-                                                        каналы. Обновите доступ.
-                                                    </p>
-                                                    {channelsError && (
-                                                        <p>{channelsError}</p>
-                                                    )}
-                                                    <ActionButton
-                                                        label="Повторить загрузку каналов"
-                                                        kind="refresh"
-                                                        disabled={retryDisabled}
-                                                        onClick={onRetry}
-                                                    />
-                                                </div>
-                                            )}
-                                            {channelsState === "ready" &&
-                                                (channels.length === 0 ? (
-                                                    <p>
-                                                        Доступных голосовых
-                                                        каналов нет.
-                                                    </p>
-                                                ) : (
-                                                    <div
-                                                        role="group"
-                                                        aria-label="Голосовой канал"
-                                                        data-selected-channel={
-                                                            channelId
-                                                        }
-                                                    >
-                                                        <div className="channel-tools">
-                                                            <span>
-                                                                Голосовые каналы
-                                                            </span>
-                                                            <ActionButton
-                                                                label="Сбросить выбор канала"
-                                                                kind="reset"
-                                                                className="room-reset"
-                                                                disabled={
-                                                                    disabled ||
-                                                                    !channelId
-                                                                }
-                                                                onClick={() =>
-                                                                    onChannel(
-                                                                        "",
-                                                                    )
-                                                                }
-                                                            />
-                                                        </div>
-                                                        <ul>
-                                                            {channels.map(
-                                                                (channel) => (
-                                                                    <li
-                                                                        key={
-                                                                            channel.id
-                                                                        }
-                                                                    >
-                                                                        <button
-                                                                            type="button"
-                                                                            className="room-node channel-node"
-                                                                            data-channel-id={
-                                                                                channel.id
-                                                                            }
-                                                                            aria-label={`Голосовой канал: ${channel.name}`}
-                                                                            aria-pressed={
-                                                                                channelId ===
-                                                                                channel.id
-                                                                            }
-                                                                            disabled={
-                                                                                disabled
-                                                                            }
-                                                                            onClick={() =>
-                                                                                onChannel(
-                                                                                    channel.id,
-                                                                                )
-                                                                            }
-                                                                        >
-                                                                            <ActionIcon kind="voice" />
-                                                                            <span
-                                                                                className="room-node-name"
-                                                                                title={
-                                                                                    channel.name
-                                                                                }
-                                                                            >
-                                                                                {
-                                                                                    channel.name
-                                                                                }
-                                                                                {channel.isCurrent && (
-                                                                                    <small>
-                                                                                        Вы
-                                                                                        здесь
-                                                                                    </small>
-                                                                                )}
-                                                                            </span>
-                                                                        </button>
-                                                                    </li>
-                                                                ),
-                                                            )}
-                                                        </ul>
-                                                    </div>
-                                                ))}
-                                        </>
+                                        <VoiceChannels
+                                            channels={channels}
+                                            channelId={channelId}
+                                            channelsState={channelsState}
+                                            channelsError={channelsError}
+                                            disabled={disabled}
+                                            retryDisabled={retryDisabled}
+                                            onChannel={onChannel}
+                                            onRetry={onRetry}
+                                        />
                                     )}
                                 </div>
                             </li>

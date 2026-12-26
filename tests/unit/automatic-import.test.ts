@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
     automaticImport,
+    canStartPlaylist,
+    importCapacity,
     sameImportContext,
+    selectedPlaylistItems,
 } from "@discordmusic/web/lib/automatic-import.js";
 import type { BrowserPlayback } from "@discordmusic/web/lib/playback.js";
 import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview.js";
@@ -72,6 +75,43 @@ const playback = (
 });
 
 describe("automatic import capacity and context", () => {
+    it("should_share_start_and_capacity_rules_with_manual_selection", () => {
+        //given
+        const stopped = { ...playback(0, "stopped"), cleanupComplete: true };
+
+        //when & then
+        expect(canStartPlaylist(stopped, "voice")).toBe(true);
+        expect(canStartPlaylist(stopped, "")).toBe(false);
+        expect(
+            canStartPlaylist({ ...stopped, cleanupComplete: false }, "voice"),
+        ).toBe(false);
+        expect(importCapacity(stopped, 150)).toBe(151);
+        expect(importCapacity(playback(148, "paused"), 150)).toBe(2);
+    });
+    it("should_keep_source_order_and_admitted_references_when_selection_is_unordered", () => {
+        //given / when
+        const items = selectedPlaylistItems(
+            { ...preview, previewId: "preview" },
+            [2, 1, 0, 2],
+        );
+
+        //then
+        expect(items).toEqual([
+            {
+                position: 0,
+                videoId: "abcdefghijk",
+                trackReference: sessionTrack.trackReference,
+            },
+            {
+                position: 2,
+                videoId: "lmnopqrstuv",
+                trackReference: sessionTrack.trackReference,
+            },
+        ]);
+        expect(selectedPlaylistItems(preview, [0])[0]).not.toHaveProperty(
+            "trackReference",
+        );
+    });
     it("should_select_ordered_available_prefix_and_report_remainder_when_only_two_slots_remain", () => {
         //given
         const current = playback(148);

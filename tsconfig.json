@@ -14,7 +14,7 @@
         "types": ["node"],
         "noEmit": true,
         "paths": {
-            "@discordmusic/web/*": ["./apps/web/src/*"],
+            "@discordmusic/web/*": ["./apps/web/src/*", "./apps/web/src/*.ts"],
             "@discordmusic/*": ["./src/*"]
         }
     },

@@ -46,6 +46,10 @@
 
 [Раздел документа][doc-11]
 
+## Полировка декомпозиции и размера кода
+
+[Раздел документа][polish]
+
 ## Отложенные направления
 
 [Раздел документа][doc-12]
@@ -70,6 +74,8 @@
   general-roadmap/diagnostics-and-priorities.md#производительность-аудиотракта
 [doc-11]:
   general-roadmap/diagnostics-and-priorities.md#открытые-проверки-и-наблюдения
+[polish]:
+  general-roadmap/diagnostics-and-priorities.md#полировка-декомпозиции-и-размера-кода
 [doc-12]: general-roadmap/diagnostics-and-priorities.md#отложенные-направления
 [doc-13]: general-roadmap/diagnostics-and-priorities.md#условия-завершения
 [navigation]: README.md

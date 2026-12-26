@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createPlaybackTimeline } from "@discordmusic/web/lib/playback-clock.js";
 import {
     addPlaylistItems,
     applyPosition,
@@ -54,6 +55,72 @@ const playing = {
 };
 const response = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
+
+describe("player position subscriptions", () => {
+    it("should_notify_only_the_progress_subscriber_when_six_frames_arrive", () => {
+        //given
+        const render = vi.fn();
+        const tick = vi.fn();
+        const player = createPlaybackTimeline(render);
+        const initial = parsePlayback(playing);
+
+        player.reset(initial);
+        const unsubscribe = player.clock.subscribe(tick);
+
+        //when
+        for (let step = 1; step <= 6; step++) {
+            player.acceptPosition({ ...initial, positionMs: step * 1000 });
+        }
+
+        player.acceptPosition({ ...initial, positionMs: 6000 });
+        player.acceptPosition({ ...initial, positionMs: 7000, revision: 0 });
+        player.acceptSnapshot(initial);
+
+        //then
+        expect(render).toHaveBeenCalledTimes(1);
+        expect(tick).toHaveBeenCalledTimes(6);
+        expect(player.clock.read()).toBe(6000);
+        expect(player.current?.positionMs).toBe(6000);
+        unsubscribe();
+        player.acceptPosition({ ...initial, positionMs: 7000 });
+        expect(tick).toHaveBeenCalledTimes(6);
+        expect(player.clock.read()).toBe(7000);
+    });
+    it("should_preserve_position_on_queue_change_and_reset_it_on_track_change", () => {
+        //given
+        const render = vi.fn();
+        const player = createPlaybackTimeline(render);
+        const other = createPlaybackTimeline(vi.fn());
+        const initial = parsePlayback(playing);
+
+        player.reset(initial);
+        player.acceptPosition({ ...initial, positionMs: 4800 });
+
+        //when
+        const changed = player.acceptSnapshot({
+            ...initial,
+            revision: 3,
+            queueVersion: 2,
+        });
+
+        //then
+        expect(changed.positionMs).toBe(4800);
+        expect(player.clock.read()).toBe(4800);
+        expect(other.clock.read()).toBe(0);
+        const next = {
+            ...changed,
+            revision: 4,
+            currentItemId: runtimeId,
+            positionMs: 0,
+        };
+
+        player.acceptSnapshot(next);
+        player.acceptPosition({ ...initial, positionMs: 5000 });
+        expect(render).toHaveBeenCalledTimes(3);
+        expect(render).toHaveBeenLastCalledWith(next);
+        expect(player.clock.read()).toBe(0);
+    });
+});
 
 describe("browser playback contract and ordering", () => {
     it("should_translate_a_waiting_deadline_from_server_time_and_reject_missing_clocks", () => {

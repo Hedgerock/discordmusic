@@ -162,3 +162,51 @@ describe("project code style", () => {
         expect(ignored.every(Boolean)).toBe(true);
     });
 });
+
+describe("web source size limits", () => {
+    it.each([
+        ["app/size-fixture.tsx", 200],
+        ["hooks/use-size-fixture.ts", 250],
+    ] as const)(
+        "should_enforce_function_size_in_%s_at_%i_code_lines",
+        async (path, max) => {
+            //given
+            const filename = resolve(root, "apps/web/src", path);
+            const inspect = async (length: number) => {
+                const source = [
+                    "export function example(){",
+                    "",
+                    "// explanation",
+                    ...Array<string>(length - 2).fill("Math.random();"),
+                    "}",
+                ].join("\n");
+                const [result] = await engine.lintText(source, {
+                    filePath: filename,
+                });
+
+                return result!.messages.map((message) => message.ruleId);
+            };
+
+            //when & then
+            expect(await inspect(max)).toEqual([]);
+            expect(await inspect(max + 1)).toEqual(["max-lines-per-function"]);
+        },
+    );
+
+    it("should_include_comments_in_the_physical_file_limit", async () => {
+        //given
+        const source = "// explanation\n".repeat(350);
+
+        //when
+        const [allowed] = await engine.lintText(source, { filePath });
+        const [tooLong] = await engine.lintText(source + "// more\n", {
+            filePath,
+        });
+
+        //then
+        expect(allowed!.messages).toEqual([]);
+        expect(tooLong!.messages.map((message) => message.ruleId)).toEqual([
+            "max-lines",
+        ]);
+    });
+});

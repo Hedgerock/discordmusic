@@ -71,4 +71,28 @@ export default defineConfig(
         languageOptions: { globals: globals.browser },
         rules: { "project-style/hook-spacing": "error" },
     },
+    {
+        files: ["apps/web/src/**/*.tsx", "apps/web/src/hooks/**/*.ts"],
+        rules: {
+            "max-lines": ["error", { max: 350 }],
+        },
+    },
+    {
+        files: ["apps/web/src/hooks/**/*.ts"],
+        rules: {
+            "max-lines-per-function": [
+                "error",
+                { max: 250, skipBlankLines: true, skipComments: true },
+            ],
+        },
+    },
+    {
+        files: ["apps/web/src/**/*.tsx"],
+        rules: {
+            "max-lines-per-function": [
+                "error",
+                { max: 200, skipBlankLines: true, skipComments: true },
+            ],
+        },
+    },
 );

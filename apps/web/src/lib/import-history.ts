@@ -1,5 +1,6 @@
 import type { BrowserPlaylistImport } from "@discordmusic/web/lib/playlist-import";
 import { playlistImportError } from "@discordmusic/web/lib/playlist-import";
+import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview";
 import {
     PlaylistPreviewFailure,
     unavailableReasons,
@@ -53,5 +54,33 @@ export function importHistory(operation: BrowserPlaylistImport): ImportHistory {
             title: entry.title,
             reason: importExclusionReason(entry.code),
         })),
+    };
+}
+
+export function previewHistory(
+    result: BrowserPlaylistPreview,
+    excluded: BrowserPlaylistPreview["items"],
+    importMessage: string,
+): ImportHistory {
+    return {
+        summary: importMessage || `Прочитано позиций: ${result.items.length}.`,
+        excluded: [
+            ...result.items.flatMap((item) =>
+                item.status === "unavailable"
+                    ? [
+                          {
+                              position: item.position,
+                              title: item.title,
+                              reason: importExclusionReason(item.code),
+                          },
+                      ]
+                    : [],
+            ),
+            ...excluded.map((item) => ({
+                position: item.position,
+                title: item.title,
+                reason: importExclusionReason("QUEUE_FULL"),
+            })),
+        ].sort((a, b) => a.position - b.position),
     };
 }

@@ -69,6 +69,11 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- Playback position updates now refresh only the progress display. The queue,
+  history, import form and visualization panel stay mounted without rendering
+  again for each position event. Room access, player commands, playlist
+  selection and queue movement have separate hooks.
+
 - Playback controls sit lower so the expanded track details have more room.
   Command feedback appears beside the controls on wide screens and above them on
   narrow screens.

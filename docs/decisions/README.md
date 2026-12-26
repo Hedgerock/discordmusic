@@ -150,3 +150,7 @@
   панель][progressive]
 
 [progressive]: records/ADR-0037-progressive-import-and-player-workspace.md
+
+- [ADR-0038. Границы компонентов и обновлений плеера][player-boundaries]
+
+[player-boundaries]: records/ADR-0038-player-component-boundaries.md
