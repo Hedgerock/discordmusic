@@ -59,10 +59,40 @@ function readChannels(db: DatabaseSync, guildIds: Iterable<string>) {
     return channels;
 }
 
-export function loadGuildSettings(file: string, guildIds: readonly string[]) {
+export function loadGuildSettings(
+    file: string,
+    guildIds: readonly string[] | undefined,
+) {
     const saved: ReadonlyMap<string, string | undefined> = withDatabase(
         file,
-        (db) => readChannels(db, guildIds),
+        (db) => {
+            if (guildIds) {
+                return readChannels(db, guildIds);
+            }
+
+            const bindings = new Map<string, string>();
+            const rows = db.prepare(
+                "SELECT guild_id, text_channel_id FROM guild_settings ORDER BY guild_id",
+            );
+
+            for (const {
+                guild_id: id,
+                text_channel_id: channel,
+            } of rows.iterate()) {
+                if (
+                    typeof id !== "string" ||
+                    !isDiscordId(id) ||
+                    typeof channel !== "string" ||
+                    !isDiscordId(channel)
+                ) {
+                    throw new Error("Invalid stored guild settings");
+                }
+
+                bindings.set(id, channel);
+            }
+
+            return bindings;
+        },
     );
 
     return {

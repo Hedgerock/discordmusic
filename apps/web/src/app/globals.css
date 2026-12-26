@@ -897,6 +897,19 @@ main,
     font-size: 12px;
     min-width: 0;
 }
+.guild-setup > div {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+    line-height: 1.4;
+}
+.guild-setup > div > span {
+    color: #bdc9bf;
+}
+.guild-setup a {
+    color: #bce8af;
+    text-underline-offset: 3px;
+}
 .room-node svg {
     flex: 0 0 16px;
     width: 16px;

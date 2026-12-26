@@ -163,6 +163,43 @@ describe("Discord OAuth HTTP boundary", () => {
             expect(request).toHaveBeenCalledOnce();
         },
     );
+    it("should_expose_invitation_names_only_when_the_actor_can_manage_the_server", async () => {
+        //given
+        const request = vi.fn<typeof fetch>().mockResolvedValue(
+            json([
+                { id: "1", name: "Hidden", permissions: "1048576" },
+                {
+                    id: "2",
+                    name: "Managed",
+                    permissions: "1152921504606847008",
+                },
+                { id: "3", name: "Admin", permissions: "8" },
+                { id: "4", name: "Managed", owner: true },
+                { id: "5", name: "Invalid", permissions: "-1" },
+                { id: "6", name: "Missing" },
+                { id: "7", name: "Invalid", permissions: 32 },
+            ]),
+        );
+        const provider = new DiscordOAuth(config, request);
+
+        //when
+        const memberships = await provider.memberships(
+            token.access_token,
+            new AbortController().signal,
+        );
+
+        //then
+        expect(memberships).toEqual([
+            { id: "1" },
+            { id: "2", invitationName: "Managed" },
+            { id: "3", invitationName: "Admin" },
+            { id: "4", invitationName: "Managed" },
+            { id: "5" },
+            { id: "6" },
+            { id: "7" },
+        ]);
+        expect(request).toHaveBeenCalledTimes(1);
+    });
     it("should_filter_guild_ids_without_trusting_oauth_permissions_when_memberships_are_read", async () => {
         //given
         const guildId = "123456789012345678";

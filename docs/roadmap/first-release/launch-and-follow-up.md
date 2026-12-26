@@ -128,6 +128,11 @@ Discord-аккаунтами в одном голосовом канале пр�
 
 ## После первой беты
 
+Для просмотра истории [мониторинга][monitor] рассмотреть Grafana или аналог.
+Сравнить удобство графиков доступности, времени ответа и отказов
+воспроизведения, сложность развёртывания и настройку доступа. Выбор панели не
+входит в условия выпуска беты.
+
 Для Spotify предстоит проверить доступ к плейлистам и источник аудио.
 
 [Треки и публичные плейлисты YouTube Music][youtube-music] имеют отдельную
@@ -165,6 +170,7 @@ Document PiP, перемотка, полный поиск, собственна�
 [doc-22]:
   ../../testing/startup-diagnostics-testing.md#редкое-ожидание-первого-запуска
 [navigation]: ../first-release.md
+[monitor]: ../../monitoring.md
 [youtube-music]: ../youtube-music.md
 [shared-decision]:
   ../../decisions/records/ADR-0034-shared-queue-contributors-and-import.md

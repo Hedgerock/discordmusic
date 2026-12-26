@@ -34,6 +34,57 @@ function temporaryFile() {
 }
 
 describe("persistent guild settings", () => {
+    it("should_load_saved_channels_only_after_explicit_discovery_opt_in", () => {
+        //given
+        const file = temporaryFile();
+        const auto = {
+            DISCORD_TOKEN: environment.DISCORD_TOKEN,
+            DISCORD_GUILD_DISCOVERY: "1",
+        };
+
+        //when
+        const empty = readPersistentConfig(auto, file);
+        const seeded = readPersistentConfig(environment, file);
+
+        seeded.settings.commit();
+        const restored = readPersistentConfig(auto, file);
+
+        //then
+        expect(empty.config.guilds).toEqual([]);
+        expect(restored.config.discoverGuilds).toBe(true);
+        expect(restored.config.guilds).toEqual(seeded.config.guilds);
+        expect(restored.settings.changes).toEqual([]);
+        expect(seeded.config.discoverGuilds).toBe(false);
+        expect(() =>
+            readPersistentConfig(
+                { ...auto, DISCORD_GUILD_DISCOVERY: "0" },
+                file,
+            ),
+        ).toThrow("DISCORD_GUILD_ID");
+    });
+
+    it.each([
+        { DISCORD_GUILD_ID: primary },
+        { DISCORD_TEXT_CHANNEL_ID: first },
+        { DISCORD_ADDITIONAL_GUILDS: extra },
+        { DISCORD_GUILD_DISCOVERY: "true" },
+    ])("should_reject_ambiguous_discovery_settings_when_given_%j", (input) => {
+        //given
+        const file = temporaryFile();
+
+        //when & then
+        expect(() =>
+            readPersistentConfig(
+                {
+                    DISCORD_TOKEN: environment.DISCORD_TOKEN,
+                    DISCORD_GUILD_DISCOVERY: "1",
+                    ...input,
+                },
+                file,
+            ),
+        ).toThrow("DISCORD_GUILD_DISCOVERY");
+    });
+
     it("should_scope_saved_bindings_to_explicit_guilds_and_preserve_exact_ids", () => {
         //given
         const file = temporaryFile();

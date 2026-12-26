@@ -10,6 +10,7 @@ import type { WebAuthConfig } from "@discordmusic/app/web-auth-config.js";
 export interface BackendConfig {
     readonly token: string;
     readonly guilds: readonly GuildPlaybackConfig[];
+    readonly discoverGuilds?: boolean;
     readonly ffmpegPath: string;
     readonly apiKey?: string;
     readonly youtubeApiKey?: string;

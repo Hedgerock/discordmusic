@@ -13,6 +13,8 @@ export interface BrowserGuild {
     readonly name: string;
     readonly iconUrl?: string;
     readonly hasCurrentVoice?: boolean;
+    readonly setupRequired?: true;
+    readonly inviteClientId?: string;
     readonly voice?:
         | { readonly channels: readonly BrowserChannel[] }
         | { readonly error: string };
@@ -40,6 +42,31 @@ const named = (value: unknown): value is BrowserGuild =>
     typeof value.name === "string" &&
     value.name.length > 0 &&
     Array.from(value.name).length <= 100;
+
+export function playableGuild(guild: BrowserGuild) {
+    return !guild.setupRequired && !guild.inviteClientId;
+}
+
+function validGuild(value: unknown) {
+    if (!named(value)) {
+        return false;
+    }
+
+    if (value.inviteClientId !== undefined && !id(value.inviteClientId)) {
+        return false;
+    }
+
+    if (value.setupRequired !== undefined && value.setupRequired !== true) {
+        return false;
+    }
+
+    return (
+        playableGuild(value) ||
+        (!(value.setupRequired && value.inviteClientId) &&
+            value.hasCurrentVoice === undefined &&
+            value.voice === undefined)
+    );
+}
 
 // Backend reads have a 20-second operation budget; allow transport and JSON consumption.
 export const authReadTimeoutMs = 25_000;
@@ -217,15 +244,25 @@ export async function readGuilds(
         !object(value) ||
         !Array.isArray(value.guilds) ||
         value.guilds.length > 1000 ||
-        !value.guilds.every(named)
+        !value.guilds.every(validGuild)
     ) {
         throw new ApiFailure(503, "INVALID_RESPONSE");
     }
 
     return value.guilds.map(
-        ({ id, name, iconUrl, hasCurrentVoice, voice }: BrowserGuild) => ({
+        ({
             id,
             name,
+            iconUrl,
+            hasCurrentVoice,
+            voice,
+            setupRequired,
+            inviteClientId,
+        }: BrowserGuild) => ({
+            id,
+            name,
+            ...(setupRequired ? { setupRequired } : {}),
+            ...(inviteClientId ? { inviteClientId } : {}),
             ...(hasCurrentVoice === true ? { hasCurrentVoice } : {}),
             ...(hasCurrentVoice === true && voice !== undefined
                 ? { voice: parseVoice(voice) }

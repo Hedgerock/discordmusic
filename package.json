@@ -32,6 +32,7 @@
         "http:smoke": "npm run build:server && node --enable-source-maps dist/http-smoke.js",
         "setup:web-tests": "node scripts/setup-web-tests.mjs",
         "server:start": "npm run build:server && node --enable-source-maps --env-file=.env dist/server.js",
+        "monitor": "node src/monitor.ts",
         "session:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/session-smoke.js",
         "queue:smoke": "npm run build:server && node --enable-source-maps --env-file=.env dist/queue-smoke.js",
         "analysis:smoke": "npm run build:server && node --enable-source-maps dist/audio-analysis-smoke.js",

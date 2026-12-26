@@ -136,7 +136,7 @@ export class DiscordWebDirectory implements UserDirectoryPort {
                 return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
             }
 
-            if (guild.available) {
+            if (guild.available && this.client.guilds.cache.get(id) === guild) {
                 const voiceId = guild.voiceStates.cache.get(actorId)?.channelId;
                 const voice = voiceId
                     ? guild.channels.cache.get(voiceId)
@@ -190,7 +190,11 @@ export class DiscordWebDirectory implements UserDirectoryPort {
 
             const fetched = await this.reads.read(guild, this.signal);
 
-            if (!this.ready() || !guild.available) {
+            if (
+                !this.ready() ||
+                !guild.available ||
+                this.client.guilds.cache.get(guildId) !== guild
+            ) {
                 return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
             }
 

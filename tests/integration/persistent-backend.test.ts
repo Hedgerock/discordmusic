@@ -8,6 +8,7 @@ import type { Guild, TextChannel } from "discord.js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
+import { DiscordWebDirectory } from "@discordmusic/adapters/discord/web-directory.js";
 import { queueRuntimeFromRunner } from "../support/queue-runtime.js";
 import type { QueueRuntimeFactory } from "@discordmusic/adapters/session/queue-sessions.js";
 import { startMusicBackend } from "@discordmusic/app/start-music-backend.js";
@@ -150,6 +151,137 @@ describe("persistent Discord client and session assembly", () => {
         }
 
         vi.useRealTimers();
+    });
+    it("should_follow_installation_removal_and_fresh_gateway_membership_without_exposing_other_servers", async () => {
+        //given
+        const { client, createClient, verify } = setup();
+        const store = new WebSessions();
+        const login = store.begin();
+
+        store.claim(login.attempt.state, login.browser);
+        const session = store.finish(login.attempt, {
+            user: { id: request.actorId, displayName: "Listener" },
+            accessToken: "private-token",
+            expiresAt: Date.now() + 60_000,
+        });
+        const active = request.guildId;
+        const clientId = "567890123456789012";
+        const add = (id: string) => {
+            const guild = {
+                id,
+                name: "Server " + id,
+                available: true,
+                members: { fetch: vi.fn().mockResolvedValue({}) },
+                voiceStates: { cache: new Map() },
+            };
+
+            client.guilds.cache.set(id, guild as unknown as Guild);
+
+            return guild;
+        };
+        const first = add(active);
+        const hidden = add("333");
+        const memberships = vi
+            .fn()
+            .mockResolvedValue([
+                { id: active, invitationName: "First" },
+                { id: "222", invitationName: "Second" },
+                { id: "444" },
+            ]);
+        const backend = await startMusicBackend(
+            {
+                ...config,
+                discoverGuilds: true,
+                auth: {
+                    publicOrigin: "http://127.0.0.1:3000",
+                    clientId,
+                    clientSecret: "private-secret",
+                    secureCookies: false,
+                },
+            },
+            {
+                createClient,
+                verify,
+                webAuth: {
+                    store,
+                    provider: {
+                        authorizationUrl: () => "",
+                        exchange: async () => {
+                            throw new Error();
+                        },
+                        guildIds: vi.fn(),
+                        memberships,
+                    },
+                    directory: (signal) =>
+                        new DiscordWebDirectory(client, () => true, signal),
+                },
+            },
+        );
+
+        opened.push(backend);
+        const get = (path: string) =>
+            fetch(`http://127.0.0.1:${backend.address.port}/api/${path}`, {
+                headers: { Cookie: `dm_session=${session.token}` },
+            });
+        const list = async () => (await get("guilds")).json();
+        const revision = async () =>
+            ((await (await get("session")).json()) as { voiceRevision: string })
+                .voiceRevision;
+        const ready = (ids: string[]) =>
+            client.emit(
+                Events.Raw,
+                { t: "READY", d: { guilds: ids.map((id) => ({ id })) } },
+                0,
+            );
+        const playable = { id: active, name: first.name };
+        const invite = { id: "222", name: "Second", inviteClientId: clientId };
+        const setupRequired = {
+            id: "222",
+            name: "Server 222",
+            setupRequired: true,
+        };
+
+        //when & then
+        ready([active, "333"]);
+        expect(await list()).toEqual({ guilds: [playable, invite] });
+        expect(hidden.members.fetch).not.toHaveBeenCalled();
+        expect(memberships).toHaveBeenCalledTimes(1);
+        const initial = await revision();
+        const second = add("222");
+
+        client.emit(Events.Raw, { t: "GUILD_CREATE", d: { id: "222" } }, 0);
+        client.emit(Events.GuildCreate, second as unknown as Guild);
+        expect(await revision()).not.toBe(initial);
+        expect(await list()).toEqual({ guilds: [playable, setupRequired] });
+        expect((await get("guilds/222/voice-channels")).status).toBe(404);
+        expect((await get("guilds/222/playback")).status).toBe(404);
+        first.available = false;
+        client.emit(
+            Events.Raw,
+            { t: "GUILD_DELETE", d: { id: active, unavailable: true } },
+            0,
+        );
+        client.emit(Events.GuildUnavailable, first as unknown as Guild);
+        expect(await list()).toEqual({ guilds: [setupRequired] });
+        first.available = true;
+        client.emit(Events.GuildAvailable, first as unknown as Guild);
+        expect(await list()).toEqual({ guilds: [playable, setupRequired] });
+        client.emit(Events.Raw, { t: "GUILD_DELETE", d: { id: "222" } }, 0);
+        client.guilds.cache.delete("222");
+        client.emit(Events.GuildDelete, second as unknown as Guild);
+        expect(await list()).toEqual({ guilds: [playable, invite] });
+        ready(["333"]);
+        client.emit(Events.ShardReady, 0, new Set());
+        expect(await list()).toEqual({
+            guilds: [
+                { id: active, name: "First", inviteClientId: clientId },
+                invite,
+            ],
+        });
+        expect((await get(`guilds/${active}/playback`)).status).toBe(404);
+        await backend.close();
+        expect(client.listenerCount(Events.Raw)).toBe(0);
+        expect(client.listenerCount(Events.GuildCreate)).toBe(0);
     });
     it("should_reopen_both_guilds_without_replaying_anything_after_a_channel_change", async () => {
         //given

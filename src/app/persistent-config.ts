@@ -10,6 +10,28 @@ import {
 import { BackendFailure } from "@discordmusic/app/backend-failure.js";
 
 function configuredGuilds(environment: NodeJS.ProcessEnv) {
+    const discovery = environment.DISCORD_GUILD_DISCOVERY?.trim();
+
+    if (discovery === "1") {
+        if (
+            environment.DISCORD_GUILD_ID?.trim() ||
+            environment.DISCORD_TEXT_CHANNEL_ID?.trim() ||
+            environment.DISCORD_ADDITIONAL_GUILDS?.trim()
+        ) {
+            throw new BackendFailure(
+                "configuration: DISCORD_GUILD_DISCOVERY requires empty guild and text channel settings",
+            );
+        }
+
+        return undefined;
+    }
+
+    if (discovery && discovery !== "0") {
+        throw new BackendFailure(
+            "configuration: invalid DISCORD_GUILD_DISCOVERY",
+        );
+    }
+
     const primary = readId(environment.DISCORD_GUILD_ID, "DISCORD_GUILD_ID");
     const channel = environment.DISCORD_TEXT_CHANNEL_ID?.trim();
     const requested = new Map<string, string | undefined>([
@@ -56,12 +78,14 @@ export function readPersistentConfig(
     const requested = configuredGuilds(environment);
 
     try {
-        const storage = loadGuildSettings(file, [...requested.keys()]);
+        const storage = loadGuildSettings(
+            file,
+            requested ? [...requested.keys()] : undefined,
+        );
         const guilds: GuildPlaybackConfig[] = [];
         const changes: GuildPlaybackConfig[] = [];
 
-        // Only explicitly enabled guilds can reach the runtime.
-        for (const [guildId, channel] of requested) {
+        for (const [guildId, channel] of requested ?? storage.saved) {
             const saved = storage.saved.get(guildId);
             const textChannelId = channel ?? saved;
 
@@ -86,7 +110,11 @@ export function readPersistentConfig(
         };
 
         return {
-            config: { ...options, guilds: Object.freeze(guilds) },
+            config: {
+                ...options,
+                guilds: Object.freeze(guilds),
+                discoverGuilds: !requested,
+            },
             settings,
         };
     } catch (cause: unknown) {

@@ -14,7 +14,7 @@ import {
     sessionRequest as request,
 } from "../support/session-fixture.js";
 
-function setup() {
+function setup(installed?: (id: string) => boolean) {
     const client = new Client({
         intents: [],
         rest: { hashSweepInterval: 0, handlerSweepInterval: 0 },
@@ -70,6 +70,7 @@ function setup() {
         ]),
         ready,
         cancellation.signal,
+        installed,
     );
 
     return {
@@ -94,6 +95,29 @@ function setup() {
 }
 describe("fresh Discord playback access", () => {
     afterEach(() => vi.useRealTimers());
+    it("should_deny_stale_cached_guilds_and_revoke_an_inflight_check_on_removal", async () => {
+        //given
+        let installed = false;
+        const context = setup(() => installed);
+
+        //when & then
+        expect(await context.check("read")).toEqual({
+            status: "rejected",
+            code: "GUILD_UNAVAILABLE",
+        });
+        installed = true;
+        const pending = context.check();
+
+        installed = false;
+        expect(await pending).toEqual({
+            status: "rejected",
+            code: "GUILD_UNAVAILABLE",
+        });
+        installed = true;
+        expect(await context.check("read")).toMatchObject({
+            status: "available",
+        });
+    });
     it("should_reuse_the_voice_read_only_within_one_start_check", async () => {
         //given
         const context = setup();

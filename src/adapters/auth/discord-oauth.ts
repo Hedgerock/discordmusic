@@ -1,5 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 
+import { PermissionFlagsBits } from "discord.js";
+
 import type { WebAuthConfig } from "@discordmusic/app/web-auth-config.js";
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import {
@@ -7,12 +9,29 @@ import {
     checkAbort,
 } from "@discordmusic/adapters/auth/auth-types.js";
 import type {
+    OAuthGuild,
     OAuthIdentity,
     OAuthProvider,
 } from "@discordmusic/adapters/auth/auth-types.js";
 
 const object = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === "object" && !Array.isArray(value);
+
+function canInvite(guild: Record<string, unknown>) {
+    if (guild.owner === true) {
+        return true;
+    }
+
+    const permissions = guild.permissions;
+    const manage =
+        PermissionFlagsBits.ManageGuild | PermissionFlagsBits.Administrator;
+
+    return (
+        typeof permissions === "string" &&
+        /^\d{1,20}$/.test(permissions) &&
+        (BigInt(permissions) & manage) !== 0n
+    );
+}
 
 export class DiscordOAuth implements OAuthProvider {
     constructor(
@@ -236,6 +255,16 @@ export class DiscordOAuth implements OAuthProvider {
             return [];
         }
 
+        const memberships = await this.memberships(accessToken, signal);
+
+        return memberships
+            .map(({ id }) => id)
+            .filter((id) => configured.includes(id));
+    }
+    async memberships(
+        accessToken: string,
+        signal: AbortSignal,
+    ): Promise<readonly OAuthGuild[]> {
         const result = await this.json(
             "https://discord.com/api/v10/users/@me/guilds?limit=200",
             {
@@ -252,7 +281,7 @@ export class DiscordOAuth implements OAuthProvider {
             throw new AuthFailure("AUTH_UNAVAILABLE", 503);
         }
 
-        const found = new Set<string>();
+        const found = new Map<string, OAuthGuild>();
 
         for (const guild of result as unknown[]) {
             if (
@@ -263,11 +292,21 @@ export class DiscordOAuth implements OAuthProvider {
                 throw new AuthFailure("AUTH_UNAVAILABLE", 503);
             }
 
-            if (configured.includes(guild.id)) {
-                found.add(guild.id);
+            if (!found.has(guild.id)) {
+                const name = guild.name;
+
+                found.set(guild.id, {
+                    id: guild.id,
+                    ...(typeof name === "string" &&
+                    name.trim() &&
+                    Array.from(name).length <= 100 &&
+                    canInvite(guild)
+                        ? { invitationName: name }
+                        : {}),
+                });
             }
         }
 
-        return [...found];
+        return [...found.values()];
     }
 }

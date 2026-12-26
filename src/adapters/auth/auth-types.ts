@@ -24,7 +24,15 @@ export interface OAuthIdentity {
     readonly accessToken: string;
     readonly expiresAt: number;
 }
+export interface OAuthGuild {
+    readonly id: string;
+    readonly invitationName?: string;
+}
 export interface OAuthProvider {
+    memberships?(
+        accessToken: string,
+        signal: AbortSignal,
+    ): Promise<readonly OAuthGuild[]>;
     authorizationUrl(state: string, challenge: string): string;
     exchange(
         code: string,

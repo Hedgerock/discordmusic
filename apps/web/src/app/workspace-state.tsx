@@ -1,4 +1,5 @@
 import MusicMascot from "@discordmusic/web/app/music-mascot";
+import { playableGuild } from "@discordmusic/web/lib/auth";
 import type { BrowserGuild } from "@discordmusic/web/lib/auth";
 
 export function WorkspaceOpening() {
@@ -41,6 +42,18 @@ function welcomeMessage({ anonymous, unavailable, guilds }: WelcomeProps) {
             mood: "quiet",
             title: "Пока нет доступных серверов",
             hint: "Убедитесь, что бот добавлен на ваш сервер, и обновите доступ.",
+        } as const;
+    }
+
+    if (!guilds.some(playableGuild)) {
+        const installed = guilds.some((guild) => guild.setupRequired);
+
+        return {
+            mood: "curious",
+            title: installed ? "Бот уже на сервере" : "Добавьте бота на сервер",
+            hint: installed
+                ? "Для запуска плеера нужно настроить текстовый канал для сообщений бота."
+                : "В разделе «Ваша комната» выберите сервер и подтвердите установку в Discord.",
         } as const;
     }
 

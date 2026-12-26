@@ -18,6 +18,12 @@ empty to reuse the saved value or set a new one and restart to change it. Smoke
 commands still require an explicit channel. See the [multi-server
 example][settings] for `DISCORD_ADDITIONAL_GUILDS`.
 
+To discover installations automatically, set `DISCORD_GUILD_DISCOVERY=1` and
+clear `DISCORD_GUILD_ID`, `DISCORD_TEXT_CHANNEL_ID` and
+`DISCORD_ADDITIONAL_GUILDS`. This enables **all** installed servers with saved
+bindings. New servers show a setup notice until you configure a text channel
+using the explicit mode above. Keep the default for a restricted server list.
+
 `/api/health` returns `200` while the Discord runtime is ready and `503` while
 unavailable. The page displays this readiness and provides playback controls
 after Discord sign-in and access verification. Ctrl+C requests session cleanup

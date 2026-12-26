@@ -4,7 +4,46 @@ import { useEffect, useState } from "react";
 
 import GuildIcon from "@discordmusic/web/app/guild-icon";
 import ActionButton, { ActionIcon } from "@discordmusic/web/app/action-button";
+import { playableGuild } from "@discordmusic/web/lib/auth";
 import type { BrowserChannel, BrowserGuild } from "@discordmusic/web/lib/auth";
+
+function inviteUrl(clientId: string, guildId: string) {
+    // View Channel, Send Messages, Connect and Speak.
+    const query = new URLSearchParams({
+        client_id: clientId,
+        scope: "bot",
+        permissions: "3148800",
+        guild_id: guildId,
+        disable_guild_select: "true",
+    });
+
+    return `https://discord.com/oauth2/authorize?${query}`;
+}
+
+function GuildSetup({ guild }: { readonly guild: BrowserGuild }) {
+    return (
+        <li className="room-node guild-setup">
+            <GuildIcon name={guild.name} url={guild.iconUrl} />
+            <div>
+                <div className="room-node-name" title={guild.name}>
+                    {guild.name}
+                </div>
+                {guild.inviteClientId ? (
+                    <a
+                        href={inviteUrl(guild.inviteClientId, guild.id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Добавить бота на сервер ${guild.name}`}
+                    >
+                        Добавить бота
+                    </a>
+                ) : (
+                    <span>Требуется настройка</span>
+                )}
+            </div>
+        </li>
+    );
+}
 
 export default function RoomPicker({
     guilds,
@@ -82,7 +121,7 @@ export default function RoomPicker({
             <nav className="room-tree" aria-label="Комнаты Discord">
                 {guildsState === "ready" && guilds.length > 0 && (
                     <ul aria-label="Сервер" data-selected-guild={guildId}>
-                        {guilds.map((guild) => (
+                        {guilds.filter(playableGuild).map((guild) => (
                             <li key={guild.id}>
                                 <button
                                     type="button"
@@ -246,6 +285,11 @@ export default function RoomPicker({
                                 </div>
                             </li>
                         ))}
+                        {guilds
+                            .filter((guild) => !playableGuild(guild))
+                            .map((guild) => (
+                                <GuildSetup key={guild.id} guild={guild} />
+                            ))}
                     </ul>
                 )}
             </nav>

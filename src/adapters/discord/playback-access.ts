@@ -17,6 +17,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
         private readonly guilds: ReadonlyMap<string, GuildPlaybackConfig>,
         private readonly isReady: () => boolean,
         private readonly signal: AbortSignal,
+        private readonly installed?: (id: string) => boolean,
     ) {}
     async check(
         guildId: string,
@@ -31,7 +32,11 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
         const configured = this.guilds.get(guildId);
         const guild = this.client.guilds.cache.get(guildId);
 
-        if (!configured || !guild || !guild.available) {
+        if (
+            !configured ||
+            !guild?.available ||
+            this.installed?.(guildId) === false
+        ) {
             return { status: "rejected", code: "GUILD_UNAVAILABLE" };
         }
 
@@ -108,6 +113,14 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
 
                 if (!this.isReady()) {
                     return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
+                }
+
+                if (
+                    !guild.available ||
+                    this.client.guilds.cache.get(guildId) !== guild ||
+                    this.installed?.(guildId) === false
+                ) {
+                    return { status: "rejected", code: "GUILD_UNAVAILABLE" };
                 }
 
                 return {

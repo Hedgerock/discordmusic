@@ -6095,6 +6095,54 @@ describe("production web page through the actual HTTP adapter", () => {
             };
         }
 
+        it("should_drop_the_selected_room_when_the_bot_is_removed_and_show_setup_after_installation", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            move("main");
+            await page.goto(origin + "/auth/discord");
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            let installed = false;
+
+            await page.route("**/api/guilds", async (route) => {
+                const state = installed
+                    ? { setupRequired: true }
+                    : { inviteClientId: "567890123456789012" };
+
+                await route.fulfill({
+                    json: {
+                        guilds: [{ id: guild, name: "Test guild", ...state }],
+                    },
+                });
+            });
+
+            //when
+            move("outside");
+            const invite = page.getByRole("link", {
+                name: "Добавить бота на сервер Test guild",
+            });
+
+            await invite.waitFor();
+
+            //then
+            expect(await page.locator(".player-deck").count()).toBe(0);
+            expect(await invite.getAttribute("href")).toBe(
+                `https://discord.com/oauth2/authorize?client_id=567890123456789012&scope=bot&permissions=3148800&guild_id=${guild}&disable_guild_select=true`,
+            );
+            installed = true;
+            move("main");
+            await page
+                .getByText("Требуется настройка", { exact: true })
+                .waitFor();
+            expect(await invite.count()).toBe(0);
+            expect(await page.locator("[data-guild-id]").count()).toBe(0);
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+
         it("should_follow_join_move_leave_and_return_without_restarting_music", async () => {
             //given
             const move = liveRoom();

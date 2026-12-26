@@ -11,6 +11,15 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- A local monitor checks the backend and optional web proxy. It records response
+  times, alerts after three consecutive failures and reports recovery. The log
+  rotates at 1 MiB and keeps one previous file.
+
+- Optional Discord server discovery updates open players after installation,
+  removal and reconnect. New servers show a setup notice. Eligible members can
+  open a Discord invitation for a specific server. Existing explicit lists
+  remain the default.
+
 - The backend saves verified text channels per Discord server in local SQLite.
   Existing environment settings remain valid. Queue, history and login sessions
   still expire on restart.

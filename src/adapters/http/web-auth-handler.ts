@@ -5,6 +5,7 @@ import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnos
 import type { WebAuthConfig } from "@discordmusic/app/web-auth-config.js";
 import type { UserDirectoryPort } from "@discordmusic/core/port/user-directory-port.js";
 import type {
+    AvailableGuild,
     AvailableVoiceChannel,
     VoiceDirectoryResult,
 } from "@discordmusic/core/model/user-directory.js";
@@ -34,12 +35,62 @@ export interface WebAuthOptions {
     readonly config: WebAuthConfig;
     readonly provider: OAuthProvider;
     readonly configuredGuildIds: readonly string[];
+    readonly discovery?: {
+        readonly isReady: () => boolean;
+        readonly installed: (id: string) => boolean;
+    };
     readonly directory: (signal: AbortSignal) => UserDirectoryPort;
     readonly watchVoice?: (changed: (actorId?: string) => void) => () => void;
     readonly store?: WebSessions;
     readonly maxInFlight?: number;
     readonly playback?: WebPlaybackOptions;
 }
+async function directoryScope(
+    options: WebAuthOptions,
+    token: string,
+    signal: AbortSignal,
+) {
+    const { configuredGuildIds, provider, discovery } = options;
+
+    if (!discovery) {
+        const ids = await provider.guildIds(token, configuredGuildIds, signal);
+
+        return {
+            ids,
+            visible: configuredGuildIds,
+            configured: configuredGuildIds,
+            invitations: [],
+        };
+    }
+
+    if (!discovery.isReady() || !provider.memberships) {
+        throw new AuthFailure("AUTH_UNAVAILABLE", 503);
+    }
+
+    const memberships = await provider.memberships(token, signal);
+
+    if (!discovery.isReady()) {
+        throw new AuthFailure("AUTH_UNAVAILABLE", 503);
+    }
+
+    const ids = memberships.map(({ id }) => id);
+    const visible = ids.filter(discovery.installed);
+    const configured = visible.filter((id) => configuredGuildIds.includes(id));
+    const invitations = memberships.flatMap(({ id, invitationName }) =>
+        invitationName && !discovery.installed(id)
+            ? [
+                  {
+                      id,
+                      name: invitationName,
+                      inviteClientId: options.config.clientId,
+                  },
+              ]
+            : [],
+    );
+
+    return { ids, visible, configured, invitations };
+}
+
 function cookie(request: IncomingMessage, name: string): string | undefined {
     const value = request.headers.cookie;
 
@@ -134,6 +185,28 @@ const messages: Record<string, string> = {
     GUILD_UNAVAILABLE: "Server unavailable.",
     DISCORD_UNAVAILABLE: "Discord is unavailable.",
 };
+
+function publicGuild(
+    { id, name, iconUrl, hasCurrentVoice }: AvailableGuild,
+    configured: readonly string[],
+    current: VoiceDirectoryResult | undefined,
+) {
+    const info = { id, name, ...(iconUrl ? { iconUrl } : {}) };
+
+    if (!configured.includes(id)) {
+        return { ...info, setupRequired: true };
+    }
+
+    if (hasCurrentVoice === true) {
+        return {
+            ...info,
+            hasCurrentVoice,
+            ...(current ? { voice: publicVoice(current) } : {}),
+        };
+    }
+
+    return info;
+}
 
 function publicChannels(channels: readonly AvailableVoiceChannel[]) {
     return channels.map(({ id, name, isCurrent }) => ({ id, name, isCurrent }));
@@ -579,26 +652,26 @@ export class WebAuthRoutes {
             }
 
             const result = await this.invoke(async (operation) => {
-                const ids = await this.options!.provider.guildIds(
-                    session.accessToken,
-                    this.options!.configuredGuildIds,
-                    operation,
-                );
+                const { ids, visible, configured, invitations } =
+                    await directoryScope(
+                        this.options!,
+                        session.accessToken,
+                        operation,
+                    );
 
                 this.assertCurrent(session);
                 checkAbort(operation);
                 const directory = this.options!.directory(operation);
-                const configured = this.options!.configuredGuildIds;
                 const voice = new BrowseVoiceChannels(configured, directory);
 
                 if (guildId !== undefined) {
                     return voice.execute(session.user.id, guildId, ids);
                 }
 
-                const list = await new BrowseGuilds(
-                    configured,
-                    directory,
-                ).execute(session.user.id, ids);
+                const list = await new BrowseGuilds(visible, directory).execute(
+                    session.user.id,
+                    ids,
+                );
 
                 if (list.status === "rejected") {
                     return list;
@@ -607,7 +680,8 @@ export class WebAuthRoutes {
                 this.assertCurrent(session);
                 checkAbort(operation);
                 const candidates = list.guilds.filter(
-                    (guild) => guild.hasCurrentVoice,
+                    (guild) =>
+                        configured.includes(guild.id) && guild.hasCurrentVoice,
                 );
                 const selected =
                     candidates.length === 1 ? candidates[0] : undefined;
@@ -618,7 +692,7 @@ export class WebAuthRoutes {
                     ? await voice.execute(session.user.id, selected.id, ids)
                     : undefined;
 
-                return { ...list, current };
+                return { ...list, current, configured, invitations };
             }, signal);
 
             this.assertCurrent(session);
@@ -652,19 +726,16 @@ export class WebAuthRoutes {
             payload =
                 "guilds" in result
                     ? {
-                          guilds: result.guilds.map(
-                              ({ id, name, iconUrl, hasCurrentVoice }) => ({
-                                  id,
-                                  name,
-                                  ...(iconUrl ? { iconUrl } : {}),
-                                  ...(hasCurrentVoice === true
-                                      ? { hasCurrentVoice }
-                                      : {}),
-                                  ...(hasCurrentVoice === true && result.current
-                                      ? { voice: publicVoice(result.current) }
-                                      : {}),
-                              }),
-                          ),
+                          guilds: [
+                              ...result.guilds.map((guild) =>
+                                  publicGuild(
+                                      guild,
+                                      result.configured,
+                                      result.current,
+                                  ),
+                              ),
+                              ...result.invitations,
+                          ],
                       }
                     : { channels: publicChannels(result.channels) };
         }

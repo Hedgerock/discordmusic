@@ -37,6 +37,7 @@ import {
     DiscordWebDirectory,
     GuildChannelReads,
 } from "@discordmusic/adapters/discord/web-directory.js";
+import { watchGuildInstallations } from "@discordmusic/adapters/discord/guild-installations.js";
 import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import type { WebAuthOptions } from "@discordmusic/adapters/http/web-auth-handler.js";
@@ -196,6 +197,9 @@ export async function startMusicBackend(
         config.guilds.map((guild) => [guild.guildId, guild]),
     );
     const configuredGuildIds = [...guilds.keys()];
+    const installations = config.discoverGuilds
+        ? watchGuildInstallations(client)
+        : undefined;
     const sessions = new QueueSessions({
         guildIds: configuredGuildIds,
         tracks: [sessionTrack],
@@ -231,7 +235,13 @@ export async function startMusicBackend(
         const combined = AbortSignal.any([lifecycle.signal, signal]);
         const access =
             dependencies.createAccess?.(client, isReady, combined) ??
-            new DiscordPlaybackAccess(client, guilds, isReady, combined);
+            new DiscordPlaybackAccess(
+                client,
+                guilds,
+                isReady,
+                combined,
+                installations?.has,
+            );
         const observedAccess: PlaybackAccessPort = trace
             ? {
                   check: (...args) =>
@@ -321,8 +331,21 @@ export async function startMusicBackend(
                       dependencies.webAuth?.provider ??
                       new DiscordOAuth(config.auth),
                   configuredGuildIds,
+                  ...(installations
+                      ? {
+                            discovery: {
+                                isReady,
+                                installed: installations.has,
+                            },
+                        }
+                      : {}),
                   watchVoice: (changed) =>
-                      watchVoiceRooms(client, configuredGuildIds, changed),
+                      watchVoiceRooms(
+                          client,
+                          configuredGuildIds,
+                          changed,
+                          config.discoverGuilds,
+                      ),
                   directory:
                       dependencies.webAuth?.directory ??
                       ((signal) =>
@@ -551,6 +574,7 @@ export async function startMusicBackend(
             client.off(Events.Invalidated, onInvalidated);
             client.off(Events.GuildUnavailable, onGuildUnavailable);
             client.off(Events.GuildDelete, onGuildUnavailable);
+            installations?.close();
             dependencies.signal?.removeEventListener("abort", onAbort);
 
             return clean;

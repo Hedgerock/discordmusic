@@ -7,6 +7,7 @@ import {
     authErrorDescription,
     authMessage,
     logoutSession,
+    playableGuild,
     readChannels,
     readGuilds,
     readSession,
@@ -321,7 +322,10 @@ export default function AuthPanel({
                 }
 
                 return {
-                    id: available.some((guild) => guild.id === previous.id)
+                    id: available.some(
+                        (guild) =>
+                            playableGuild(guild) && guild.id === previous.id,
+                    )
                         ? previous.id
                         : "",
                 };

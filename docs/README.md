@@ -12,6 +12,7 @@
 - [Зависимости][entry-6]
 - [Дизайн плеера][entry-7]
 - [Локальная разработка][entry-8]
+- [Мониторинг приложения][monitor]
 - [Исследования][entry-9]
 - [План развития][entry-10]
 - [Правила проекта][entry-11]
@@ -27,6 +28,7 @@
 [entry-6]: dependencies/README.md
 [entry-7]: design/README.md
 [entry-8]: development.md
+[monitor]: monitoring.md
 [entry-9]: research/README.md
 [entry-10]: roadmap/README.md
 [entry-11]: rules/README.md
