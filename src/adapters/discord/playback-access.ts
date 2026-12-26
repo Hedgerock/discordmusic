@@ -118,6 +118,7 @@ export class DiscordPlaybackAccess implements PlaybackAccessPort {
                 if (
                     !guild.available ||
                     this.client.guilds.cache.get(guildId) !== guild ||
+                    this.guilds.get(guildId) !== configured ||
                     this.installed?.(guildId) === false
                 ) {
                     return { status: "rejected", code: "GUILD_UNAVAILABLE" };

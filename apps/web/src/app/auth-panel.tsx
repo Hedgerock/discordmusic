@@ -85,6 +85,9 @@ export default function AuthPanel({
                 </div>
                 {view.kind === "authenticated" || view.kind === "ending" ? (
                     <RoomPicker
+                        csrfToken={view.session.csrfToken}
+                        onRefresh={requestRefresh}
+                        watching={Boolean(view.session.voiceRevision)}
                         guilds={guilds}
                         channels={channels}
                         guildId={guildId}
@@ -94,7 +97,6 @@ export default function AuthPanel({
                         accessError={accessError}
                         channelsError={channelsError}
                         disabled={view.kind === "ending"}
-
                         retryDisabled={
                             view.kind === "ending" || directory.validating
                         }

@@ -5,6 +5,14 @@ import { DatabaseSync } from "node:sqlite";
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
 
+export interface GuildChannelStore {
+    readonly pinned: (guildId: string) => boolean;
+    readonly save: (
+        binding: GuildPlaybackConfig,
+        previous: string | undefined,
+    ) => boolean;
+}
+
 function withDatabase<T>(file: string, operation: (db: DatabaseSync) => T): T {
     mkdirSync(dirname(file), { recursive: true });
     const db = new DatabaseSync(file, { timeout: 1000 });

@@ -145,6 +145,9 @@ export class DiscordWebDirectory implements UserDirectoryPort {
                 available.push({
                     id,
                     name: guild.name,
+                    ...(member.permissions?.has(PermissionFlagsBits.ManageGuild)
+                        ? { canManageGuild: true }
+                        : {}),
                     ...(accessibleVoice(voice, id, member)
                         ? { hasCurrentVoice: true }
                         : {}),

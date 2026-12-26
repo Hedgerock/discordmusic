@@ -36,15 +36,19 @@ async function fetchTextChannel(
     return text;
 }
 
-function checkTextPermissions(text: TextChannel, member: GuildMember) {
-    if (
-        !text
+export function canSendAttribution(text: TextChannel, member: GuildMember) {
+    return (
+        text
             .permissionsFor(member)
             ?.has([
                 PermissionFlagsBits.ViewChannel,
                 PermissionFlagsBits.SendMessages,
-            ])
-    ) {
+            ]) === true
+    );
+}
+
+function checkTextPermissions(text: TextChannel, member: GuildMember) {
+    if (!canSendAttribution(text, member)) {
         throw new MusicPilotFailure("text channel permissions");
     }
 }

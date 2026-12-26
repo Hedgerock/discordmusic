@@ -6095,6 +6095,125 @@ describe("production web page through the actual HTTP adapter", () => {
             };
         }
 
+        it("should_save_a_text_channel_after_reloading_a_stale_list_and_open_the_current_room", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            const destination = "456789012345678901";
+            const submissions: unknown[] = [];
+            const version = "73e3aaf1-8083-466a-9902-28cd1d208121";
+            let configured = false;
+
+            await page.route("**/api/guilds", async (route) => {
+                const state = configured
+                    ? {
+                          hasCurrentVoice: true,
+                          voice: {
+                              channels: [
+                                  {
+                                      id: channel,
+                                      name: "Main voice",
+                                      isCurrent: true,
+                                  },
+                              ],
+                          },
+                      }
+                    : { setupRequired: true };
+
+                await route.fulfill({
+                    json: {
+                        guilds: [
+                            {
+                                id: guild,
+                                name: "Test guild",
+                                canSetTextChannel: true,
+                                ...state,
+                            },
+                        ],
+                    },
+                });
+            });
+            await page.route("**/api/guilds/*/text-channel", async (route) => {
+                const request = route.request();
+
+                if (request.method() === "GET") {
+                    await route.fulfill({
+                        json: {
+                            channels: [
+                                {
+                                    id: destination,
+                                    name: "music",
+                                    category: "Shared",
+                                },
+                            ],
+                            selected: null,
+                            version,
+                            fixed: false,
+                            unavailable: false,
+                        },
+                    });
+
+                    return;
+                }
+
+                submissions.push({
+                    body: request.postDataJSON(),
+                    csrf: Boolean(request.headers()["x-csrf-token"]),
+                });
+
+                if (submissions.length === 1) {
+                    await route.fulfill({
+                        status: 409,
+                        json: { error: { code: "SETTINGS_CHANGED" } },
+                    });
+
+                    return;
+                }
+
+                configured = true;
+                await route.fulfill({ json: { saved: true } });
+            });
+            await page.goto(origin + "/auth/discord");
+            await page
+                .getByRole("button", { name: "Канал сообщений — Test guild" })
+                .click();
+            const dialog = page.getByRole("dialog", {
+                name: "Канал сообщений",
+            });
+            const select = dialog.getByRole("combobox");
+            const save = dialog.getByRole("button", { name: "Сохранить" });
+
+            //when
+            expect(await save.isDisabled()).toBe(true);
+            await select.selectOption({ label: "Shared / #music" });
+            await save.click();
+            await dialog
+                .getByText("Настройка уже изменилась.", { exact: false })
+                .waitFor();
+            expect(await save.isDisabled()).toBe(true);
+            await dialog
+                .getByRole("button", { name: "Обновить список" })
+                .click();
+            await select.selectOption(destination);
+            await save.click();
+
+            //then
+            await dialog.waitFor({ state: "hidden" });
+            move("main");
+            await page
+                .locator('[data-selected-channel="' + channel + '"]')
+                .waitFor();
+            const expected = {
+                body: { channelId: destination, version },
+                csrf: true,
+            };
+
+            expect(submissions).toEqual([expected, expected]);
+            expect(auth!.playback.controls.starts).toBe(0);
+        });
+
         it("should_drop_the_selected_room_when_the_bot_is_removed_and_show_setup_after_installation", async () => {
             //given
             const move = liveRoom();

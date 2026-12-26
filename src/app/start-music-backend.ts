@@ -37,6 +37,7 @@ import {
     DiscordWebDirectory,
     GuildChannelReads,
 } from "@discordmusic/adapters/discord/web-directory.js";
+import { GuildTextChannels } from "@discordmusic/adapters/discord/guild-text-channels.js";
 import { watchGuildInstallations } from "@discordmusic/adapters/discord/guild-installations.js";
 import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
@@ -209,6 +210,7 @@ export async function startMusicBackend(
             ((queue, signal, changed, waitForUpcoming) =>
                 new DiscordQueuePlayback(client, {
                     ...config,
+                    guilds: [...guilds.values()],
                     queue,
                     signal,
                     analysis,
@@ -323,6 +325,26 @@ export async function startMusicBackend(
     };
     const commands = createCommands(lifecycle.signal);
     const channelReads = new GuildChannelReads();
+    const store = dependencies.settings?.channels;
+    const textChannels = store
+        ? new GuildTextChannels({
+              client,
+              store,
+              bindings: guilds,
+              configured: configuredGuildIds,
+              ready: () => started && isReady(),
+              installed: installations?.has ?? ((id) => guilds.has(id)),
+              busy: (id) => {
+                  const snapshot = sessions.read(id);
+
+                  return Boolean(
+                      snapshot &&
+                      snapshot.state !== "idle" &&
+                      snapshot.cleanupComplete !== true,
+                  );
+              },
+          })
+        : undefined;
     const webAuth = new WebAuthRoutes(
         config.auth
             ? {
@@ -331,6 +353,7 @@ export async function startMusicBackend(
                       dependencies.webAuth?.provider ??
                       new DiscordOAuth(config.auth),
                   configuredGuildIds,
+                  ...(textChannels ? { textChannels } : {}),
                   ...(installations
                       ? {
                             discovery: {
@@ -345,6 +368,7 @@ export async function startMusicBackend(
                           configuredGuildIds,
                           changed,
                           config.discoverGuilds,
+                          (id) => guilds.get(id)?.textChannelId,
                       ),
                   directory:
                       dependencies.webAuth?.directory ??

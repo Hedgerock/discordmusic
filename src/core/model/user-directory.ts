@@ -3,6 +3,7 @@ export interface AvailableGuild {
     readonly name: string;
     readonly iconUrl?: string;
     readonly hasCurrentVoice?: boolean;
+    readonly canManageGuild?: true;
 }
 export interface AvailableVoiceChannel extends Pick<
     AvailableGuild,

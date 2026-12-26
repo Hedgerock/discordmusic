@@ -260,4 +260,28 @@ describe("persistent guild settings", () => {
             );
         },
     );
+
+    it("should_protect_explicit_text_channels_and_isolate_runtime_changes_by_server", () => {
+        //given
+        const file = temporaryFile();
+        const pinned = readPersistentConfig(environment, file).settings;
+
+        pinned.commit();
+        const next = { guildId: primary, textChannelId: "789" };
+        const store = readPersistentConfig(reuse, file).settings.channels!;
+
+        //when & then
+        expect(pinned.channels!.pinned(primary)).toBe(true);
+        expect(pinned.channels!.save(next, first)).toBe(false);
+        expect(store.pinned(primary)).toBe(false);
+        expect(store.save({ ...next, guildId: "456" }, undefined)).toBe(false);
+        expect(store.save(next, first)).toBe(true);
+        expect(store.save({ ...next, textChannelId: "777" }, first)).toBe(
+            false,
+        );
+        expect(readPersistentConfig(reuse, file).config.guilds).toEqual([
+            next,
+            { guildId: extra, textChannelId: second },
+        ]);
+    });
 });

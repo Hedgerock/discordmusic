@@ -1,0 +1,117 @@
+.text-channel-action {
+    display: grid;
+    gap: 4px;
+    margin-block: 4px;
+    color: #d5c9a2;
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.text-channel-action button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 3px 0;
+    border: none;
+    color: #bce8af;
+    background: transparent;
+    text-align: left;
+    font-size: 14px;
+}
+.text-channel-action button:hover {
+    text-decoration: underline;
+}
+.text-channel-action button span {
+    font-size: 18px;
+}
+.text-channel-dialog {
+    width: min(460px, calc(100vw - 32px));
+    height: min(386px, calc(100dvh - 36px));
+    background: #111b14;
+    border: 1px solid #bce8af40;
+    border-radius: 16px;
+    color: #edf3ed;
+    padding: 20px;
+    font-size: 16px;
+    line-height: 1.45;
+}
+.text-channel-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.text-channel-dialog h2 {
+    margin: 0;
+    font-size: 20px;
+}
+.text-channel-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    overflow-wrap: anywhere;
+}
+.text-channel-body p {
+    margin: 0 0 10px;
+    font-size: 15px;
+    line-height: 1.45;
+    color: #c7d4cb;
+}
+.text-channel-body .text-channel-server {
+    font-weight: 600;
+    color: #bce8af;
+}
+.text-channel-body select {
+    display: block;
+    width: 100%;
+    margin-block: 6px 10px;
+    min-height: 42px;
+    background: #0b120e;
+    color: inherit;
+    border: 1px solid #94b79b70;
+    font-size: 16px;
+    border-radius: 8px;
+    padding: 6px;
+    color-scheme: dark;
+    text-overflow: ellipsis;
+}
+.text-channel-dialog .text-channel-body select:focus-visible {
+    outline-offset: -2px;
+}
+.text-channel-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+.text-channel-buttons button {
+    min-height: 40px;
+    padding: 7px 12px;
+    border-radius: 9px;
+    background: #1c2d22;
+    border: 1px solid #94b79b45;
+    color: #edf3ed;
+    font-size: 15px;
+}
+.text-channel-buttons button:last-child {
+    background: #bce8af;
+    color: #102014;
+}
+.text-channel-buttons button:disabled {
+    opacity: 0.5;
+}
+.text-channel-buttons button:not(:disabled):hover {
+    filter: brightness(1.13);
+}
+@media (max-width: 410px) {
+    .text-channel-dialog {
+        padding: 14px;
+        height: min(440px, calc(100dvh - 28px));
+    }
+    .text-channel-buttons button {
+        flex: 1;
+        padding-inline: 5px;
+    }
+}

@@ -2,48 +2,17 @@
 
 import { useEffect, useState } from "react";
 
+import { useChannelDialog } from "@discordmusic/web/hooks/use-text-channel";
+
+import {
+    ChannelAction,
+    GuildSetup,
+    TextChannelDialog,
+} from "@discordmusic/web/app/text-channel-dialog";
 import GuildIcon from "@discordmusic/web/app/guild-icon";
 import ActionButton, { ActionIcon } from "@discordmusic/web/app/action-button";
 import { playableGuild } from "@discordmusic/web/lib/auth";
 import type { BrowserChannel, BrowserGuild } from "@discordmusic/web/lib/auth";
-
-function inviteUrl(clientId: string, guildId: string) {
-    // View Channel, Send Messages, Connect and Speak.
-    const query = new URLSearchParams({
-        client_id: clientId,
-        scope: "bot",
-        permissions: "3148800",
-        guild_id: guildId,
-        disable_guild_select: "true",
-    });
-
-    return `https://discord.com/oauth2/authorize?${query}`;
-}
-
-function GuildSetup({ guild }: { readonly guild: BrowserGuild }) {
-    return (
-        <li className="room-node guild-setup">
-            <GuildIcon name={guild.name} url={guild.iconUrl} />
-            <div>
-                <div className="room-node-name" title={guild.name}>
-                    {guild.name}
-                </div>
-                {guild.inviteClientId ? (
-                    <a
-                        href={inviteUrl(guild.inviteClientId, guild.id)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Добавить бота на сервер ${guild.name}`}
-                    >
-                        Добавить бота
-                    </a>
-                ) : (
-                    <span>Требуется настройка</span>
-                )}
-            </div>
-        </li>
-    );
-}
 
 function VoiceChannels({
     channels,
@@ -132,6 +101,9 @@ function VoiceChannels({
     );
 }
 export default function RoomPicker({
+    csrfToken,
+    watching,
+    onRefresh,
     guilds,
     channels,
     guildId,
@@ -146,6 +118,9 @@ export default function RoomPicker({
     onChannel,
     onRetry,
 }: {
+    readonly csrfToken: string;
+    readonly watching: boolean;
+    readonly onRefresh: () => void;
     readonly guilds: readonly BrowserGuild[];
     readonly channels: readonly BrowserChannel[];
     readonly guildId: string;
@@ -161,6 +136,11 @@ export default function RoomPicker({
     readonly onRetry: () => void;
 }) {
     const [collapsed, setCollapsed] = useState("");
+
+    const { target, saved, open, close, confirm } = useChannelDialog(
+        guilds,
+        disabled,
+    );
 
     const expanded = collapsed === guildId ? "" : guildId;
 
@@ -257,6 +237,7 @@ export default function RoomPicker({
                                     hidden={expanded !== guild.id}
                                     className="room-children"
                                 >
+                                    <ChannelAction guild={guild} open={open} />
                                     {guild.id === guildId && (
                                         <VoiceChannels
                                             channels={channels}
@@ -275,13 +256,38 @@ export default function RoomPicker({
                         {guilds
                             .filter((guild) => !playableGuild(guild))
                             .map((guild) => (
-                                <GuildSetup key={guild.id} guild={guild} />
+                                <GuildSetup
+                                    key={guild.id}
+                                    guild={guild}
+                                    open={open}
+                                />
                             ))}
                     </ul>
                 )}
             </nav>
-            <p className="room-access-hint">
-                Если список не обновился, нажмите «Обновить доступ».
+            {target && !disabled && (
+                <TextChannelDialog
+                    key={target.id}
+                    guild={target}
+                    csrfToken={csrfToken}
+                    onClose={close}
+                    onRefresh={onRefresh}
+                    onSaved={() => {
+                        confirm(target.id);
+
+                        if (!watching) {
+                            onRefresh();
+                        }
+                    }}
+                />
+            )}
+            <p className="room-access-hint" role="status">
+                {saved &&
+                guilds.some(
+                    (item) => item.id === saved && !item.textChannelIssue,
+                )
+                    ? "Канал сообщений сохранён."
+                    : "Если список не обновился, нажмите «Обновить доступ»."}
             </p>
         </div>
     );

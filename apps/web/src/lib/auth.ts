@@ -14,6 +14,8 @@ export interface BrowserGuild {
     readonly iconUrl?: string;
     readonly hasCurrentVoice?: boolean;
     readonly setupRequired?: true;
+    readonly canSetTextChannel?: true;
+    readonly textChannelIssue?: "missing" | "permissions";
     readonly inviteClientId?: string;
     readonly voice?:
         | { readonly channels: readonly BrowserChannel[] }
@@ -36,7 +38,8 @@ const id = (value: unknown): value is string =>
     typeof value === "string" &&
     /^[1-9][0-9]{0,19}$/.test(value) &&
     BigInt(value) <= 2n ** 64n - 1n;
-const named = (value: unknown): value is BrowserGuild =>
+
+export const named = (value: unknown): value is BrowserGuild =>
     object(value) &&
     id(value.id) &&
     typeof value.name === "string" &&
@@ -56,6 +59,18 @@ function validGuild(value: unknown) {
         return false;
     }
 
+    if (
+        (value.canSetTextChannel !== undefined &&
+            value.canSetTextChannel !== true) ||
+        (value.textChannelIssue !== undefined &&
+            value.textChannelIssue !== "missing" &&
+            value.textChannelIssue !== "permissions") ||
+        (value.inviteClientId &&
+            (value.canSetTextChannel || value.textChannelIssue))
+    ) {
+        return false;
+    }
+
     if (value.setupRequired !== undefined && value.setupRequired !== true) {
         return false;
     }
@@ -70,10 +85,11 @@ function validGuild(value: unknown) {
 
 // Backend reads have a 20-second operation budget; allow transport and JSON consumption.
 export const authReadTimeoutMs = 25_000;
-async function json(
+export async function json(
     path: string,
     parent: AbortSignal,
     headers?: Record<string, string>,
+    body?: string,
 ): Promise<unknown> {
     const timeout = new AbortController();
     const signal = AbortSignal.any([parent, timeout.signal]);
@@ -87,6 +103,7 @@ async function json(
         const response = await fetch(path, {
             signal,
             ...(headers ? { headers } : {}),
+            ...(body !== undefined ? { method: "POST", body } : {}),
             cache: "no-store",
             credentials: "same-origin",
             redirect: "error",
@@ -257,11 +274,15 @@ export async function readGuilds(
             hasCurrentVoice,
             voice,
             setupRequired,
+            canSetTextChannel,
+            textChannelIssue,
             inviteClientId,
         }: BrowserGuild) => ({
             id,
             name,
             ...(setupRequired ? { setupRequired } : {}),
+            ...(canSetTextChannel ? { canSetTextChannel } : {}),
+            ...(textChannelIssue ? { textChannelIssue } : {}),
             ...(inviteClientId ? { inviteClientId } : {}),
             ...(hasCurrentVoice === true ? { hasCurrentVoice } : {}),
             ...(hasCurrentVoice === true && voice !== undefined

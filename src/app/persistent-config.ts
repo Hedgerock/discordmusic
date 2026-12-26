@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
+import type { GuildChannelStore } from "@discordmusic/adapters/settings/guild-settings.js";
 import { loadGuildSettings } from "@discordmusic/adapters/settings/guild-settings.js";
 import {
     readBackendOptions,
@@ -64,6 +65,7 @@ function configuredGuilds(environment: NodeJS.ProcessEnv) {
 }
 
 export interface PendingGuildSettings {
+    readonly channels?: GuildChannelStore;
     readonly changes: readonly GuildPlaybackConfig[];
     readonly commit: () => void;
 }
@@ -107,6 +109,30 @@ export function readPersistentConfig(
         const settings: PendingGuildSettings = {
             changes: Object.freeze(changes),
             commit: () => storage.commit(changes),
+            channels: {
+                pinned: (guildId) => requested?.get(guildId) !== undefined,
+                save(binding, previous) {
+                    const { guildId } = binding;
+
+                    if (
+                        requested &&
+                        (!requested.has(guildId) ||
+                            requested.get(guildId) !== undefined)
+                    ) {
+                        return false;
+                    }
+
+                    const update = loadGuildSettings(file, [guildId]);
+
+                    if (update.saved.get(guildId) !== previous) {
+                        return false;
+                    }
+
+                    update.commit([binding]);
+
+                    return true;
+                },
+            },
         };
 
         return {

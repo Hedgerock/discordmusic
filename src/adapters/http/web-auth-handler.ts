@@ -29,12 +29,15 @@ import {
     WebPlaybackRoutes,
 } from "@discordmusic/adapters/http/web-playback-handler.js";
 import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playback-handler.js";
+import type { GuildTextChannels } from "@discordmusic/adapters/discord/guild-text-channels.js";
+import { handleTextChannel } from "@discordmusic/adapters/http/text-channel-route.js";
 import { VoiceRoomChanges } from "@discordmusic/adapters/http/voice-room-changes.js";
 
 export interface WebAuthOptions {
     readonly config: WebAuthConfig;
     readonly provider: OAuthProvider;
     readonly configuredGuildIds: readonly string[];
+    readonly textChannels?: Pick<GuildTextChannels, "summary" | "execute">;
     readonly discovery?: {
         readonly isReady: () => boolean;
         readonly installed: (id: string) => boolean;
@@ -174,6 +177,11 @@ function emptyBody(request: IncomingMessage): Promise<void> {
     });
 }
 const messages: Record<string, string> = {
+    TEXT_CHANNEL_UNAVAILABLE: "Select an available text channel.",
+    TEXT_CHANNEL_FIXED: "This channel is configured at startup.",
+    SETTINGS_CHANGED: "Reload the channel list.",
+    SETTINGS_BUSY: "Finish playback before changing channels.",
+    SETTINGS_UNAVAILABLE: "Could not save channel settings.",
     AUTH_REQUIRED: "Sign-in required.",
     INVALID_LOGIN: "Sign-in could not be completed.",
     AUTH_FORBIDDEN: "Action denied.",
@@ -187,11 +195,19 @@ const messages: Record<string, string> = {
 };
 
 function publicGuild(
-    { id, name, iconUrl, hasCurrentVoice }: AvailableGuild,
+    { id, name, iconUrl, hasCurrentVoice, canManageGuild }: AvailableGuild,
     configured: readonly string[],
     current: VoiceDirectoryResult | undefined,
+    textChannels: WebAuthOptions["textChannels"],
 ) {
-    const info = { id, name, ...(iconUrl ? { iconUrl } : {}) };
+    const issue = textChannels?.summary(id);
+    const info = {
+        id,
+        name,
+        ...(iconUrl ? { iconUrl } : {}),
+        ...(textChannels && canManageGuild ? { canSetTextChannel: true } : {}),
+        ...(issue ? { textChannelIssue: issue } : {}),
+    };
 
     if (!configured.includes(id)) {
         return { ...info, setupRequired: true };
@@ -320,7 +336,7 @@ export class WebAuthRoutes {
     handle(request: IncomingMessage, response: ServerResponse): boolean {
         const path = request.url?.split("?")[0];
         const channels = path?.match(
-            /^\/api\/guilds\/([^/]+)\/voice-channels$/,
+            /^\/api\/guilds\/([^/]+)\/(?:voice-channels|text-channel)$/,
         );
 
         if (
@@ -424,9 +440,17 @@ export class WebAuthRoutes {
         guildId: string | undefined,
         signal: AbortSignal,
     ): Promise<void> {
+        const settings =
+            guildId !== undefined && path.endsWith("/text-channel");
         const method = path === "/auth/logout" ? "POST" : "GET";
 
-        if (!playbackPath(path) && request.method !== method) {
+        if (settings && request.method !== "GET" && request.method !== "POST") {
+            response.writeHead(405, { Allow: "GET, POST" }).end();
+
+            return;
+        }
+
+        if (!settings && !playbackPath(path) && request.method !== method) {
             response.writeHead(405, { Allow: method }).end();
 
             return;
@@ -587,24 +611,66 @@ export class WebAuthRoutes {
             return;
         }
 
+        const assertMutation = () => {
+            this.assertCurrent(session);
+            const csrf = request.headers["x-csrf-token"];
+
+            if (
+                request.headers.origin !== this.options!.config.publicOrigin ||
+                typeof csrf !== "string" ||
+                !sameNonce(csrf, session.csrfToken)
+            ) {
+                throw new AuthFailure("AUTH_FORBIDDEN", 403);
+            }
+        };
+
+        if (settings) {
+            const options = this.options;
+            const service = options.textChannels;
+            const save = request.method === "POST";
+
+            if (!service || !isDiscordId(guildId) || url.search || url.hash) {
+                throw new AuthFailure("INVALID_REQUEST", 400);
+            }
+
+            const payload = await this.invoke(
+                (operation) =>
+                    handleTextChannel(request, {
+                        guildId,
+                        service,
+                        actorId: session.user.id,
+                        signal: operation,
+                        scope: () =>
+                            directoryScope(
+                                options,
+                                session.accessToken,
+                                operation,
+                            ),
+                        assertCurrent: save
+                            ? assertMutation
+                            : () => this.assertCurrent(session),
+                        changed: () => this.voice.changed(),
+                    }),
+                signal,
+            );
+
+            this.assertCurrent(session);
+            checkAbort(signal);
+            response
+                .writeHead(200, {
+                    "Content-Type": "application/json; charset=utf-8",
+                })
+                .end(JSON.stringify(payload));
+
+            return;
+        }
+
         if (playbackPath(path)) {
             await this.playback.route(request, response, path, {
                 session,
                 signal,
                 assertCurrent: () => this.assertCurrent(session),
-                assertMutation: () => {
-                    this.assertCurrent(session);
-                    const csrf = request.headers["x-csrf-token"];
-
-                    if (
-                        request.headers.origin !==
-                            this.options!.config.publicOrigin ||
-                        typeof csrf !== "string" ||
-                        !sameNonce(csrf, session.csrfToken)
-                    ) {
-                        throw new AuthFailure("AUTH_FORBIDDEN", 403);
-                    }
-                },
+                assertMutation,
                 invoke: (job, parent) =>
                     this.invoke(job, parent, requestTrace(request)),
             });
@@ -613,16 +679,7 @@ export class WebAuthRoutes {
         }
 
         if (path === "/auth/logout") {
-            const csrf = request.headers["x-csrf-token"];
-
-            if (
-                request.headers.origin !== this.options.config.publicOrigin ||
-                typeof csrf !== "string" ||
-                !sameNonce(csrf, session.csrfToken)
-            ) {
-                throw new AuthFailure("AUTH_FORBIDDEN", 403);
-            }
-
+            assertMutation();
             await this.invoke(() => emptyBody(request), signal);
             this.assertCurrent(session);
             this.store.logout(session, cookie(request, this.name("login")));
@@ -732,6 +789,7 @@ export class WebAuthRoutes {
                                       guild,
                                       result.configured,
                                       result.current,
+                                      this.options?.textChannels,
                                   ),
                               ),
                               ...result.invitations,

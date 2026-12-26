@@ -11,6 +11,11 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- Members with Manage Server can choose a message channel by name in the web
+  player. Saving updates open panels and persists the choice for that server.
+  Active sessions and explicit channel IDs prevent changes. The panel reports
+  deleted channels and missing bot permissions.
+
 - A local monitor checks the backend and optional web proxy. It records response
   times, alerts after three consecutive failures and reports recovery. The log
   rotates at 1 MiB and keeps one previous file.

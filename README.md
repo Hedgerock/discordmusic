@@ -36,8 +36,13 @@ _The current web player, shown in Russian with sample tracks._
   entries did not fit. Each queued occurrence shows who added it.
 - **Choose the mood:** switch between the audio-reactive tunnel and spectrum,
   adjust colors, and use reduced motion.
-- **Choose your room:** sign in with Discord and select a server and voice
-  channel. One active playback room is maintained per server.
+- **Follow your room.** The player detects your Discord voice channel and
+  follows room changes. Each server supports one active playback room.
+- **Keep listening.** Once the queue and any pending import finish, the bot
+  waits up to two minutes for another track while listeners remain.
+- **Choose where track information appears.** With server discovery enabled,
+  members with Manage Server can [pick a text channel by name][channel-setup].
+  Each server keeps its own selection across restarts.
 
 ## Platforms
 
@@ -105,13 +110,11 @@ start a track. [Recovery checks][restart-testing]
 
 <a id="first-release-target"></a>
 
-1. Keep the bot in the voice channel for two minutes after the queue ends.
-2. Detect the listener's voice channel and follow room changes in the panel.
-3. Recognize new Discord servers and save a text channel for each server without
-   requiring anyone to copy IDs.
-4. Make long links and channel lists easier to read in narrow windows and at
+1. Extend the local health monitor with application events, playback metrics,
+   and external alerts.
+2. Make long links and channel lists easier to read in narrow windows and at
    larger text sizes.
-5. Complete Chrome and Edge release checks and deploy the limited beta.
+3. Complete Chrome and Edge release checks and deploy the limited beta.
 
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
 mini-player have separate roadmap items. Preparation latency and code
@@ -176,6 +179,8 @@ credits][asset-credits].
 
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
+[channel-setup]:
+  docs/development/sources-and-runtime.md#канал-сообщений-в-панели
 [shared-room-testing]: docs/testing/shared-room-testing.md
 [restart-testing]:
   docs/testing/persistent-runtime-testing.md#перезапуск-во-время-воспроизведения
