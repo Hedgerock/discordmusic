@@ -3,10 +3,15 @@ import {
     startupFailure,
 } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import { BackendLogFiles } from "@discordmusic/adapters/diagnostics/backend-log-files.js";
+import { startMetricsReporter } from "@discordmusic/adapters/diagnostics/metrics-reporter.js";
 import { BackendFailure } from "@discordmusic/app/backend-failure.js";
 import { readPersistentConfig } from "@discordmusic/app/persistent-config.js";
 
-const log = new BackendLog(new BackendLogFiles("logs/backend"));
+const files = new BackendLogFiles("logs/backend");
+const log = new BackendLog(files);
+const closeMetrics = startMetricsReporter(log.metrics, (snapshot) =>
+    files.writeMetrics(snapshot),
+);
 const shutdown = new AbortController();
 let deadline: NodeJS.Timeout | undefined;
 const armDeadline = () => {
@@ -64,7 +69,7 @@ try {
 } finally {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
-    await log.close();
+    await Promise.all([log.close(), closeMetrics()]);
 
     if (!process.exitCode) {
         clearTimeout(deadline);

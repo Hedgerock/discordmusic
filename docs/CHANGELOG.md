@@ -11,6 +11,10 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The backend saves local playback metrics in `logs/backend/metrics.json`. The
+  snapshot tracks active sessions, Discord connectivity, recent failures and
+  time to the first playing state without recording user or server IDs.
+
 - The backend writes local JSON Lines events for startup, shutdown, Discord
   connectivity, source failures and cleanup. The log keeps seven UTC dates with
   up to two 1 MiB files per date. Each record contains only a schema version,
@@ -115,6 +119,10 @@ revisions are tracked through checksum history.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- The backend loads SQLite when opening the guild settings database. A missing
+  `DISCORD_TOKEN` now triggers the configuration error before Node.js can emit a
+  SQLite warning.
 
 - A new playlist check replaces the previous result in the status row. Import
   progress and room access notices wrap without a separate scrollbar.

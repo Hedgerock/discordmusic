@@ -1,3 +1,4 @@
+import { BackendMetrics } from "@discordmusic/adapters/diagnostics/backend-metrics.js";
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
 
 const levels = Object.freeze({
@@ -60,6 +61,7 @@ export function startupFailure(phase?: string, cause?: unknown): BackendEvent {
 // This stream accepts only fixed event names. Diagnostic traces have a
 // different audience and must never be copied to this file.
 export class BackendLog {
+    readonly metrics = new BackendMetrics();
     private tail = Promise.resolve();
     private readonly timer: NodeJS.Timeout;
     private pending = 0;
@@ -82,10 +84,15 @@ export class BackendLog {
     }
 
     emit(event: BackendEvent) {
-        if (typeof event !== "string" || !Object.hasOwn(levels, event)) {
+        if (
+            this.closed ||
+            typeof event !== "string" ||
+            !Object.hasOwn(levels, event)
+        ) {
             return;
         }
 
+        this.metrics.observe(event);
         const timestamp = new Date().toISOString();
 
         this.enqueue(() => {

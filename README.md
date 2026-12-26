@@ -108,13 +108,15 @@ start a track. [Recovery checks][restart-testing]
 
 **Backend logs.** The server writes startup, playback failure and shutdown
 events to `logs/backend/`. The [monitoring guide][backend-log] explains how to
-read the daily files and check service health.
+read the daily files and check service health. A local [metrics
+snapshot][metrics] tracks active sessions, gateway connectivity, playback
+failures and time to the first playing state for each track.
 
 ## Next milestones
 
 <a id="first-release-target"></a>
 
-1. Add playback metrics and external alerts for persistent outages and recovery.
+1. Send one external alert for a sustained outage and another on recovery.
 2. Make long links and channel lists easier to read in narrow windows and at
    larger text sizes.
 3. Complete Chrome and Edge release checks and deploy the limited beta.
@@ -183,6 +185,7 @@ credits][asset-credits].
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
 [backend-log]: docs/monitoring.md#журнал-backend
+[metrics]: docs/monitoring.md#метрики-воспроизведения
 [channel-setup]:
   docs/development/sources-and-runtime.md#канал-сообщений-в-панели
 [shared-room-testing]: docs/testing/shared-room-testing.md

@@ -1154,9 +1154,16 @@ describe("persistent Discord client and session assembly", () => {
         context.client.emit(Events.ShardReconnecting, 1);
         context.client.emit(Events.ShardResume, 0, 0);
         expect(backend.isReady()).toBe(false);
+        expect(log.metrics.snapshot()).toMatchObject({
+            backend: "running",
+            discord: "disconnected",
+            disconnects: 1,
+        });
         context.client.emit(Events.ShardReady, 1, new Set());
         expect(backend.isReady()).toBe(true);
         await backend.commands.start.execute(request);
+        await backend.commands.start.execute(request);
+        expect(log.metrics.snapshot().activeSessions).toBe(1);
         context.runs[0]!.result.resolve({
             outcome: "failed",
             cleanupComplete: true,
@@ -1170,6 +1177,12 @@ describe("persistent Discord client and session assembly", () => {
             expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
         );
         expect(backend.isReady()).toBe(true);
+        expect(log.metrics.snapshot()).toMatchObject({
+            backend: "running",
+            activeSessions: 0,
+            discord: "connected",
+            failures: { skipped: 0, source: 1, playback: 0, last60s: 1 },
+        });
         await backend.close();
         await backend.close();
         await log.close();
@@ -1195,7 +1208,50 @@ describe("persistent Discord client and session assembly", () => {
             "example.invalid",
         ]) {
             expect(lines.join("")).not.toContain(hidden);
+            expect(JSON.stringify(log.metrics.snapshot())).not.toContain(
+                hidden,
+            );
         }
+    });
+
+    it("should_count_concurrent_sessions_and_release_each_once_when_one_guild_stops", async () => {
+        //given
+        const context = setup();
+        const log = new BackendLog({
+            prune: async () => {},
+            append: async () => {},
+        });
+
+        onTestFinished(() => log.close());
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            log,
+        });
+
+        opened.push(backend);
+        await backend.commands.start.execute(request);
+        await backend.commands.start.execute({
+            ...request,
+            guildId: "second-guild",
+        });
+
+        //when
+        expect(log.metrics.snapshot().activeSessions).toBe(2);
+        context.runs[0]!.result.resolve({
+            outcome: "completed",
+            cleanupComplete: true,
+        });
+        await vi.waitFor(() =>
+            expect(log.metrics.snapshot().activeSessions).toBe(1),
+        );
+        await backend.close();
+
+        //then
+        expect(log.metrics.snapshot()).toMatchObject({
+            backend: "stopped",
+            activeSessions: 0,
+            failures: { last60s: 0 },
+        });
     });
 
     it("should_report_incomplete_cleanup_and_invalidation_even_when_logs_cannot_be_written", async () => {
@@ -1237,12 +1293,19 @@ describe("persistent Discord client and session assembly", () => {
         );
         context.client.emit(Events.Invalidated);
         context.client.emit(Events.ShardResume, 0, 0);
+        expect(log.metrics.snapshot()).toMatchObject({
+            discord: "invalidated",
+            sessionCleanupFailures: 1,
+            activeSessions: 0,
+            failures: { last60s: 0 },
+        });
         const clean = await backend.close();
 
         await log.close();
 
         //then
         expect(clean).toBe(false);
+        expect(log.metrics.snapshot().backend).toBe("cleanup_failed");
         expect(warn).toHaveBeenCalledOnce();
         expect(events).toEqual([
             "backend.ready",

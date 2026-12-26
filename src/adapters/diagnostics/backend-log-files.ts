@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import {
     appendFile,
     lstat,
     mkdir,
+    open,
     opendir,
     rename,
     unlink,
@@ -9,6 +11,7 @@ import {
 import { join } from "node:path";
 
 import type { LogStorage } from "@discordmusic/adapters/diagnostics/backend-log.js";
+import type { MetricsSnapshot } from "@discordmusic/adapters/diagnostics/backend-metrics.js";
 
 const fileLimit = 1024 * 1024;
 const dayMs = 86_400_000;
@@ -23,6 +26,26 @@ export class BackendLogFiles implements LogStorage {
 
         if (!(await lstat(this.directory)).isDirectory()) {
             throw new Error("Expected a local log directory.");
+        }
+    }
+
+    async writeMetrics(snapshot: MetricsSnapshot) {
+        await this.prepare();
+        const temporary = join(this.directory, `.metrics-${randomUUID()}.tmp`);
+        const file = await open(temporary, "wx", 0o600);
+
+        try {
+            try {
+                await file.writeFile(JSON.stringify(snapshot) + "\n");
+            } finally {
+                await file.close();
+            }
+
+            await rename(temporary, join(this.directory, "metrics.json"));
+        } catch (cause) {
+            await unlink(temporary).catch(() => undefined);
+
+            throw cause;
         }
     }
 

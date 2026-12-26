@@ -532,6 +532,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         };
 
         this.entries.set(request.guildId, entry);
+        this.options.log?.metrics.sessionStarted();
         const result: StartPlaylistResult = Object.freeze({
             status: "accepted",
             requestId: request.requestId,

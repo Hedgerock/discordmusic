@@ -31,6 +31,7 @@ import { youtubePlan } from "../support/youtube-plan.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
 import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
+import { BackendMetrics } from "@discordmusic/adapters/diagnostics/backend-metrics.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { DiscordQueuePlayback } from "@discordmusic/adapters/discord/queue-playback.js";
 import {
@@ -255,9 +256,10 @@ function setup(
     }
 
     const verify = vi.fn().mockResolvedValue(undefined);
-    const event = vi.fn();
+    const metrics = new BackendMetrics();
+    const event = vi.fn(metrics.observe.bind(metrics));
     const adapter = new DiscordQueuePlayback(client, {
-        log: { emit: event },
+        log: { emit: event, metrics },
         guilds: [{ guildId: request.guildId, textChannelId: "fixed-text" }],
         ffmpegPath: "approved-ffmpeg.exe",
         verify,
@@ -336,6 +338,7 @@ function setup(
 
     return {
         event,
+        metrics,
         adapter,
         execute,
         ready,
@@ -1683,6 +1686,10 @@ describe("one voice connection across queue item lifecycles", () => {
                 plan.tracks[2]!.trackReference,
             );
             expect(app.event).toHaveBeenCalledExactlyOnceWith("source.skipped");
+            expect(app.metrics.snapshot()).toMatchObject({
+                startup: { count: 2 },
+                failures: { skipped: 1, source: 0, playback: 0, last60s: 1 },
+            });
             expect(result.history).toMatchObject([
                 { outcome: mode === "manual" ? "skipped" : "completed" },
                 {

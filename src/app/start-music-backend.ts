@@ -693,6 +693,7 @@ export async function startMusicBackend(
 
         started = true;
         log?.emit("backend.ready");
+        log?.gateway(gatewayReady, invalidated);
         diagnostics?.scope().emit("backend.ready");
 
         return {

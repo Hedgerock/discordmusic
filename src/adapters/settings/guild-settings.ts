@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
@@ -14,8 +14,11 @@ export interface GuildChannelStore {
 }
 
 function withDatabase<T>(file: string, operation: (db: DatabaseSync) => T): T {
+    // Validate the backend configuration before loading the SQLite runtime.
+    const sqlite = process.getBuiltinModule("node:sqlite");
+
     mkdirSync(dirname(file), { recursive: true });
-    const db = new DatabaseSync(file, { timeout: 1000 });
+    const db = new sqlite.DatabaseSync(file, { timeout: 1000 });
 
     try {
         const version = db.prepare("PRAGMA user_version").get()?.user_version;

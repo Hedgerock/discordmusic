@@ -40,7 +40,21 @@ describe("compiled persistent backend entry points", () => {
 
             if (name === "server") {
                 const directory = join(cwd, "logs", "backend");
+                const snapshot = readFileSync(
+                    join(directory, "metrics.json"),
+                    "utf8",
+                );
+
+                expect(snapshot).not.toContain("private-test-secret");
+                expect(JSON.parse(snapshot)).toMatchObject({
+                    schema: 1,
+                    backend: "startup_failed",
+                    discord: null,
+                    activeSessions: 0,
+                    startup: { count: 0, lastMs: null },
+                });
                 const events = readdirSync(directory)
+                    .filter((file) => file !== "metrics.json")
                     .sort()
                     .flatMap((file) => {
                         const content = readFileSync(

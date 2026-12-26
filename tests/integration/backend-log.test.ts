@@ -200,8 +200,10 @@ describe("Local backend log", () => {
             log.emit("session.cleaned");
         }
 
+        log.emit("source.skipped");
         const closed = log.close();
 
+        expect(log.metrics.snapshot().failures.skipped).toBe(1);
         expect(writes).toEqual([]);
         gate.resolve();
         await closed;

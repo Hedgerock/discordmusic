@@ -245,7 +245,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         private readonly options: {
             queue?: PlaybackQueue;
             diagnosticLog?: DiagnosticLog;
-            log?: Pick<BackendLog, "emit">;
+            log?: Pick<BackendLog, "emit" | "metrics">;
             guilds: readonly GuildPlaybackConfig[];
             ffmpegPath: string;
             apiKey?: string;
@@ -377,6 +377,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                 });
 
                 startup = trace?.span("startup");
+                const recordStart = this.options.log?.metrics.measureStart();
                 const verify = () =>
                     bounded(
                         (this.options.verify ?? verifyFfmpeg)(
@@ -485,6 +486,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                     onState: (state) => {
                         if (state === "playing" && queue.playing(itemId)) {
                             unavailableCount = 0;
+                            recordStart?.();
                             startup?.("ok");
                             emit();
                         }
