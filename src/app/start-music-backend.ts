@@ -10,6 +10,7 @@ import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.j
 import { YoutubeMusicSource } from "@discordmusic/adapters/youtube/music-source.js";
 import { verifyYoutubeProbe } from "@discordmusic/app/run-youtube-source-probe.js";
 import { verifyYoutubeProbeArguments } from "@discordmusic/adapters/youtube/probe-process.js";
+import type { BackendLog } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type {
     DiagnosticFields,
@@ -63,6 +64,7 @@ export interface BackendDependencies {
         readonly library: YoutubeLibrary;
     };
     readonly diagnostics?: DiagnosticLog;
+    readonly log?: BackendLog;
     readonly createClient?: () => Client;
     readonly verify?: typeof verifyFfmpeg;
     readonly webAuth?: Pick<WebAuthOptions, "provider" | "directory" | "store">;
@@ -79,6 +81,7 @@ export async function startMusicBackend(
     config: BackendConfig,
     dependencies: BackendDependencies = {},
 ) {
+    const { log } = dependencies;
     const diagnostics =
         dependencies.diagnostics ??
         (config.diagnostics
@@ -203,6 +206,7 @@ export async function startMusicBackend(
         : undefined;
     const sessions = new QueueSessions({
         guildIds: configuredGuildIds,
+        ...(log ? { log } : {}),
         tracks: [sessionTrack],
         isReady,
         createRuntime:
@@ -227,6 +231,7 @@ export async function startMusicBackend(
                         : {}),
                     onSnapshot: () => changed(),
                     ...(diagnostics ? { diagnosticLog: diagnostics } : {}),
+                    ...(log ? { log } : {}),
                 })),
     });
     const createCommands = (
@@ -424,6 +429,10 @@ export async function startMusicBackend(
         shardId?: number,
         cause?: unknown,
     ) => {
+        if (started && !closing) {
+            log?.gateway(gatewayReady, invalidated);
+        }
+
         if (!diagnostics) {
             return;
         }
@@ -536,6 +545,10 @@ export async function startMusicBackend(
 
     const close = (): Promise<boolean> => {
         closeResult ??= (async () => {
+            if (started) {
+                log?.emit("backend.stopping");
+            }
+
             diagnostics?.scope().emit("backend.stopping");
             closing = true;
             gatewayReady = false;
@@ -600,6 +613,12 @@ export async function startMusicBackend(
             client.off(Events.GuildDelete, onGuildUnavailable);
             installations?.close();
             dependencies.signal?.removeEventListener("abort", onAbort);
+
+            if (!clean) {
+                log?.emit("backend.cleanup_failed");
+            } else if (started) {
+                log?.emit("backend.stopped");
+            }
 
             return clean;
         })();
@@ -673,6 +692,7 @@ export async function startMusicBackend(
         }
 
         started = true;
+        log?.emit("backend.ready");
         diagnostics?.scope().emit("backend.ready");
 
         return {

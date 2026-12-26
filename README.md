@@ -106,12 +106,15 @@ tracks. The API runs separately on port `3001` by default.
 The queue is kept in memory and starts empty. Playback resumes only when you
 start a track. [Recovery checks][restart-testing]
 
+**Backend logs.** The server writes startup, playback failure and shutdown
+events to `logs/backend/`. The [monitoring guide][backend-log] explains how to
+read the daily files and check service health.
+
 ## Next milestones
 
 <a id="first-release-target"></a>
 
-1. Extend the local health monitor with application events, playback metrics,
-   and external alerts.
+1. Add playback metrics and external alerts for persistent outages and recovery.
 2. Make long links and channel lists easier to read in narrow windows and at
    larger text sizes.
 3. Complete Chrome and Edge release checks and deploy the limited beta.
@@ -179,6 +182,7 @@ credits][asset-credits].
 
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
+[backend-log]: docs/monitoring.md#журнал-backend
 [channel-setup]:
   docs/development/sources-and-runtime.md#канал-сообщений-в-панели
 [shared-room-testing]: docs/testing/shared-room-testing.md

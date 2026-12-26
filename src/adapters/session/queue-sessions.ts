@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import type { BackendLog } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
@@ -88,6 +89,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             now?: () => number;
             createId?: () => string;
             commandCapacity?: number;
+            log?: BackendLog;
         },
     ) {
         this.runtimeId = this.id();
@@ -544,6 +546,16 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             trackReferences: Object.freeze([...references]),
         });
 
+        const finish = () => {
+            const final = queue.snapshot();
+
+            this.options.log?.sessionEnded(
+                final.cleanupComplete,
+                final.error?.code,
+            );
+            this.publish(request.guildId);
+        };
+
         entry.task = Promise.resolve()
             .then(() => {
                 if (controller.signal.aborted) {
@@ -565,21 +577,18 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
                 return runtime.requestQueue(accepted);
             })
-            .then(
-                () => this.publish(request.guildId),
-                (cause: unknown) => {
-                    if (cause instanceof SessionStop) {
-                        queue.finish("stopped", true);
-                    } else {
-                        queue.finish("failed", false, {
-                            code: "PLAYBACK_FAILED",
-                            message: "Queue execution failed.",
-                        });
-                    }
+            .then(finish, (cause: unknown) => {
+                if (cause instanceof SessionStop) {
+                    queue.finish("stopped", true);
+                } else {
+                    queue.finish("failed", false, {
+                        code: "PLAYBACK_FAILED",
+                        message: "Queue execution failed.",
+                    });
+                }
 
-                    this.publish(request.guildId);
-                },
-            );
+                finish();
+            });
         this.publish(request.guildId);
 
         return result;

@@ -255,7 +255,9 @@ function setup(
     }
 
     const verify = vi.fn().mockResolvedValue(undefined);
+    const event = vi.fn();
     const adapter = new DiscordQueuePlayback(client, {
+        log: { emit: event },
         guilds: [{ guildId: request.guildId, textChannelId: "fixed-text" }],
         ffmpegPath: "approved-ffmpeg.exe",
         verify,
@@ -333,6 +335,7 @@ function setup(
     };
 
     return {
+        event,
         adapter,
         execute,
         ready,
@@ -1679,6 +1682,7 @@ describe("one voice connection across queue item lifecycles", () => {
             expect(result.track.trackReference).toBe(
                 plan.tracks[2]!.trackReference,
             );
+            expect(app.event).toHaveBeenCalledExactlyOnceWith("source.skipped");
             expect(result.history).toMatchObject([
                 { outcome: mode === "manual" ? "skipped" : "completed" },
                 {

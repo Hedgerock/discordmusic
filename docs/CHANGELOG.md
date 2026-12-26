@@ -11,6 +11,11 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The backend writes local JSON Lines events for startup, shutdown, Discord
+  connectivity, source failures and cleanup. The log keeps seven UTC dates with
+  up to two 1 MiB files per date. Each record contains only a schema version,
+  timestamp, level and event name. Detailed diagnostics remain opt-in.
+
 - Members with Manage Server can choose a message channel by name in the web
   player. Saving updates open panels and persists the choice for that server.
   Active sessions and explicit channel IDs prevent changes. The panel reports

@@ -7,6 +7,7 @@ import { ChannelType, Client, Events } from "discord.js";
 import type { Guild, TextChannel } from "discord.js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { BackendLog } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import { DiscordWebDirectory } from "@discordmusic/adapters/discord/web-directory.js";
 import { queueRuntimeFromRunner } from "../support/queue-runtime.js";
@@ -1124,5 +1125,131 @@ describe("persistent Discord client and session assembly", () => {
         expect(clean).toBe(false);
         expect(backend.isReady()).toBe(false);
         expect(context.client.listenerCount(Events.ShardResume)).toBe(0);
+    });
+    it("should_keep_backend_events_anonymous_and_ordered_during_outages_and_source_failure", async () => {
+        //given
+        const context = setup();
+        const lines: string[] = [];
+        const log = new BackendLog({
+            prune: async () => {},
+            append: async (_timestamp, line) => {
+                lines.push(line);
+            },
+        });
+
+        onTestFinished(() => log.close());
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            log,
+        });
+
+        opened.push(backend);
+
+        //when
+        context.client.emit(
+            Events.ShardError,
+            new Error("Bearer private-token"),
+            0,
+        );
+        context.client.emit(Events.ShardReconnecting, 1);
+        context.client.emit(Events.ShardResume, 0, 0);
+        expect(backend.isReady()).toBe(false);
+        context.client.emit(Events.ShardReady, 1, new Set());
+        expect(backend.isReady()).toBe(true);
+        await backend.commands.start.execute(request);
+        context.runs[0]!.result.resolve({
+            outcome: "failed",
+            cleanupComplete: true,
+            error: {
+                code: "SOURCE_UNAVAILABLE",
+                message: "https://example.invalid/?token=private-token",
+            },
+            cause: new Error("Cookie: test-cookie"),
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.state).toBe("failed"),
+        );
+        expect(backend.isReady()).toBe(true);
+        await backend.close();
+        await backend.close();
+        await log.close();
+
+        //then
+        expect(lines.map((line) => JSON.parse(line).event)).toEqual([
+            "backend.ready",
+            "discord.disconnected",
+            "discord.recovered",
+            "source.failed",
+            "session.cleaned",
+            "backend.stopping",
+            "backend.stopped",
+        ]);
+
+        for (const hidden of [
+            config.token,
+            request.guildId,
+            request.actorId,
+            request.voiceChannelId,
+            request.trackReference,
+            "test-cookie",
+            "example.invalid",
+        ]) {
+            expect(lines.join("")).not.toContain(hidden);
+        }
+    });
+
+    it("should_report_incomplete_cleanup_and_invalidation_even_when_logs_cannot_be_written", async () => {
+        //given
+        const context = setup();
+        const events: string[] = [];
+        const warn = vi.fn();
+        const log = new BackendLog(
+            {
+                prune: async () => {},
+                append: async (_timestamp, line) => {
+                    events.push(JSON.parse(line).event);
+
+                    throw new Error("private-path");
+                },
+            },
+            warn,
+        );
+
+        onTestFinished(() => log.close());
+        const backend = await startMusicBackend(config, {
+            ...context.dependencies,
+            log,
+        });
+
+        opened.push(backend);
+
+        //when
+        await backend.commands.start.execute(request);
+        context.runs[0]!.result.resolve({
+            outcome: "failed",
+            cleanupComplete: false,
+            error: { code: "CLEANUP_INCOMPLETE", message: "test" },
+        });
+        await vi.waitFor(() =>
+            expect(backend.readSnapshot(request.guildId)?.cleanupComplete).toBe(
+                false,
+            ),
+        );
+        context.client.emit(Events.Invalidated);
+        context.client.emit(Events.ShardResume, 0, 0);
+        const clean = await backend.close();
+
+        await log.close();
+
+        //then
+        expect(clean).toBe(false);
+        expect(warn).toHaveBeenCalledOnce();
+        expect(events).toEqual([
+            "backend.ready",
+            "session.cleanup_failed",
+            "discord.invalidated",
+            "backend.stopping",
+            "backend.cleanup_failed",
+        ]);
     });
 });

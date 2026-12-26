@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Client } from "discord.js";
 
+import type { BackendLog } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import type { MusicSource } from "@discordmusic/adapters/audio/music-source.js";
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
@@ -244,6 +245,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
         private readonly options: {
             queue?: PlaybackQueue;
             diagnosticLog?: DiagnosticLog;
+            log?: Pick<BackendLog, "emit">;
             guilds: readonly GuildPlaybackConfig[];
             ffmpegPath: string;
             apiKey?: string;
@@ -593,6 +595,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                             queue.snapshot().state === "transitioning" &&
                             unavailableCount <= upcomingQueueLimit
                         ) {
+                            this.options.log?.emit("source.skipped");
                             continue;
                         }
 
