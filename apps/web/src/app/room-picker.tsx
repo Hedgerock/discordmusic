@@ -162,7 +162,7 @@ export default function RoomPicker({
     }, [guildId, channelId]);
 
     return (
-        <div className="room-access">
+        <div className="room-access" lang="ru">
             <div className="section-heading">
                 <h3>Серверы и каналы</h3>
                 <ActionButton

@@ -16,6 +16,7 @@ import {
     readSession,
 } from "@discordmusic/web/lib/auth";
 import type { BrowserSession } from "@discordmusic/web/lib/auth";
+import type { SessionMessage } from "@discordmusic/web/lib/shell-messages";
 import { useVoiceRoom } from "@discordmusic/web/hooks/use-voice-room";
 
 export function useSessionAccess() {
@@ -23,7 +24,7 @@ export function useSessionAccess() {
 
     const [refresh, setRefresh] = useState(0);
 
-    const [message, setMessage] = useState("");
+    const [message, setMessage] = useState<SessionMessage>("");
 
     const active = useRef<AbortController | null>(null);
 
@@ -96,7 +97,7 @@ export function useSessionAccess() {
         const expiry = setTimeout(
             () => {
                 clearAccess();
-                setMessage("Срок входа истёк. Войдите снова.");
+                setMessage("expired");
             },
             Math.max(0, expiresAt - Date.now()),
         );
@@ -198,7 +199,7 @@ export function useSessionAccess() {
         const deadline = setTimeout(() => {
             controller.abort();
             ending.current = false;
-            setMessage("Проверяем результат выхода.");
+            setMessage("checkingLogout");
             setRefresh((value) => value + 1);
         }, 5_000);
 
@@ -206,12 +207,10 @@ export function useSessionAccess() {
 
         try {
             await logoutSession(view.session.csrfToken, controller.signal);
-            setMessage("Вы вышли из аккаунта.");
+            setMessage("signedOut");
         } catch {
             if (!controller.signal.aborted) {
-                setMessage(
-                    "Не удалось выйти. Проверьте соединение и попробуйте снова.",
-                );
+                setMessage("logoutFailed");
             }
         } finally {
             clearTimeout(deadline);

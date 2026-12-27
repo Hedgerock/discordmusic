@@ -234,6 +234,7 @@ it("records_serial_production_web_profiles_after_warmup", async () => {
                 ? ["ordinary", "tunnel"]
                 : ["tunnel", "ordinary"]) {
                 context = await browser.newContext({
+                    locale: "ru-RU",
                     viewport: { width, height: 1000 },
                     deviceScaleFactor: 3,
                 });

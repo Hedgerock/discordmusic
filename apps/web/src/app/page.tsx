@@ -2,26 +2,48 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
 import { readHealth } from "@discordmusic/web/lib/health";
 import type { HealthStatus } from "@discordmusic/web/lib/health";
 import ActionButton from "@discordmusic/web/app/action-button";
 import AuthPanel from "@discordmusic/web/app/auth-panel";
 
 type ConnectionState = HealthStatus | "loading" | "failed";
-const labels: Record<ConnectionState, string> = {
-    loading: "Проверяем доступность…",
-    ready: "Сервис готов",
-    unavailable: "Сервис пока не готов",
-    failed: "Не удалось подключиться",
-};
-const descriptions: Record<ConnectionState, string> = {
-    loading: "Устанавливаем соединение с музыкальным сервисом.",
-    ready: "Соединение установлено.",
-    unavailable: "Соединение установлено. Воспроизведение пока недоступно.",
-    failed: "Проверьте соединение и попробуйте ещё раз.",
-};
+
+function LanguageSwitch() {
+    const { locale, ready, messages, selectLocale } = useLocale();
+
+    return (
+        <div
+            className="locale-switch"
+            role="group"
+            aria-label={messages.language}
+        >
+            <button
+                type="button"
+                lang="ru"
+                aria-label="Русский"
+                aria-pressed={ready && locale === "ru"}
+                onClick={() => selectLocale("ru")}
+            >
+                RU
+            </button>
+            <button
+                type="button"
+                lang="en"
+                aria-label="English"
+                aria-pressed={ready && locale === "en"}
+                onClick={() => selectLocale("en")}
+            >
+                EN
+            </button>
+        </div>
+    );
+}
 
 export default function HomePage() {
+    const { messages, ready } = useLocale();
+
     const [connection, setConnection] = useState<ConnectionState>("loading");
 
     const [attempt, setAttempt] = useState(0);
@@ -59,13 +81,11 @@ export default function HomePage() {
     }, [attempt]);
 
     return (
-        <div className="shell">
+        <div className="shell" data-locale-ready={ready}>
+            <title>{messages.title}</title>
+            <meta name="description" content={messages.description} />
             <header className="topbar">
-                <a
-                    className="brand"
-                    href="/"
-                    aria-label="Discord Music — главная"
-                >
+                <a className="brand" href="/" aria-label={messages.home}>
                     <span className="brand-mark" aria-hidden="true">
                         ♫
                     </span>
@@ -73,9 +93,7 @@ export default function HomePage() {
                         discord<span className="brand-light">music</span>
                     </span>
                 </a>
-                <h1 className="sr-only">
-                    Discord Music — музыка для вашей комнаты
-                </h1>
+                <h1 className="sr-only">{messages.heading}</h1>
                 <section
                     className="connection-card"
                     aria-labelledby="connection-heading"
@@ -84,7 +102,7 @@ export default function HomePage() {
                         <span className="card-icon" aria-hidden="true">
                             ⌁
                         </span>
-                        <h2 id="connection-heading">Подключение к сервису</h2>
+                        <h2 id="connection-heading">{messages.connection}</h2>
                     </div>
                     <div
                         className="connection-status"
@@ -97,25 +115,26 @@ export default function HomePage() {
                             aria-hidden="true"
                         />
                         <div>
-                            <strong>{labels[connection]}</strong>
-                            <p>{descriptions[connection]}</p>
+                            <strong>{messages.health[connection].label}</strong>
+                            <p>{messages.health[connection].description}</p>
                         </div>
                     </div>
                     <ActionButton
-                        label="Проверить снова"
+                        label={messages.refresh}
                         kind="refresh"
                         className="service-refresh"
                         disabled={connection === "loading"}
                         onClick={checkService}
                     />
                 </section>
+                <LanguageSwitch />
             </header>
-            <main aria-label="Музыкальная комната">
+            <main aria-label={messages.room}>
                 <AuthPanel onCheckService={checkService} />
             </main>
             <footer className="app-footer">
-                <span>Музыка объединяет.</span>
-                <span>Звук остаётся в Discord.</span>
+                <span>{messages.together}</span>
+                <span>{messages.audio}</span>
             </footer>
         </div>
     );

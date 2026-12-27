@@ -1,15 +1,19 @@
+import type { shellMessages } from "@discordmusic/web/lib/shell-messages";
+import { useLocale } from "@discordmusic/web/app/locale-provider";
 import MusicMascot from "@discordmusic/web/app/music-mascot";
 import { playableGuild } from "@discordmusic/web/lib/auth";
 import type { BrowserGuild } from "@discordmusic/web/lib/auth";
 
 export function WorkspaceOpening() {
+    const { messages, ready } = useLocale();
+
     return (
         <div className="workspace-opening" role="status">
             <div className="welcome-record" aria-hidden="true">
                 <div />
                 <span>♫</span>
             </div>
-            Загружаем плеер…
+            <span>{ready ? messages.welcome.loading : "\u00a0"}</span>
         </div>
     );
 }
@@ -20,28 +24,31 @@ interface WelcomeProps {
     readonly guilds: readonly BrowserGuild[];
 }
 
-function welcomeMessage({ anonymous, unavailable, guilds }: WelcomeProps) {
+function welcomeMessage(
+    { anonymous, unavailable, guilds }: WelcomeProps,
+    welcome: typeof shellMessages.ru.welcome,
+) {
     if (anonymous) {
         return {
             mood: "happy",
-            title: "Любимые треки. Хорошая компания.",
-            hint: "Войдите через Discord, соберите очередь и слушайте музыку вместе. Звук играет в вашем голосовом канале.",
+            title: welcome.anonymous,
+            hint: welcome.signIn,
         } as const;
     }
 
     if (unavailable) {
         return {
             mood: "quiet",
-            title: "Не удалось проверить доступ",
-            hint: "Проверьте соединение и повторите проверку в разделе «Ваша комната».",
+            title: welcome.unavailable,
+            hint: welcome.retry,
         } as const;
     }
 
     if (!guilds.length) {
         return {
             mood: "quiet",
-            title: "Пока нет доступных серверов",
-            hint: "Убедитесь, что бот добавлен на ваш сервер, и обновите доступ.",
+            title: welcome.empty,
+            hint: welcome.checkServers,
         } as const;
     }
 
@@ -50,24 +57,26 @@ function welcomeMessage({ anonymous, unavailable, guilds }: WelcomeProps) {
 
         return {
             mood: "curious",
-            title: installed ? "Бот уже на сервере" : "Добавьте бота на сервер",
-            hint: installed
-                ? "Для запуска плеера нужно настроить текстовый канал для сообщений бота."
-                : "В разделе «Ваша комната» выберите сервер и подтвердите установку в Discord.",
+            title: installed ? welcome.installed : welcome.install,
+            hint: installed ? welcome.configure : welcome.setup,
         } as const;
     }
 
     return {
         mood: "curious",
-        title: "Выберите свою комнату",
+        title: welcome.choose,
         hint: guilds.some((guild) => guild.hasCurrentVoice)
-            ? "Выберите сервер и голосовой канал. Здесь появятся плеер и общая очередь."
-            : "Войдите в голосовой канал Discord и нажмите «Обновить доступ». Комнату можно выбрать вручную.",
+            ? welcome.select
+            : welcome.join,
     } as const;
 }
 
 export function WorkspaceWelcome(props: WelcomeProps) {
-    const { mood, title, hint } = welcomeMessage(props);
+    const {
+        messages: { welcome },
+    } = useLocale();
+
+    const { mood, title, hint } = welcomeMessage(props, welcome);
 
     return (
         <section
@@ -80,9 +89,9 @@ export function WorkspaceWelcome(props: WelcomeProps) {
             <p>{hint}</p>
             {props.anonymous && (
                 <div className="welcome-features">
-                    <span>Общая очередь</span>
-                    <span>Живая визуализация</span>
-                    <span>Ваш голосовой канал</span>
+                    <span>{welcome.queue}</span>
+                    <span>{welcome.visualization}</span>
+                    <span>{welcome.voice}</span>
                 </div>
             )}
         </section>

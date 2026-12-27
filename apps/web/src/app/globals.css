@@ -97,7 +97,42 @@ button:hover:not(:disabled),
     color: #a4b0a8;
     font-weight: 400;
 }
+.shell[data-locale-ready="false"] :is(.connection-card, .app-footer) {
+    visibility: hidden;
+}
+.locale-switch {
+    flex: none;
+    display: flex;
+    gap: 2px;
+    height: 36px;
+    padding: 2px;
+    border: 1px solid #ffffff1c;
+    border-radius: 10px;
+    background: #14241a;
+}
+.locale-switch button {
+    min-width: 36px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #c0cfc3;
+    font-size: 13px;
+    font-weight: 600;
+}
+.locale-switch button[aria-pressed="true"] {
+    background-color: #bce8af;
+    color: #14241a;
+}
+.locale-switch button:focus-visible {
+    outline-color: currentColor;
+    outline-offset: -3px;
+}
+.locale-switch button:focus:not(:focus-visible) {
+    outline: none;
+}
 .connection-card {
+    margin-inline-start: auto;
+    min-width: 0;
     width: 220px;
     height: 36px;
     display: flex;
@@ -110,6 +145,9 @@ button:hover:not(:disabled),
     display: flex;
     align-items: center;
     gap: 8px;
+}
+.connection-status > div {
+    min-width: 0;
 }
 .connection-status strong {
     display: block;
@@ -1743,8 +1781,12 @@ main,
     .brand-name {
         display: none;
     }
-    .connection-card {
-        width: 220px;
+    .topbar {
+        gap: 8px;
+    }
+    .connection-status strong {
+        white-space: normal;
+        text-align: right;
     }
     .app-footer {
         font-size: 9px;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
 import { useSessionAccess } from "@discordmusic/web/hooks/use-session-access";
 import ActionButton from "@discordmusic/web/app/action-button";
 import ParticipantName from "@discordmusic/web/app/participant-name";
@@ -16,6 +17,8 @@ export default function AuthPanel({
 }: {
     readonly onCheckService: () => void;
 }) {
+    const { messages } = useLocale();
+
     const { view, message, requestRefresh, directory, leave } =
         useSessionAccess();
 
@@ -30,6 +33,7 @@ export default function AuthPanel({
         accessError,
         verifiedChannels,
     } = directory;
+    const { account } = messages;
     const opening =
         view.kind === "loading" ||
         (view.kind === "authenticated" && directory.opening);
@@ -41,14 +45,13 @@ export default function AuthPanel({
         <section
             className="auth-card workspace"
             data-auth={view.kind}
-
             data-manual-room={directory.manual || undefined}
-            aria-label="Плеер Discord"
+            aria-label={account.player}
         >
-            <aside className="room-panel" aria-label="Комната Discord">
+            <aside className="room-panel" aria-label={account.room}>
                 <div className="room-panel-heading">
-                    <span className="section-kicker">ПРОСЛУШИВАНИЕ</span>
-                    <h2 id="account-heading">Ваша комната</h2>
+                    <span className="section-kicker">{account.listening}</span>
+                    <h2 id="account-heading">{account.heading}</h2>
                 </div>
                 {(view.kind === "authenticated" || view.kind === "ending") && (
                     <div className="account-profile">
@@ -69,18 +72,19 @@ export default function AuthPanel({
                     aria-live="polite"
                     aria-atomic="true"
                 >
-                    {message && <p className="account-message">{message}</p>}
+                    {message && (
+                        <p className="account-message">
+                            {messages.session[message]}
+                        </p>
+                    )}
                     {view.kind === "unavailable" && (
                         <>
-                            <p>Вход временно недоступен. Попробуйте позже.</p>
-                            {accessError && <p>{accessError}</p>}
+                            <p>{messages.session.unavailable}</p>
+                            {accessError && <p lang="ru">{accessError}</p>}
                         </>
                     )}
                     {view.kind === "anonymous" && !message && (
-                        <p>
-                            Войдите, чтобы увидеть доступные серверы и голосовые
-                            каналы.
-                        </p>
+                        <p>{account.hint}</p>
                     )}
                 </div>
                 {view.kind === "authenticated" || view.kind === "ending" ? (
@@ -107,15 +111,12 @@ export default function AuthPanel({
                 ) : (
                     <div className="room-access-placeholder" />
                 )}
-                <div
-                    className="account-controls"
-                    aria-label="Действия аккаунта"
-                >
+                <div className="account-controls" aria-label={account.controls}>
                     {(view.kind === "authenticated" ||
                         view.kind === "ending") && (
                         <>
                             <ActionButton
-                                label="Обновить доступ"
+                                label={account.refresh}
                                 kind="refresh"
                                 disabled={view.kind === "ending"}
                                 onClick={requestRefresh}
@@ -123,8 +124,8 @@ export default function AuthPanel({
                             <ActionButton
                                 label={
                                     view.kind === "ending"
-                                        ? "Выходим…"
-                                        : "Выйти"
+                                        ? account.ending
+                                        : account.logout
                                 }
                                 kind="logout"
                                 disabled={view.kind === "ending"}
@@ -136,15 +137,14 @@ export default function AuthPanel({
                     )}
                     {view.kind === "unavailable" && (
                         <ActionButton
-                            label="Повторить проверку входа"
+                            label={account.retry}
                             kind="refresh"
                             onClick={requestRefresh}
                         />
                     )}
                     {view.kind === "anonymous" && (
                         <a className="account-link" href="/auth/discord">
-                            Войти через Discord{" "}
-                            <span aria-hidden="true">↗</span>
+                            {account.login} <span aria-hidden="true">↗</span>
                         </a>
                     )}
                 </div>

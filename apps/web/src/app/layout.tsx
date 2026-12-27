@@ -1,13 +1,9 @@
-import type { Metadata } from "next";
 import type { ReactNode } from "react";
+
+import { LocaleProvider } from "@discordmusic/web/app/locale-provider";
 import "@discordmusic/web/app/globals.css";
 import "@discordmusic/web/app/workspace.css";
 import "@discordmusic/web/app/text-channel.css";
-
-export const metadata: Metadata = {
-    title: "Discord Music — слушайте вместе",
-    description: "Панель совместного прослушивания музыки в Discord.",
-};
 
 export default function RootLayout({
     children,
@@ -16,7 +12,9 @@ export default function RootLayout({
 }) {
     return (
         <html lang="ru">
-            <body>{children}</body>
+            <body>
+                <LocaleProvider>{children}</LocaleProvider>
+            </body>
         </html>
     );
 }

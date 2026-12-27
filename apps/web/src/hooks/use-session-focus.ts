@@ -5,9 +5,9 @@ import { useEffect } from "react";
 
 import { readSession } from "@discordmusic/web/lib/auth";
 import type { BrowserSession } from "@discordmusic/web/lib/auth";
+import type { SessionMessage } from "@discordmusic/web/lib/shell-messages";
 
-export const sessionCheckWarning =
-    "Не удалось перепроверить вход. Повторите проверку, когда связь восстановится.";
+export const sessionCheckWarning = "checkWarning";
 export type View =
     | { readonly kind: "loading" | "anonymous" | "unavailable" }
     | {
@@ -22,7 +22,7 @@ interface FocusOptions {
     readonly confirmedSession: RefObject<BrowserSession | null>;
     readonly accessVersion: RefObject<number>;
     readonly setView: Dispatch<SetStateAction<View>>;
-    readonly setMessage: Dispatch<SetStateAction<string>>;
+    readonly setMessage: Dispatch<SetStateAction<SessionMessage>>;
     readonly clearAccess: () => void;
     readonly requestRefresh: () => void;
 }
@@ -44,10 +44,10 @@ export function useSessionFocus({
         if (reason) {
             setMessage(
                 reason === "denied"
-                    ? "Вход отменён. Его можно начать снова."
+                    ? "denied"
                     : reason === "failed"
-                      ? "Не удалось завершить вход. Попробуйте ещё раз."
-                      : "Вход временно недоступен. Попробуйте позже.",
+                      ? "failed"
+                      : "unavailable",
             );
             window.history.replaceState(
                 window.history.state,
@@ -87,9 +87,7 @@ export function useSessionFocus({
                         clearAccess();
 
                         if (previous) {
-                            setMessage(
-                                "Сессия больше не действует. Войдите снова.",
-                            );
+                            setMessage("invalid");
                         }
 
                         return;

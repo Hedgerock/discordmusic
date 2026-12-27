@@ -79,7 +79,11 @@ export default function PlaybackPanel({
     }
 
     return (
-        <section className="playback-card" aria-labelledby="playback-heading">
+        <section
+            className="playback-card"
+            lang="ru"
+            aria-labelledby="playback-heading"
+        >
             <h3 id="playback-heading" className="sr-only">
                 {snapshot &&
                 ["waiting", "completed", "stopped", "failed"].includes(

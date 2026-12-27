@@ -129,6 +129,7 @@ describe("production web page through the actual HTTP adapter", () => {
             ...(channel ? { channel } : {}),
         });
         context = await browser.newContext({
+            locale: "ru-RU",
             viewport: { width: 1440, height: 1000 },
         });
         context.setDefaultTimeout(10000);
@@ -159,6 +160,112 @@ describe("production web page through the actual HTTP adapter", () => {
             await removeWebFixture(fixture);
         }
     }, 20_000);
+
+    describe("interface language", () => {
+        async function openEnglishPage(blocked = false) {
+            const isolated = await browser.newContext({
+                locale: "en-GB",
+                viewport: { width: 320, height: 800 },
+            });
+
+            onTestFinished(() => isolated.close());
+            await isolated.route("**/*", (route) =>
+                new URL(route.request().url()).hostname === "127.0.0.1"
+                    ? route.continue()
+                    : route.abort(),
+            );
+            const page = await isolated.newPage();
+            const errors: string[] = [];
+
+            page.setDefaultTimeout(10000);
+            page.on("pageerror", (error) => errors.push(error.message));
+            page.on("console", (message) => {
+                if (/hydration|hydrated/i.test(message.text())) {
+                    errors.push(message.text());
+                }
+            });
+            onTestFinished(() => {
+                expect(errors).toEqual([]);
+            });
+
+            if (blocked) {
+                await page.addInitScript(() => {
+                    Object.defineProperty(window, "localStorage", {
+                        get() {
+                            throw new DOMException("Disabled", "SecurityError");
+                        },
+                    });
+                });
+            }
+
+            await page.goto(origin + "/?auth=denied");
+            await page
+                .getByRole("link", { name: "Sign in with Discord" })
+                .waitFor();
+            await page
+                .getByText("Sign-in cancelled. You can try again.")
+                .waitFor();
+
+            return page;
+        }
+
+        it("should_prefer_explicit_locale_over_browser_language_after_reload", async () => {
+            //given
+            const page = await openEnglishPage();
+            const russian = page.getByRole("button", { name: "Русский" });
+
+            expect(await page.locator("html").getAttribute("lang")).toBe("en");
+            expect(await page.title()).toBe("Discord Music — Listen together");
+            expect(
+                await page
+                    .getByRole("button", { name: "English" })
+                    .getAttribute("aria-pressed"),
+            ).toBe("true");
+            expect(
+                await page.evaluate(() =>
+                    localStorage.getItem("discord-music:locale:v1"),
+                ),
+            ).toBeNull();
+
+            //when
+            await russian.press("Enter");
+            await page
+                .getByText("Вход отменён. Его можно начать снова.")
+                .waitFor();
+            await page.reload();
+
+            //then
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .waitFor();
+            expect(await page.locator("html").getAttribute("lang")).toBe("ru");
+            expect(await page.title()).toBe("Discord Music — слушайте вместе");
+            expect(await russian.getAttribute("aria-pressed")).toBe("true");
+            expect(
+                await page
+                    .locator(".topbar")
+                    .evaluate((bar) => bar.scrollWidth <= bar.clientWidth),
+            ).toBe(true);
+        });
+
+        it("should_allow_language_changes_when_storage_is_blocked", async () => {
+            //given
+            const page = await openEnglishPage(true);
+
+            //when
+            await page.getByRole("button", { name: "Русский" }).click();
+
+            //then
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .waitFor();
+            expect(await page.locator("html").getAttribute("lang")).toBe("ru");
+            await page.reload();
+            await page
+                .getByRole("link", { name: "Sign in with Discord" })
+                .waitFor();
+        });
+    });
 
     async function openInitialPlaylist(
         reader: NonNullable<
@@ -736,6 +843,83 @@ describe("production web page through the actual HTTP adapter", () => {
             await feedback.getByText("Проверка отменена.").waitFor();
             expect(await feedback.getAttribute("data-busy")).toBe("false");
         }, 25_000);
+
+        it("should_keep_player_queue_and_pending_import_when_language_changes", async () => {
+            //given
+            const gate = deferred<undefined>();
+            const plan = youtubePlan("playlist");
+            const library = new YoutubeLibrary(
+                async () => plan,
+                Date.now,
+                () => gate.promise,
+            );
+
+            onTestFinished(() => gate.resolve(undefined));
+            const page = await openVisual({ youtube: library });
+
+            await addItems(page, 1);
+            await search(page, "Плейлист");
+            await page
+                .locator('.playlist-feedback[data-busy="true"]')
+                .waitFor();
+            const canvas = await page
+                .locator(".visualization-canvas")
+                .elementHandle();
+            const item = await page
+                .locator(".queue-row")
+                .first()
+                .elementHandle();
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            const healthChecks = calls;
+
+            try {
+                //when
+                await page
+                    .getByRole("button", { name: "English", exact: true })
+                    .click();
+                await page
+                    .getByRole("heading", { name: "Your room", exact: true })
+                    .waitFor();
+
+                //then
+                expect(
+                    await canvas.evaluate((element) => element.isConnected),
+                ).toBe(true);
+                expect(
+                    await item.evaluate((element) => element.isConnected),
+                ).toBe(true);
+                expect(
+                    await page
+                        .locator(".playlist-feedback")
+                        .getAttribute("data-busy"),
+                ).toBe("true");
+                expect(calls).toBe(healthChecks);
+                gate.resolve(undefined);
+                await vi.waitFor(
+                    () =>
+                        expect(
+                            auth!.playback.sessions.read(
+                                sessionRequest.guildId,
+                            )!.upcoming,
+                        ).toHaveLength(3),
+                    { timeout: 5000 },
+                );
+                expect(
+                    auth!.playback.sessions.read(sessionRequest.guildId),
+                ).toMatchObject({
+                    sessionId: before.sessionId,
+                    currentItemId: before.currentItemId,
+                });
+                expect(auth!.playback.controls.starts).toBe(1);
+            } finally {
+                await page.evaluate(() =>
+                    localStorage.removeItem("discord-music:locale:v1"),
+                );
+            }
+        });
+
         it("should_keep_current_playback_and_show_rejected_reason_while_import_verification_runs", async () => {
             //given
             const gate = deferred<undefined>();
@@ -3081,6 +3265,7 @@ describe("production web page through the actual HTTP adapter", () => {
 
                 auth!.controls.guildIconUrl = iconUrl;
                 const isolated = await browser.newContext({
+                    locale: "ru-RU",
                     viewport: { width: 1440, height: 900 },
                 });
                 const image = deferred<void>();
@@ -3222,6 +3407,7 @@ describe("production web page through the actual HTTP adapter", () => {
 
                 auth!.controls.avatarUrl = avatarUrl;
                 const isolated = await browser.newContext({
+                    locale: "ru-RU",
                     viewport: { width: 1440, height: 900 },
                 });
                 const image = deferred<void>();
