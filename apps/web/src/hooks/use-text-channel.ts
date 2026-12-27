@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { BrowserGuild } from "@discordmusic/web/lib/auth";
-import { ApiFailure } from "@discordmusic/web/lib/auth";
+import { accessErrorCode, ApiFailure } from "@discordmusic/web/lib/auth";
 import {
     readTextChannels,
     saveTextChannel,
-    textChannelError,
 } from "@discordmusic/web/lib/text-channels";
 import type { TextChannels } from "@discordmusic/web/lib/text-channels";
 
@@ -53,7 +52,7 @@ export function useTextChannel(
             })
             .catch((cause: unknown) => {
                 if (!signal.aborted) {
-                    setError(textChannelError(cause));
+                    setError(accessErrorCode(cause));
 
                     if (cause instanceof ApiFailure && cause.status === 401) {
                         onRefresh();
@@ -106,7 +105,7 @@ export function useTextChannel(
             }
         } catch (cause: unknown) {
             if (!controller.signal.aborted) {
-                setError(textChannelError(cause));
+                setError(accessErrorCode(cause));
 
                 if (cause instanceof ApiFailure && cause.status === 401) {
                     onRefresh();

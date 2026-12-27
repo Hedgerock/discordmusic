@@ -1945,9 +1945,7 @@ main,
 .room-access-hint {
     order: 3;
 }
-.playback-actions .player-button[aria-label="Пауза"]:not(:disabled),
-.playback-actions .player-button[aria-label="Продолжить"]:not(:disabled),
-.playback-actions .player-button[aria-label="Включить трек"]:not(:disabled) {
+.playback-actions .player-button[data-primary="true"]:not(:disabled) {
     background: #bce8af;
     color: #152c1b;
     border-color: #bce8af;

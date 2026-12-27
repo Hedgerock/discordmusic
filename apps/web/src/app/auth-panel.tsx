@@ -1,5 +1,6 @@
 "use client";
 
+import { roomError } from "@discordmusic/web/lib/room-messages";
 import { useLocale } from "@discordmusic/web/app/locale-provider";
 import { useSessionAccess } from "@discordmusic/web/hooks/use-session-access";
 import ActionButton from "@discordmusic/web/app/action-button";
@@ -17,7 +18,7 @@ export default function AuthPanel({
 }: {
     readonly onCheckService: () => void;
 }) {
-    const { messages } = useLocale();
+    const { messages, locale } = useLocale();
 
     const { view, message, requestRefresh, directory, leave } =
         useSessionAccess();
@@ -80,7 +81,9 @@ export default function AuthPanel({
                     {view.kind === "unavailable" && (
                         <>
                             <p>{messages.session.unavailable}</p>
-                            {accessError && <p lang="ru">{accessError}</p>}
+                            {accessError && (
+                                <p>{roomError(accessError, locale)}</p>
+                            )}
                         </>
                     )}
                     {view.kind === "anonymous" && !message && (

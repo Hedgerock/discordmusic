@@ -2,13 +2,11 @@
 
 import { useState } from "react";
 
-import { uncertain } from "@discordmusic/web/hooks/use-playback-connection";
 import type { PlaybackControl } from "@discordmusic/web/hooks/use-playback-connection";
 import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import {
     changeQueue,
     PlaybackApiFailure,
-    playbackError,
     setPlaybackPaused,
     startPlayback,
     stopPlayback,
@@ -77,7 +75,7 @@ export function usePlaybackCommands(
 
         command.current = controller;
         setPending(true);
-        setMessage("Отправляем команду…");
+        setMessage("sending");
         let timedOut = false;
         let accepted = false;
         let synchronizeNeeded = true;
@@ -105,7 +103,7 @@ export function usePlaybackCommands(
                 );
 
                 if (mounted.current) {
-                    setMessage("Ожидаем обновление очереди…");
+                    setMessage("updating");
                 }
 
                 synchronizeNeeded = !(await confirmQueue.current(
@@ -135,17 +133,7 @@ export function usePlaybackCommands(
             accepted = true;
 
             if (mounted.current) {
-                setMessage(
-                    action === "start"
-                        ? "Запрос на воспроизведение принят."
-                        : action === "stop"
-                          ? "Запрос на остановку принят."
-                          : action === "pause"
-                            ? "Пауза подтверждена."
-                            : action === "queue"
-                              ? "Команда очереди принята."
-                              : "Продолжение подтверждено.",
-                );
+                setMessage(action);
             }
         } catch (cause: unknown) {
             if (!mounted.current) {
@@ -158,8 +146,8 @@ export function usePlaybackCommands(
                 setMessage(
                     cause instanceof PlaybackApiFailure &&
                         cause.code !== "INVALID_RESPONSE"
-                        ? playbackError(cause.code)
-                        : uncertain,
+                        ? { error: cause.code }
+                        : "uncertain",
                 );
             }
         } finally {

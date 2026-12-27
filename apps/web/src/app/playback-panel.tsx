@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { playerMessages } from "@discordmusic/web/lib/player-messages";
 import { useTrackCatalog } from "@discordmusic/web/hooks/use-track-catalog";
 import { usePlaybackConnection } from "@discordmusic/web/hooks/use-playback-connection";
 import {
@@ -9,6 +11,7 @@ import {
 import PlaybackProgress from "@discordmusic/web/app/playback-progress";
 import PlaybackStatus from "@discordmusic/web/app/playback-status";
 import PlaybackControls from "@discordmusic/web/app/playback-controls";
+import { playbackError } from "@discordmusic/web/lib/playback";
 import { hasActiveQueue } from "@discordmusic/web/lib/automatic-import";
 import QueueContributor from "@discordmusic/web/app/queue-contributor";
 import QueuePanel from "@discordmusic/web/app/queue-panel";
@@ -35,6 +38,8 @@ export default function PlaybackPanel({
     readonly onAuthRequired: () => void;
     readonly onCheckService: () => void;
 }) {
+    const { locale } = useLocale();
+
     const { catalog, catalogFailed } = useTrackCatalog(onAuthRequired);
 
     const { features, clock, snapshot, connection, message, control } =
@@ -46,6 +51,7 @@ export default function PlaybackPanel({
             onCheckService,
         );
 
+    const t = playerMessages[locale];
     const busy = hasActiveQueue(snapshot) || snapshot?.state === "stopping";
     const confirmed = connection === "live";
     const otherRoom = busy && channelId !== snapshot?.voiceChannelId;
@@ -56,8 +62,8 @@ export default function PlaybackPanel({
     const roomHint =
         confirmed && otherRoom
             ? roomName
-                ? `Музыка играет в канале „${roomName}“. Подключитесь к нему для управления.`
-                : "Для управления подключитесь к голосовому каналу бота."
+                ? t.joinRoom(roomName)
+                : t.joinBot
             : "";
     const selected = snapshot && (snapshot.track ?? catalog);
 
@@ -79,18 +85,14 @@ export default function PlaybackPanel({
     }
 
     return (
-        <section
-            className="playback-card"
-            lang="ru"
-            aria-labelledby="playback-heading"
-        >
+        <section className="playback-card" aria-labelledby="playback-heading">
             <h3 id="playback-heading" className="sr-only">
                 {snapshot &&
                 ["waiting", "completed", "stopped", "failed"].includes(
                     snapshot.state,
                 )
-                    ? "Последний трек"
-                    : "Музыка на сервере"}
+                    ? t.last
+                    : t.music}
             </h3>
             <div className="playback-layout">
                 <div className="player-deck">
@@ -111,7 +113,7 @@ export default function PlaybackPanel({
                                     {selected.artist}
                                 </p>
                                 <details className="track-attribution">
-                                    <summary>Источник и атрибуция</summary>
+                                    <summary>{t.attribution}</summary>
                                     <p>{selected.attribution}</p>
                                 </details>
                                 <QueueContributor
@@ -119,12 +121,7 @@ export default function PlaybackPanel({
                                 />
                             </>
                         )}
-                        {catalogFailed && (
-                            <p>
-                                Каталог временно недоступен. Обновите доступ,
-                                чтобы попробовать снова.
-                            </p>
-                        )}
+                        {catalogFailed && <p>{t.catalog}</p>}
                     </div>
 
                     <PlaybackStatus
@@ -152,20 +149,20 @@ export default function PlaybackPanel({
                         aria-live="polite"
                     >
                         {roomHint ? null : message ? (
-                            <p className="account-message">{message}</p>
+                            <p className="account-message">
+                                {typeof message === "string"
+                                    ? t.feedback[message]
+                                    : playbackError(message.error, locale)}
+                            </p>
                         ) : (
-                            !channelId && (
-                                <p>
-                                    Выберите голосовой канал и войдите в него в
-                                    Discord.
-                                </p>
-                            )
+                            !channelId && <p>{t.join}</p>
                         )}
                     </div>
                 </div>
                 <div className="player-rail">
                     <aside
                         className="player-queue"
+                        lang="ru"
                         aria-label="Очередь и история"
                     >
                         <PlaylistPreviewPanel

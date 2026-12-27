@@ -9,8 +9,8 @@ import {
 } from "@discordmusic/web/hooks/use-session-focus";
 import type { View } from "@discordmusic/web/hooks/use-session-focus";
 import {
+    accessErrorCode,
     ApiFailure,
-    authErrorDescription,
     logoutSession,
     readGuilds,
     readSession,
@@ -155,7 +155,7 @@ export function useSessionAccess() {
                 if (cause instanceof ApiFailure && cause.status === 401) {
                     anonymous();
                 } else {
-                    directory.setAccessError(authErrorDescription(cause));
+                    directory.setAccessError(accessErrorCode(cause));
 
                     if (signedIn) {
                         directory.failed();

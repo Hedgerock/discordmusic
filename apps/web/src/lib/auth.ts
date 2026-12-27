@@ -149,32 +149,8 @@ export async function json(
         clearTimeout(deadline);
     }
 }
-export function authErrorDescription(cause: unknown): string {
-    return authMessage(
-        cause instanceof ApiFailure ? cause.code : "REQUEST_FAILED",
-    );
-}
-
-export function authMessage(code: string): string {
-    return (
-        {
-            AUTH_CAPACITY:
-                "Сервис занят проверками доступа. Повторите чуть позже.",
-            AUTH_UNAVAILABLE:
-                "Не удалось подтвердить доступ через Discord. Повторите проверку.",
-            DISCORD_UNAVAILABLE:
-                "Discord временно не подтвердил доступ. Повторите проверку.",
-            REQUEST_TIMEOUT:
-                "Проверка доступа не завершилась вовремя. Повторите проверку.",
-            INVALID_RESPONSE:
-                "Получен некорректный ответ сервиса. Повторите проверку.",
-            FORBIDDEN:
-                "Доступ больше не подтверждён. Обновите доступ или проверьте разрешения.",
-            GUILD_UNAVAILABLE:
-                "Сервер больше недоступен для этой учётной записи.",
-        }[code] ??
-        "Не удалось получить подтверждённый ответ. Повторите проверку."
-    );
+export function accessErrorCode(cause: unknown): string {
+    return cause instanceof ApiFailure ? cause.code : "REQUEST_FAILED";
 }
 
 function isVoiceRevision(value: unknown): value is string {

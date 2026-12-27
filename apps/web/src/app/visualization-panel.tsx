@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { visualMessages } from "@discordmusic/web/lib/visual-messages";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import type { VisualizationFeed } from "@discordmusic/web/lib/visualization";
 import { VisualizationLoop } from "@discordmusic/web/lib/visualization-loop";
@@ -17,18 +19,6 @@ import {
     saveVisualSettings,
 } from "@discordmusic/web/lib/visualization-settings";
 import type { VisualSettings } from "@discordmusic/web/lib/visualization-settings";
-
-const notices: Record<VisualNotice, string> = {
-    waiting: "Включите трек, чтобы увидеть визуализацию.",
-    offline: "Визуализация ожидает подтверждения связи.",
-    warming: "Готовим аудиовизуализацию…",
-    ready: "Визуализация по звуку бота",
-    paused: "Пауза · изображение зафиксировано",
-    reduced: "Уменьшенное движение · неподвижный вид",
-    stale: "Нет свежих аудиоданных. Изображение приостановлено.",
-    unavailable: "Аудиоанализ недоступен. Изображение приостановлено.",
-    invalid: "Данные визуализации некорректны. Изображение приостановлено.",
-};
 
 function ViewIcon({
     kind,
@@ -163,6 +153,8 @@ export default function VisualizationPanel({
 }: {
     readonly feed: VisualizationFeed;
 }) {
+    const { locale } = useLocale();
+
     const [settings, setSettings] = useState(defaultVisualSettings);
 
     const [expanded, setExpanded] = useState(false);
@@ -197,6 +189,7 @@ export default function VisualizationPanel({
         setAttempt((value) => value + 1);
         update({ ...settings, view });
     };
+    const t = visualMessages[locale];
     const mode = settings.view === "tunnel" && !failed ? "tunnel" : "ordinary";
 
     const fail = useCallback(() => {
@@ -209,17 +202,17 @@ export default function VisualizationPanel({
     );
 
     return (
-        <section className="visualization" aria-label="Визуализация">
+        <section className="visualization" aria-label={t.heading}>
             <div className="visualization-toolbar">
-                <span className="visualization-label">Аудиовизуализация</span>
+                <span className="visualization-label">{t.label}</span>
                 <div
                     className="visualization-tools"
                     role="group"
-                    aria-label="Вид визуализации"
+                    aria-label={t.view}
                 >
                     <TooltipButton
                         className="player-button"
-                        label="Туннель"
+                        label={t.tunnel}
                         aria-pressed={settings.view === "tunnel"}
                         onClick={() => choose("tunnel")}
                     >
@@ -227,7 +220,7 @@ export default function VisualizationPanel({
                     </TooltipButton>
                     <TooltipButton
                         className="player-button"
-                        label="Обычный плеер"
+                        label={t.ordinary}
                         aria-pressed={settings.view === "ordinary"}
                         onClick={() => choose("ordinary")}
                     >
@@ -235,7 +228,7 @@ export default function VisualizationPanel({
                     </TooltipButton>
                     <TooltipButton
                         className="player-button"
-                        label="Цвет визуализации"
+                        label={t.color}
                         aria-expanded={expanded}
                         aria-controls={settingsId}
                         onClick={() => setExpanded(!expanded)}
@@ -249,9 +242,9 @@ export default function VisualizationPanel({
                 id={settingsId}
                 hidden={!expanded}
             >
-                <legend>Оформление</legend>
+                <legend>{t.appearance}</legend>
                 <label className="visualization-color">
-                    Базовый цвет
+                    {t.base}
                     <input
                         type="color"
                         value={settings.color}
@@ -271,12 +264,9 @@ export default function VisualizationPanel({
                             })
                         }
                     />
-                    Плавная смена цвета
+                    {t.automatic}
                 </label>
-                <p>
-                    Смена цвета действует во время воспроизведения. Настройки
-                    сохраняются в этом браузере.
-                </p>
+                <p>{t.hint}</p>
             </fieldset>
             <div
                 className="visualization-stage"
@@ -303,15 +293,12 @@ export default function VisualizationPanel({
                 aria-live="polite"
             >
                 {failed === "all"
-                    ? "Графика недоступна."
+                    ? t.unavailable
                     : failed === "tunnel"
-                      ? "Туннель недоступен. Включён обычный вид."
-                      : notices[notice]}
+                      ? t.fallback
+                      : t.notices[notice]}
             </p>
-            <p className="visualization-caption">
-                Звук воспроизводится в Discord. Визуализация следует позиции
-                бота.
-            </p>
+            <p className="visualization-caption">{t.caption}</p>
         </section>
     );
 }

@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { roomError, roomMessages } from "@discordmusic/web/lib/room-messages";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import { useRoomTree } from "@discordmusic/web/hooks/use-room-tree";
 import { useChannelDialog } from "@discordmusic/web/hooks/use-text-channel";
@@ -35,17 +37,21 @@ function VoiceChannels({
     readonly onChannel: (id: string) => void;
     readonly onRetry: () => void;
 }) {
+    const { locale } = useLocale();
+
+    const t = roomMessages[locale];
+
     return (
         <>
             {channelsState === "loading" && (
-                <p role="status">Получаем голосовые каналы…</p>
+                <p role="status">{t.loadingVoice}</p>
             )}
             {channelsState === "failed" && (
                 <div role="status">
-                    <p>Не удалось получить каналы. Обновите доступ.</p>
-                    {channelsError && <p>{channelsError}</p>}
+                    <p>{t.failedVoice}</p>
+                    {channelsError && <p>{roomError(channelsError, locale)}</p>}
                     <ActionButton
-                        label="Повторить загрузку каналов"
+                        label={t.retryVoice}
                         kind="refresh"
                         disabled={retryDisabled}
                         onClick={onRetry}
@@ -54,17 +60,17 @@ function VoiceChannels({
             )}
             {channelsState === "ready" &&
                 (channels.length === 0 ? (
-                    <p>Доступных голосовых каналов нет.</p>
+                    <p>{t.noVoice}</p>
                 ) : (
                     <div
                         role="group"
-                        aria-label="Голосовой канал"
+                        aria-label={t.voice}
                         data-selected-channel={channelId}
                     >
                         <div className="channel-tools">
-                            <span>Голосовые каналы</span>
+                            <span>{t.voices}</span>
                             <ActionButton
-                                label="Сбросить выбор канала"
+                                label={t.resetVoice}
                                 kind="reset"
                                 className="room-reset"
                                 disabled={disabled || !channelId}
@@ -77,7 +83,7 @@ function VoiceChannels({
                                     <TooltipButton
                                         className="room-node channel-node"
                                         data-channel-id={channel.id}
-                                        label={`Голосовой канал: ${channel.name}`}
+                                        label={`${t.voice}: ${channel.name}`}
                                         tooltipContent={channel.name}
                                         overflowSelector=".room-node-name"
                                         aria-pressed={channelId === channel.id}
@@ -90,7 +96,7 @@ function VoiceChannels({
                                                 {channel.name}
                                             </span>
                                             {channel.isCurrent && (
-                                                <small>Вы здесь</small>
+                                                <small>{t.here}</small>
                                             )}
                                         </span>
                                     </TooltipButton>
@@ -137,6 +143,8 @@ export default function RoomPicker({
     readonly onChannel: (id: string) => void;
     readonly onRetry: () => void;
 }) {
+    const { locale } = useLocale();
+
     const [collapsed, setCollapsed] = useState("");
 
     const { target, saved, open, close, confirm } = useChannelDialog(
@@ -144,6 +152,7 @@ export default function RoomPicker({
         disabled,
     );
 
+    const t = roomMessages[locale];
     const expanded = collapsed === guildId ? "" : guildId;
 
     const { tree, rememberList } = useRoomTree({
@@ -162,11 +171,11 @@ export default function RoomPicker({
     }, [guildId, channelId]);
 
     return (
-        <div className="room-access" lang="ru">
+        <div className="room-access">
             <div className="section-heading">
-                <h3>Серверы и каналы</h3>
+                <h3>{t.servers}</h3>
                 <ActionButton
-                    label="Сбросить выбор комнаты"
+                    label={t.resetRoom}
                     kind="reset"
                     className="room-reset"
                     disabled={disabled || !guildId}
@@ -182,24 +191,20 @@ export default function RoomPicker({
                 role="status"
                 aria-live="polite"
             >
-                {guildsState === "loading" && (
-                    <p>Получаем доступные серверы…</p>
-                )}
+                {guildsState === "loading" && <p>{t.loading}</p>}
                 {guildsState === "failed" && (
                     <>
-                        <p>Не удалось обновить доступ. Попробуйте ещё раз.</p>
-                        {accessError && <p>{accessError}</p>}
+                        <p>{t.failed}</p>
+                        {accessError && <p>{roomError(accessError, locale)}</p>}
                     </>
                 )}
-                {guildsState === "ready" && !guilds.length && (
-                    <p>Доступных серверов пока нет.</p>
-                )}
+                {guildsState === "ready" && !guilds.length && <p>{t.empty}</p>}
             </div>
-            <nav ref={tree} className="room-tree" aria-label="Комнаты Discord">
+            <nav ref={tree} className="room-tree" aria-label={t.rooms}>
                 {guildsState === "ready" && guilds.length > 0 && (
                     <ul
                         ref={rememberList}
-                        aria-label="Сервер"
+                        aria-label={t.server}
                         data-selected-guild={guildId}
                     >
                         {guilds.filter(playableGuild).map((guild) => (
@@ -207,7 +212,7 @@ export default function RoomPicker({
                                 <TooltipButton
                                     className="room-node guild-node"
                                     data-guild-id={guild.id}
-                                    label={`Сервер: ${guild.name}`}
+                                    label={`${t.server}: ${guild.name}`}
                                     tooltipContent={guild.name}
                                     overflowSelector=".room-node-name"
                                     aria-expanded={expanded === guild.id}
@@ -299,8 +304,8 @@ export default function RoomPicker({
                 guilds.some(
                     (item) => item.id === saved && !item.textChannelIssue,
                 )
-                    ? "Канал сообщений сохранён."
-                    : "Если список не обновился, нажмите «Обновить доступ»."}
+                    ? t.saved
+                    : t.refreshHint}
             </p>
         </div>
     );

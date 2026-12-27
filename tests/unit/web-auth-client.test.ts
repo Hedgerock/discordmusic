@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-    authErrorDescription,
+    accessErrorCode,
     authReadTimeoutMs,
     logoutSession,
     readChannels,
     readGuilds,
     readSession,
 } from "@discordmusic/web/lib/auth.js";
+
+import { roomError } from "@discordmusic/web/lib/room-messages.js";
 
 const id = "456789012345678901";
 const csrf = "x".repeat(43);
@@ -48,9 +50,13 @@ describe("browser authentication response boundary", () => {
             expect((result as Error).message).not.toContain(
                 "private-provider-detail",
             );
-            expect(authErrorDescription(result)).not.toContain(
-                "private-provider-detail",
-            );
+            expect(accessErrorCode(result)).toBe(code);
+
+            for (const locale of ["ru", "en"] as const) {
+                expect(
+                    roomError(accessErrorCode(result), locale),
+                ).not.toContain("private-provider-detail");
+            }
         },
     );
     it.each([

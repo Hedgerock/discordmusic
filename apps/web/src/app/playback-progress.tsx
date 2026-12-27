@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { playerMessages } from "@discordmusic/web/lib/player-messages";
 import type { PlaybackClock } from "@discordmusic/web/lib/playback-clock";
 import { formatPlaybackTime } from "@discordmusic/web/lib/playback";
 import type { BrowserTrack } from "@discordmusic/web/lib/playback";
@@ -15,12 +17,15 @@ export default function PlaybackProgress({
     readonly confirmed: boolean;
     readonly playing: boolean;
 }) {
+    const { locale } = useLocale();
+
     const position = useSyncExternalStore(
         clock.subscribe,
         clock.read,
         clock.read,
     );
 
+    const t = playerMessages[locale];
     const duration = (selected?.durationSeconds ?? 0) * 1000;
     const elapsed = formatPlaybackTime(position);
     const total = formatPlaybackTime(duration);
@@ -33,8 +38,8 @@ export default function PlaybackProgress({
                     data-moving={confirmed && playing}
                 >
                     <progress
-                        aria-label="Позиция воспроизведения"
-                        aria-valuetext={elapsed + " из " + total}
+                        aria-label={t.position}
+                        aria-valuetext={elapsed + t.of + total}
                         value={position}
                         max={duration}
                     />
@@ -43,7 +48,7 @@ export default function PlaybackProgress({
                         <span>{total}</span>
                     </p>
                     {!confirmed && (
-                        <p className="clock-note">Позиция не подтверждена</p>
+                        <p className="clock-note">{t.unconfirmed}</p>
                     )}
                 </div>
             )}

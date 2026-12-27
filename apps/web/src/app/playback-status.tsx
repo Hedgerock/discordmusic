@@ -1,27 +1,13 @@
 import { useEffect, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { playerMessages } from "@discordmusic/web/lib/player-messages";
 import type { PlaybackConnection } from "@discordmusic/web/hooks/use-playback-connection";
 import {
     formatPlaybackTime,
     playbackError,
 } from "@discordmusic/web/lib/playback";
-import type {
-    BrowserPlayback,
-    PlaybackState,
-} from "@discordmusic/web/lib/playback";
-
-const labels: Record<PlaybackState, string> = {
-    idle: "Музыка пока не играет",
-    starting: "Готовим трек к воспроизведению…",
-    playing: "Трек воспроизводится",
-    paused: "Воспроизведение на паузе",
-    transitioning: "Готовим следующий трек…",
-    waiting: "Ожидание следующего трека",
-    stopping: "Останавливаем и освобождаем ресурсы…",
-    completed: "Трек завершён",
-    stopped: "Воспроизведение остановлено",
-    failed: "Сеанс завершился с ошибкой",
-};
+import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
 
 function WaitingClock({ deadline }: { readonly deadline: number }) {
     const [seconds, setSeconds] = useState(() =>
@@ -61,6 +47,9 @@ export default function PlaybackStatus({
     readonly connection: PlaybackConnection;
     readonly roomHint: string;
 }) {
+    const { locale } = useLocale();
+
+    const t = playerMessages[locale];
     const confirmed = connection === "live";
 
     return (
@@ -72,12 +61,12 @@ export default function PlaybackStatus({
         >
             <p>
                 {connection === "loading"
-                    ? "Проверяем состояние воспроизведения…"
+                    ? t.loading
                     : connection === "offline"
-                      ? "Связь потеряна. Состояние не подтверждено; музыка на сервере может продолжаться."
+                      ? t.offline
                       : snapshot
-                        ? roomHint || labels[snapshot.state]
-                        : "Получаем состояние…"}
+                        ? roomHint || t.states[snapshot.state]
+                        : t.sync}
                 {confirmed && snapshot?.waitingUntil !== undefined && (
                     <>
                         {" "}
@@ -85,13 +74,10 @@ export default function PlaybackStatus({
                     </>
                 )}
             </p>
-            {snapshot?.error && <p>{playbackError(snapshot.error.code)}</p>}
-            {snapshot?.cleanupComplete === false && (
-                <p>
-                    Предыдущий сеанс не удалось завершить. Новый запуск временно
-                    недоступен.
-                </p>
+            {snapshot?.error && (
+                <p>{playbackError(snapshot.error.code, locale)}</p>
             )}
+            {snapshot?.cleanupComplete === false && <p>{t.cleanup}</p>}
         </div>
     );
 }

@@ -1,9 +1,4 @@
-import {
-    ApiFailure,
-    authErrorDescription,
-    json,
-    named,
-} from "@discordmusic/web/lib/auth";
+import { ApiFailure, json, named } from "@discordmusic/web/lib/auth";
 
 interface Choice {
     readonly id: string;
@@ -91,28 +86,4 @@ export async function saveTextChannel(
     ) {
         throw new ApiFailure(503, "INVALID_RESPONSE");
     }
-}
-
-export function textChannelError(cause: unknown) {
-    if (cause instanceof ApiFailure) {
-        const message = {
-            AUTH_FORBIDDEN:
-                "Проверьте право «Управлять сервером» и обновите доступ.",
-            SETTINGS_CHANGED:
-                "Настройка уже изменилась. Обновите список и проверьте выбор.",
-            TEXT_CHANNEL_FIXED: "Канал задан при запуске сервиса.",
-            SETTINGS_BUSY:
-                "Завершите воспроизведение на этом сервере и повторите попытку.",
-            TEXT_CHANNEL_UNAVAILABLE:
-                "Канал недоступен. Проверьте права бота на просмотр и отправку сообщений.",
-            SETTINGS_UNAVAILABLE:
-                "Канал не сохранён. Проверьте доступность хранилища.",
-        }[cause.code];
-
-        if (message) {
-            return message;
-        }
-    }
-
-    return authErrorDescription(cause);
 }

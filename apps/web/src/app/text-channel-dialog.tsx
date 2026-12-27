@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef } from "react";
 
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { roomError, roomMessages } from "@discordmusic/web/lib/room-messages";
 import type { BrowserGuild } from "@discordmusic/web/lib/auth";
 import GuildIcon from "@discordmusic/web/app/guild-icon";
 import ActionButton from "@discordmusic/web/app/action-button";
@@ -27,6 +29,10 @@ function inviteUrl(clientId: string, guildId: string) {
 }
 
 export function GuildSetup({ guild, open }: ChannelActionProps) {
+    const { locale } = useLocale();
+
+    const t = roomMessages[locale];
+
     return (
         <li className="room-node guild-setup">
             <GuildIcon name={guild.name} url={guild.iconUrl} />
@@ -37,9 +43,9 @@ export function GuildSetup({ guild, open }: ChannelActionProps) {
                         href={inviteUrl(guild.inviteClientId, guild.id)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        aria-label={`Добавить бота на сервер ${guild.name}`}
+                        aria-label={`${t.inviteTo} ${guild.name}`}
                     >
-                        Добавить бота
+                        {t.invite}
                     </a>
                 ) : (
                     <ChannelAction guild={guild} open={open} />
@@ -50,6 +56,9 @@ export function GuildSetup({ guild, open }: ChannelActionProps) {
 }
 
 export function ChannelAction({ guild, open }: ChannelActionProps) {
+    const { locale } = useLocale();
+
+    const t = roomMessages[locale];
     const issue = guild.textChannelIssue;
 
     if (!issue && !guild.setupRequired && !guild.canSetTextChannel) {
@@ -59,25 +68,19 @@ export function ChannelAction({ guild, open }: ChannelActionProps) {
     return (
         <div className="text-channel-action">
             {issue ? (
-                <span>
-                    {issue === "missing"
-                        ? "Канал сообщений недоступен."
-                        : "Бот не может отправлять сообщения."}
-                </span>
+                <span>{issue === "missing" ? t.missing : t.denied}</span>
             ) : (
-                guild.setupRequired && <span>Требуется настройка</span>
+                guild.setupRequired && <span>{t.required}</span>
             )}
             {guild.canSetTextChannel && (
                 <button
                     type="button"
                     aria-haspopup="dialog"
-                    aria-label={`Канал сообщений — ${guild.name}`}
+                    aria-label={`${t.channel} — ${guild.name}`}
                     onClick={() => open(guild.id)}
                 >
                     <span aria-hidden="true">#</span>{" "}
-                    {guild.setupRequired
-                        ? "Настроить канал"
-                        : "Канал сообщений"}
+                    {guild.setupRequired ? t.configure : t.channel}
                 </button>
             )}
         </div>
@@ -92,6 +95,8 @@ export function TextChannelDialog({
     readonly guild: BrowserGuild;
     readonly onClose: () => void;
 }) {
+    const { locale } = useLocale();
+
     const dialog = useRef<HTMLDialogElement>(null);
 
     const title = useId();
@@ -107,20 +112,22 @@ export function TextChannelDialog({
         return () => node.close();
     }, []);
 
+    const t = roomMessages[locale];
     const saving = phase === "saving";
     const loading = phase === "loading";
     const message = loading
-        ? "Загружаем каналы…"
+        ? t.loadingText
         : saving
-          ? "Сохраняем канал…"
-          : error ||
-            (data?.fixed
-                ? "Канал задан в конфигурации запуска. Для изменения через панель снимите привязку в настройках запуска."
-                : !data?.channels.length
-                  ? "Нет доступных каналов. Разрешите боту просмотр канала и отправку сообщений."
-                  : data.unavailable
-                    ? "Прежний канал недоступен. Выберите другой или восстановите права бота."
-                    : "Боту нужны права на просмотр канала и отправку сообщений.");
+          ? t.saving
+          : error
+            ? roomError(error, locale, true)
+            : data?.fixed
+              ? t.fixed
+              : !data?.channels.length
+                ? t.noText
+                : data.unavailable
+                  ? t.unavailable
+                  : t.permissions;
 
     return (
         <dialog
@@ -136,22 +143,19 @@ export function TextChannelDialog({
             }}
         >
             <div className="section-heading">
-                <h2 id={title}>Канал сообщений</h2>
+                <h2 id={title}>{t.channel}</h2>
                 <ActionButton
                     kind="cancel"
-                    label="Закрыть настройку канала"
+                    label={t.close}
                     disabled={saving}
                     onClick={onClose}
                 />
             </div>
             <div className="text-channel-body">
                 <p className="text-channel-server">{guild.name}</p>
-                <p>
-                    Здесь бот будет публиковать сведения о текущем треке и его
-                    источнике.
-                </p>
+                <p>{t.about}</p>
                 <label>
-                    Текстовый канал
+                    {t.text}
                     <select
                         value={selected}
                         disabled={
@@ -164,7 +168,7 @@ export function TextChannelDialog({
                         onChange={(event) => select(event.target.value)}
                     >
                         <option value="" disabled>
-                            Выберите канал
+                            {t.choose}
                         </option>
                         {data?.channels.map((item) => (
                             <option key={item.id} value={item.id}>
@@ -184,14 +188,14 @@ export function TextChannelDialog({
                     onClick={reload}
                     disabled={loading || saving}
                 >
-                    Обновить список
+                    {t.reload}
                 </button>
                 <button
                     type="button"
                     onClick={() => void save()}
                     disabled={blocked}
                 >
-                    Сохранить
+                    {t.save}
                 </button>
             </div>
         </dialog>

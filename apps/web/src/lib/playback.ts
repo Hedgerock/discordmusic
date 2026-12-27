@@ -1,3 +1,6 @@
+import type { Locale } from "@discordmusic/web/lib/locale";
+import { playbackErrors } from "@discordmusic/web/lib/playback-errors";
+
 // Mirrored from the core boundary; contract tests keep both limits aligned.
 export const upcomingQueueLimit = 150;
 
@@ -849,57 +852,16 @@ export async function changeQueue(
 
     return value.revision as number;
 }
-export const playbackError = (code: string): string =>
-    ({
-        NOT_IN_VOICE_CHANNEL:
-            "Для управления войдите в голосовой канал воспроизведения.",
-        FORBIDDEN:
-            "Доступ к этому каналу больше не подтверждён. Обновите доступ.",
-        GUILD_UNAVAILABLE: "Сервер больше недоступен. Обновите доступ.",
-        BOT_PERMISSIONS:
-            "Боту не хватает прав на голосовой или текстовый канал.",
-        PLAYBACK_BUSY: "На сервере уже выполняется музыкальный сеанс.",
-        STALE_QUEUE: "Очередь уже изменилась. Состояние будет обновлено.",
-        STALE_ITEM: "Текущий трек уже сменился. Состояние будет обновлено.",
-        QUEUE_FULL: `Очередь заполнена: не более ${upcomingQueueLimit} следующих треков.`,
-        SOURCE_PREVIEW_EXPIRED:
-            "Предпросмотр устарел. Покажите записи и выберите их заново.",
-        SOURCE_PREVIEW_MISMATCH:
-            "Источник изменился. Обновите предпросмотр перед добавлением.",
-        PLAYLIST_CHANGED:
-            "Плейлист изменился. Обновите предпросмотр и выберите позиции заново.",
-        PLAYLIST_ITEM_UNAVAILABLE:
-            "Одна из выбранных записей больше не доступна для добавления. Обновите предпросмотр.",
-        PLAYLIST_PREVIEW_UNAVAILABLE:
-            "Добавление плейлистов временно недоступно.",
-        PLAYLIST_SOURCE_UNAVAILABLE:
-            "Не удалось перепроверить плейлист YouTube. Пакет не добавлен.",
-        PLAYLIST_PREVIEW_BUSY:
-            "Предыдущая проверка списка ещё выполняется. Повторите запрос позже.",
-        NO_NEXT_TRACK: "Следующего трека нет.",
-        NO_PREVIOUS_TRACK: "Предыдущего трека нет.",
-        TEXT_ACCESS_REVOKED: "Не хватает текстовых прав для следующего трека.",
-        STALE_SESSION: "Сеанс уже изменился. Состояние будет обновлено.",
-        STALE_CONTROL:
-            "Управление изменилось в другой вкладке. Состояние будет обновлено.",
-        PLAYBACK_NOT_READY:
-            "Сейчас действие недоступно. Состояние будет обновлено.",
-        PAUSE_EXPIRED: "Сеанс завершён после 10 минут непрерывной паузы.",
-        CLEANUP_INCOMPLETE:
-            "Завершение сеанса не подтверждено. Нужна проверка backend.",
-        VOICE_ACCESS_REVOKED:
-            "Воспроизведение завершено после потери голосовых разрешений.",
-        SERVER_MUTED: "Бот заглушён на сервере. Воспроизведение завершено.",
-        SOURCE_UNAVAILABLE: "Источник трека временно недоступен.",
-        NO_PLAYABLE_TRACKS:
-            "В очереди не осталось доступных записей для продолжения. Добавьте другой трек и запустите воспроизведение.",
-        SOURCE_AUTH_REQUIRED:
-            "Запись требует авторизации в YouTube и недоступна текущему источнику. Выберите другую запись.",
-        RATE_LIMITED: "Слишком много команд. Подождите минуту.",
-        DISCORD_UNAVAILABLE: "Discord временно недоступен. Попробуйте позже.",
-        AUTH_REQUIRED: "Срок входа истёк. Войдите снова.",
-    })[code] ??
-    "Не удалось выполнить запрос. Обновите состояние и попробуйте снова.";
+export function playbackError(code: string, locale: Locale = "ru"): string {
+    const errors = playbackErrors[locale];
+    const message = Object.hasOwn(errors, code)
+        ? errors[code as keyof typeof errors]
+        : errors.REQUEST_FAILED;
+
+    return typeof message === "function"
+        ? message(upcomingQueueLimit)
+        : message;
+}
 
 export type ConnectReason = "initial" | "retry" | "command_recovery";
 type Reason =

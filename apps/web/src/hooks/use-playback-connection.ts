@@ -8,7 +8,6 @@ import { VisualizationFeed } from "@discordmusic/web/lib/visualization";
 import {
     browserTrace,
     PlaybackApiFailure,
-    playbackError,
     readPlayback,
 } from "@discordmusic/web/lib/playback";
 import type {
@@ -17,10 +16,7 @@ import type {
     ConnectReason,
 } from "@discordmusic/web/lib/playback";
 
-export const uncertain =
-    "Ответ команды не получен. Повторная отправка не выполняется.";
-const recovered =
-    "Состояние обновлено после потери ответа. Повторная команда не отправлялась.";
+import type { PlaybackFeedback } from "@discordmusic/web/lib/player-messages";
 
 export type PlaybackConnection = "loading" | "live" | "offline";
 
@@ -37,7 +33,7 @@ export function usePlaybackConnection(
 
     const [connection, setConnection] = useState<PlaybackConnection>("loading");
 
-    const [message, setMessage] = useState("");
+    const [message, setMessage] = useState<PlaybackFeedback>("");
 
     const [latest] = useState(() => createPlaybackTimeline(setSnapshot));
 
@@ -211,7 +207,7 @@ export function usePlaybackConnection(
                         setConnection("live");
                         setInterrupted(false);
                         setMessage((current) =>
-                            current === uncertain ? recovered : current,
+                            current === "uncertain" ? "recovered" : current,
                         );
                     },
                 });
@@ -234,7 +230,7 @@ export function usePlaybackConnection(
                     readDenied.current = true;
                     setInterrupted(false);
                     setConnection("offline");
-                    setMessage(playbackError(cause.code));
+                    setMessage({ error: cause.code });
                 } else {
                     reconnect("snapshot_failed");
                 }

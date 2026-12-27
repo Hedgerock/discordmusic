@@ -12,9 +12,10 @@ revisions are tracked through checksum history.
 ### Added
 
 - The header now offers Russian and English before and after sign-in. The
-  browser's language preferences set the default until a manual selection. This
-  first step covers the header, footer, welcome screens and account actions.
-  Room selection and playback controls still use Russian.
+  browser's language preferences set the default until a manual selection. The
+  header, footer, welcome screens, account actions, room selection, message
+  channel settings, playback controls and visualizer follow that preference.
+  Queue, history and import still use Russian.
 
 - The standalone monitor can alert a private Telegram chat after three
   consecutive failures. It groups backend and web outages and sends a recovery

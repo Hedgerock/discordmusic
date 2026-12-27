@@ -1,3 +1,5 @@
+import { useLocale } from "@discordmusic/web/app/locale-provider";
+import { playerMessages } from "@discordmusic/web/lib/player-messages";
 import type { PlaybackCommands } from "@discordmusic/web/hooks/use-playback-commands";
 import TooltipButton from "@discordmusic/web/app/tooltip-button";
 import type { BrowserPlayback } from "@discordmusic/web/lib/playback";
@@ -57,7 +59,10 @@ export default function PlaybackControls({
     readonly hasCatalog: boolean;
     readonly commands: PlaybackCommands;
 }) {
+    const { locale } = useLocale();
+
     const { run, pending, canReplay, replay } = commands;
+    const t = playerMessages[locale];
     const canNavigate =
         snapshot?.state === "playing" || snapshot?.state === "paused";
 
@@ -65,7 +70,7 @@ export default function PlaybackControls({
         <div className="playback-actions">
             <TooltipButton
                 className="player-button"
-                label="Предыдущий трек"
+                label={t.previous}
                 disabled={
                     !canControl ||
                     pending ||
@@ -84,7 +89,8 @@ export default function PlaybackControls({
 
             <TooltipButton
                 className="player-button"
-                label="Включить трек"
+                data-primary="true"
+                label={t.play}
                 hidden={busy}
                 disabled={
                     !canControl ||
@@ -101,13 +107,14 @@ export default function PlaybackControls({
             </TooltipButton>
             <TooltipButton
                 className="player-button"
+                data-primary={snapshot?.state !== "waiting"}
                 hidden={!busy}
                 label={
                     snapshot?.state === "waiting"
-                        ? "Сыграть снова"
+                        ? t.replay
                         : snapshot?.state === "paused"
-                          ? "Продолжить"
-                          : "Пауза"
+                          ? t.resume
+                          : t.pause
                 }
                 disabled={
                     !canControl ||
@@ -143,7 +150,7 @@ export default function PlaybackControls({
             </TooltipButton>
             <TooltipButton
                 className="player-button"
-                label="Следующий трек"
+                label={t.next}
                 disabled={
                     !canControl ||
                     pending ||
@@ -159,7 +166,7 @@ export default function PlaybackControls({
             </TooltipButton>
             <TooltipButton
                 className="player-button"
-                label="Остановить"
+                label={t.stop}
                 disabled={
                     !canControl ||
                     pending ||

@@ -3,9 +3,8 @@
 import { useEffect, useState } from "react";
 
 import {
+    accessErrorCode,
     ApiFailure,
-    authErrorDescription,
-    authMessage,
     playableGuild,
     readChannels,
 } from "@discordmusic/web/lib/auth";
@@ -108,7 +107,7 @@ export function useRoomDirectory(refresh: number, requestRefresh: () => void) {
 
         if (selection.voice) {
             if ("error" in selection.voice) {
-                setChannelsError(authMessage(selection.voice.error));
+                setChannelsError(selection.voice.error);
                 setChannelsState("failed");
             } else {
                 showChannels(selection.voice.channels);
@@ -137,7 +136,7 @@ export function useRoomDirectory(refresh: number, requestRefresh: () => void) {
                 if (cause instanceof ApiFailure && cause.status === 401) {
                     requestRefresh();
                 } else {
-                    setChannelsError(authErrorDescription(cause));
+                    setChannelsError(accessErrorCode(cause));
                     setChannelsState("failed");
                 }
             });

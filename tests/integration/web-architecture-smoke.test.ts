@@ -248,6 +248,158 @@ describe("production web page through the actual HTTP adapter", () => {
             ).toBe(true);
         });
 
+        it("should_show_channel_setup_and_safe_errors_in_the_selected_language", async () => {
+            //given
+            const page = await openEnglishPage();
+
+            await page.route("**/api/session", (route) =>
+                route.fulfill({
+                    json: {
+                        user: { id: "101", displayName: "Тест" },
+                        csrfToken: "x".repeat(43),
+                        expiresAt: Date.now() + 60000,
+                    },
+                }),
+            );
+            await page.route("**/api/guilds", (route) =>
+                route.fulfill({
+                    json: {
+                        guilds: [
+                            {
+                                id: "123",
+                                name: "Мой сервер",
+                                setupRequired: true,
+                                canSetTextChannel: true,
+                            },
+                        ],
+                    },
+                }),
+            );
+            await page.route("**/api/guilds/123/text-channel", (route) =>
+                route.fulfill({
+                    status: 403,
+                    json: {
+                        error: {
+                            code: "AUTH_FORBIDDEN",
+                            message: "private-details",
+                        },
+                    },
+                }),
+            );
+
+            //when
+            await page.reload();
+            await page
+                .getByRole("button", { name: "Message channel — Мой сервер" })
+                .click();
+            const dialog = page.getByRole("dialog", {
+                name: "Message channel",
+            });
+
+            //then
+            await dialog
+                .getByText(
+                    "Check the Manage Server permission and refresh access.",
+                )
+                .waitFor();
+            expect(await dialog.innerText()).toContain("Мой сервер");
+            expect(await dialog.innerText()).not.toContain("private-details");
+            expect(
+                await dialog
+                    .getByRole("button", { name: "Save", exact: true })
+                    .isDisabled(),
+            ).toBe(true);
+            await dialog
+                .getByRole("button", { name: "Close channel settings" })
+                .click();
+            await page.getByRole("button", { name: "Русский" }).click();
+            await page
+                .getByRole("button", { name: "Канал сообщений — Мой сервер" })
+                .waitFor();
+        });
+
+        it("should_translate_paused_controls_without_resetting_the_room_or_canvas_when_language_changes", async () => {
+            //given
+            const page = await openVisual();
+            const button = (name: string) =>
+                page.getByRole("button", { name, exact: true });
+
+            await button("Пауза").click();
+            await page
+                .getByText("Пауза подтверждена.", { exact: true })
+                .waitFor();
+            await page.locator('[data-visual-status="paused"]').waitFor();
+            await button("Цвет визуализации").click();
+            const canvas = await page
+                .locator(".visualization-canvas")
+                .elementHandle();
+            const track = await page.locator(".track-title").innerText();
+            const color = await page
+                .locator('input[type="color"]')
+                .inputValue();
+            const guildReads = auth!.controls.guildReads;
+            const settledColor = (name: string) =>
+                button(name).evaluate(async (node) => {
+                    await Promise.all(
+                        node
+                            .getAnimations()
+                            .map((animation) => animation.finished),
+                    );
+
+                    return getComputedStyle(node).backgroundColor;
+                });
+            const accent = await settledColor("Продолжить");
+
+            try {
+                //when
+                await button("English").click();
+                await page
+                    .getByText("Playback paused.", { exact: true })
+                    .waitFor();
+
+                //then
+                await page
+                    .getByRole("group", { name: "Voice channel", exact: true })
+                    .waitFor();
+                expect(
+                    await page
+                        .locator("[data-selected-channel]")
+                        .getAttribute("data-selected-channel"),
+                ).toBe(sessionRequest.voiceChannelId);
+                expect(await page.locator(".track-title").innerText()).toBe(
+                    track,
+                );
+                expect(await page.getByLabel("Base color").inputValue()).toBe(
+                    color,
+                );
+                expect(
+                    await page
+                        .getByRole("progressbar", { name: "Playback position" })
+                        .getAttribute("aria-valuetext"),
+                ).toContain(" of ");
+                expect(await canvas.evaluate((node) => node.isConnected)).toBe(
+                    true,
+                );
+                expect(await settledColor("Resume")).toBe(accent);
+                expect(auth!.controls.guildReads).toBe(guildReads);
+
+                await button("Visualizer color").click();
+                await button("Resume").click();
+                await page
+                    .getByText("Playback resumed.", { exact: true })
+                    .waitFor();
+                await button("Русский").click();
+                await page
+                    .getByText("Продолжение подтверждено.", { exact: true })
+                    .waitFor();
+                expect(auth!.playback.controls.starts).toBe(1);
+            } finally {
+                await page.evaluate(() =>
+                    localStorage.removeItem("discord-music:locale:v1"),
+                );
+            }
+        });
+
         it("should_allow_language_changes_when_storage_is_blocked", async () => {
             //given
             const page = await openEnglishPage(true);
