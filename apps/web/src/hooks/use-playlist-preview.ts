@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import {
+    musicLinkCaption,
+    readMusicLink,
+} from "@discordmusic/web/lib/music-link";
 import { usePlaylistSelection } from "@discordmusic/web/hooks/use-playlist-selection";
 import { usePlaylistImport } from "@discordmusic/web/hooks/use-playlist-import";
 import {
@@ -15,7 +19,6 @@ import {
     PlaylistPreviewFailure,
     playlistPreviewLimit,
     readPlaylistPreview,
-    resolvePlaylistMode,
 } from "@discordmusic/web/lib/playlist-preview";
 import type { SourceMode } from "@discordmusic/web/lib/playlist-preview";
 
@@ -36,6 +39,8 @@ export function usePlaylistPreview(context: PlaylistContext) {
     const [radioAutoAdd, setRadioAutoAdd] = useState(false);
 
     const [mode, setMode] = useState<SourceMode>("playlist");
+
+    const link = useMemo(() => readMusicLink(url.trim(), mode), [url, mode]);
 
     const autoAdd = mode === "radio" ? radioAutoAdd : regularAutoAdd;
 
@@ -85,6 +90,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
 
     function reset() {
         cancel();
+        serverImport.clearLinkPreview();
         selection.reset();
         setMessage("");
     }
@@ -113,21 +119,32 @@ export function usePlaylistPreview(context: PlaylistContext) {
         }
 
         const sourceUrl = url.trim();
-        const searchMode = resolvePlaylistMode(sourceUrl, mode);
+        const searchMode = link.mode;
         const addImmediately =
             searchMode === "radio" ? radioAutoAdd : regularAutoAdd;
 
         setMode(searchMode);
+        serverImport.clearLinkPreview();
 
         if (addImmediately && !extend && playback && online && channelId) {
             selection.reset();
             setMessage("");
+            // Edits invalidate the local fallback, never the server import.
+            const attempt = new AbortController();
+
+            active.current = attempt;
             const outcome = await serverImport.start(
                 playback,
                 channelId,
                 sourceUrl,
                 searchMode,
             );
+
+            if (active.current !== attempt) {
+                return;
+            }
+
+            active.current = null;
 
             if (outcome !== "unsupported") {
                 return;
@@ -247,6 +264,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
 
     return {
         report,
+        caption: musicLinkCaption(link, result ?? serverImport.linkPreview),
         selection,
         mode,
         url,

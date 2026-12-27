@@ -27,7 +27,8 @@ _The current web player, shown in Russian with sample tracks._
 ## What you can do
 
 - **Play from a link:** select a YouTube track, a public playlist, or a bounded
-  radio queue of up to 25 entries.
+  radio queue of up to 25 entries. Recognized links show a compact label when
+  you leave the field. Focus it again to edit or copy the full URL.
 - **Control playback:** play, pause, resume, stop, and move to the next or
   previous track. The page shows the bot's confirmed playback position.
 - **Build the queue:** keep up to 150 upcoming tracks, reorder with drag and
@@ -121,10 +122,10 @@ notifications and run the monitor independently of the backend.
 
 <a id="first-release-target"></a>
 
-1. Show compact labels for long links and keep the full URL available for
-   editing and copying.
-2. Add English alongside Russian, check readability in both languages, and
-   refine the existing layout with details inspired by the mascot.
+1. Add English alongside Russian and remember the selected language. Switching
+   languages should preserve playback, the queue, and imports in progress.
+2. Check readability in both languages and refine the existing layout with
+   details inspired by the mascot.
 3. Show connected platforms and YouTube Data API quota usage. Check whether
    YouTube supports importing a personal Mix into a shared room.
 4. Review data handling and publish a Privacy Policy and Terms of Service in

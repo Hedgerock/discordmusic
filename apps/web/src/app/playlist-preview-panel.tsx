@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 
+import MusicLinkField from "@discordmusic/web/app/music-link-field";
 import QueueHistory from "@discordmusic/web/app/queue-history";
 import { usePlaylistPreview } from "@discordmusic/web/hooks/use-playlist-preview";
 import type { PlaylistContext } from "@discordmusic/web/hooks/use-playlist-preview";
@@ -115,21 +116,13 @@ function PlaylistForm({
                           : "Ссылка на плейлист YouTube"}
                 </label>
                 <div className="playlist-input-row">
-                    <input
-                        id={inputId}
-                        type="url"
-                        required
-                        maxLength={2048}
-                        value={url}
+                    <MusicLinkField
+                        inputId={inputId}
+                        mode={mode}
+                        url={url}
+                        caption={model.caption}
                         disabled={importing}
-                        placeholder={
-                            mode === "playlist"
-                                ? "https://www.youtube.com/playlist?list=…"
-                                : mode === "radio"
-                                  ? "https://www.youtube.com/playlist?list=RD…"
-                                  : "https://www.youtube.com/watch?v=…"
-                        }
-                        onChange={(event) => changeUrl(event.target.value)}
+                        onChange={changeUrl}
                     />
                     <ActionButton
                         label="Показать треки"

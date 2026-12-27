@@ -87,6 +87,10 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- Recognized YouTube links show a compact label when the field loses focus.
+  Verified single tracks also show their title. Focus the field to edit or copy
+  the original URL, including all playlist and radio parameters.
+
 - Long voice lists scroll inside the expanded server. Its header and message
   channel action stay visible. The server list scrolls separately when needed.
   Access checks in the same room preserve both positions and keyboard focus.

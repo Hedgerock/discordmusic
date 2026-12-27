@@ -23,6 +23,8 @@ export function usePlaylistImport(
         null,
     );
 
+    const [linkRequestId, setLinkRequestId] = useState<string | null>(null);
+
     const [available, setAvailable] = useState<boolean | null>(null);
 
     const [error, setError] = useState("");
@@ -172,6 +174,7 @@ export function usePlaylistImport(
         mutation.current = controller;
         epoch.current++;
         setMutating(true);
+        setLinkRequestId(requestId);
         setError("");
         uncertainRequest.current = null;
 
@@ -300,6 +303,9 @@ export function usePlaylistImport(
 
     return {
         operation,
+        linkPreview:
+            operation?.requestId === linkRequestId ? operation.preview : null,
+        clearLinkPreview: () => setLinkRequestId(null),
         available,
         error: error || connectionError,
         mutating,

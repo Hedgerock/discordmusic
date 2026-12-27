@@ -1,41 +1,5 @@
 export type SourceMode = "track" | "playlist" | "radio";
 
-export function resolvePlaylistMode(
-    input: string,
-    mode: SourceMode,
-): SourceMode {
-    if (mode !== "playlist") {
-        return mode;
-    }
-
-    try {
-        const url = new URL(input);
-        const host = url.hostname;
-        const allowedPath =
-            host === "youtu.be"
-                ? /^\/[\w-]{11}$/.test(url.pathname)
-                : [
-                      "youtube.com",
-                      "www.youtube.com",
-                      "m.youtube.com",
-                      "music.youtube.com",
-                  ].includes(host) &&
-                  ["/watch", "/playlist"].includes(url.pathname);
-
-        if (
-            url.protocol === "https:" &&
-            allowedPath &&
-            url.searchParams.get("list")?.startsWith("RD")
-        ) {
-            return "radio";
-        }
-    } catch {
-        return mode;
-    }
-
-    return mode;
-}
-
 export class PlaylistPreviewFailure extends Error {
     constructor(
         readonly status: number,

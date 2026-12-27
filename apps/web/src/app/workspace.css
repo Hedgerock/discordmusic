@@ -220,7 +220,48 @@
     min-width: 0;
 }
 .playlist-input-row {
+    display: grid;
     grid-template-columns: minmax(0, 1fr) 44px;
+}
+.music-link {
+    position: relative;
+    min-width: 0;
+}
+.music-link input {
+    display: block;
+}
+.music-link-caption {
+    position: absolute;
+    inset: 1px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 10px;
+    border-radius: 7px;
+    color: #d6f2cc;
+    background: #14241a;
+    font-size: 14px;
+    pointer-events: none;
+}
+.music-link-caption svg {
+    flex: none;
+    color: #99ce9c;
+}
+.music-link-caption span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.music-link input:focus + .music-link-caption {
+    display: none;
+}
+@container (max-width: 300px) {
+    .music-link-caption {
+        padding-inline: 6px;
+    }
+    .music-link-caption svg {
+        display: none;
+    }
 }
 .playlist-input-row .icon-button {
     width: 44px;

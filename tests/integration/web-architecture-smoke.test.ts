@@ -398,6 +398,13 @@ describe("production web page through the actual HTTP adapter", () => {
                     auth!.playback.sessions.read(sessionRequest.guildId)!
                         .upcoming,
                 ).toHaveLength(count);
+                expect(
+                    await page.locator(".music-link-caption").textContent(),
+                ).toBe(
+                    mode === "Трек"
+                        ? "YouTube · Трек · YouTube track 1"
+                        : "YouTube · Радио",
+                );
                 const row = page
                     .locator('[aria-label="Следующие треки"] > li')
                     .first();
@@ -2233,6 +2240,112 @@ describe("production web page through the actual HTTP adapter", () => {
             await page.locator(".playlist-preview-items li").first().waitFor();
         }
 
+        it("should_compact_links_after_blur_and_keep_the_full_address_until_explicit_search", async () => {
+            //given
+            const read = vi.fn(async (_url: string, mode: YoutubeMode) =>
+                planFor(mode),
+            );
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+            const input = page.locator(".playlist-preview input[type=url]");
+            const caption = page.locator(".music-link-caption");
+            const search = page.getByRole("button", {
+                name: "Показать треки",
+                exact: true,
+            });
+            const url = (sourceUrl + "&index=7&si=test%2Fshare&extra=").padEnd(
+                2048,
+                "a",
+            );
+
+            await page.setViewportSize({ width: 320, height: 800 });
+            await modeButton(page, "Трек").click();
+            const before = await search.boundingBox();
+
+            //when
+            await input.fill(url);
+            expect(await caption.isVisible()).toBe(false);
+            await input.press("Tab");
+
+            //then
+            await caption.waitFor();
+            expect(await caption.textContent()).toBe("YouTube · Трек");
+            expect(await search.boundingBox()).toEqual(before);
+            expect(await input.inputValue()).toBe(url);
+            await input.click();
+            await input.press("Control+a");
+            expect(await caption.isVisible()).toBe(false);
+            expect(
+                await input.evaluate((node: HTMLInputElement) =>
+                    node.value.slice(node.selectionStart!, node.selectionEnd!),
+                ),
+            ).toBe(url);
+            await modeButton(page, "Плейлист").click();
+            expect(await caption.textContent()).toBe("YouTube · Радио");
+            await input.fill(
+                "https://www.youtube.com/playlist?list=PL1234567890&si=share",
+            );
+            await input.blur();
+            expect(await caption.textContent()).toBe("YouTube · Плейлист");
+            await input.fill(
+                "https://other.example/playlist?list=PL1234567890",
+            );
+            await input.blur();
+            expect(await caption.count()).toBe(0);
+            expect(read).not.toHaveBeenCalled();
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toEqual([]);
+        }, 25_000);
+
+        it("should_keep_a_background_track_title_out_of_an_edited_link_for_the_same_video", async () => {
+            //given
+            const pending = deferred<YoutubePlan>();
+            const read = vi.fn(() => pending.promise);
+            const page = await openVisual({
+                youtube: new YoutubeLibrary(read),
+            });
+            const input = page.locator(".music-link input");
+            const original = (sourceUrl + "&index=7&si=share%2Fid&x=").padEnd(
+                2048,
+                "b",
+            );
+            const edited = sourceUrl + "&index=8";
+            const plan = planFor("track");
+
+            onTestFinished(() => pending.resolve(plan));
+            await modeButton(page, "Трек").click();
+            await input.fill(original);
+            await page.getByRole("button", { name: "Показать треки" }).click();
+            await vi.waitFor(() => expect(read).toHaveBeenCalledOnce(), {
+                timeout: 5000,
+            });
+
+            //when
+            await input.fill(edited);
+            await input.blur();
+            pending.resolve(plan);
+            await page
+                .getByText("Добавлено: 1. Не добавлено: 0.", { exact: true })
+                .waitFor({ timeout: 8000 });
+
+            //then
+            expect(read).toHaveBeenCalledWith(
+                original,
+                "track",
+                expect.anything(),
+                1,
+            );
+            expect(await input.inputValue()).toBe(edited);
+            expect(
+                await page.locator(".music-link-caption").textContent(),
+            ).toBe("YouTube · Трек");
+            expect(
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming,
+            ).toHaveLength(1);
+        }, 25_000);
+
         it("should_append_track_and_radio_without_restarting_music_then_play_selected_youtube_card", async () => {
             //given
             const read = vi.fn(async (_url: string, mode: YoutubeMode) =>
@@ -2384,6 +2497,11 @@ describe("production web page through the actual HTTP adapter", () => {
             });
 
             await showSource(page, "Трек");
+            const caption = page.locator(".music-link-caption");
+
+            expect(await caption.textContent()).toBe(
+                "YouTube · Трек · YouTube track 1",
+            );
             const canvas = await page
                 .locator(".visualization-canvas")
                 .elementHandle();
@@ -2394,6 +2512,7 @@ describe("production web page through the actual HTTP adapter", () => {
             await modeButton(page, "Радио").press("Space");
 
             //then
+            expect(await caption.textContent()).toBe("YouTube · Радио");
             expect(
                 await page.locator(".playlist-preview-items li").count(),
             ).toBe(0);
