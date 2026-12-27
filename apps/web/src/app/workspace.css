@@ -143,6 +143,27 @@
     font-size: 14px;
     line-height: 20px;
 }
+@media (forced-colors: none) {
+    :is(
+        .room-tree,
+        .voice-channels,
+        .queue-scroll,
+        .history-content,
+        .playlist-result-area
+    ) {
+        scrollbar-width: thin;
+        scrollbar-color: #52745a transparent;
+    }
+    :is(
+        .room-tree,
+        .voice-channels,
+        .queue-scroll,
+        .history-content,
+        .playlist-result-area
+    ):is(:hover, :focus-within) {
+        scrollbar-color: #85a88d transparent;
+    }
+}
 .room-access .room-node {
     min-height: 48px;
 }
@@ -150,7 +171,7 @@
 .auth-card .account-name {
     font-size: 16px;
 }
-.room-node-name small {
+.room-node-label small {
     font-size: 12px;
 }
 .account-controls {

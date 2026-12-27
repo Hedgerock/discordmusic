@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import TooltipButton from "@discordmusic/web/app/tooltip-button";
+import { useRoomTree } from "@discordmusic/web/hooks/use-room-tree";
 import { useChannelDialog } from "@discordmusic/web/hooks/use-text-channel";
 
 import {
@@ -69,29 +71,29 @@ function VoiceChannels({
                                 onClick={() => onChannel("")}
                             />
                         </div>
-                        <ul>
+                        <ul className="voice-channels">
                             {channels.map((channel) => (
                                 <li key={channel.id}>
-                                    <button
-                                        type="button"
+                                    <TooltipButton
                                         className="room-node channel-node"
                                         data-channel-id={channel.id}
-                                        aria-label={`Голосовой канал: ${channel.name}`}
+                                        label={`Голосовой канал: ${channel.name}`}
+                                        tooltipContent={channel.name}
+                                        overflowSelector=".room-node-name"
                                         aria-pressed={channelId === channel.id}
                                         disabled={disabled}
                                         onClick={() => onChannel(channel.id)}
                                     >
                                         <ActionIcon kind="voice" />
-                                        <span
-                                            className="room-node-name"
-                                            title={channel.name}
-                                        >
-                                            {channel.name}
+                                        <span className="room-node-label">
+                                            <span className="room-node-name">
+                                                {channel.name}
+                                            </span>
                                             {channel.isCurrent && (
                                                 <small>Вы здесь</small>
                                             )}
                                         </span>
-                                    </button>
+                                    </TooltipButton>
                                 </li>
                             ))}
                         </ul>
@@ -144,11 +146,20 @@ export default function RoomPicker({
 
     const expanded = collapsed === guildId ? "" : guildId;
 
+    const { tree, rememberList } = useRoomTree({
+        guildId,
+        channelId,
+        expanded,
+        ready:
+            guildsState === "ready" &&
+            (!guildId ||
+                channelsState === "ready" ||
+                channelsState === "failed"),
+    });
+
     useEffect(() => {
-        if (guildsState === "loading") {
-            setCollapsed("");
-        }
-    }, [guildsState]);
+        setCollapsed("");
+    }, [guildId, channelId]);
 
     return (
         <div className="room-access">
@@ -184,16 +195,21 @@ export default function RoomPicker({
                     <p>Доступных серверов пока нет.</p>
                 )}
             </div>
-            <nav className="room-tree" aria-label="Комнаты Discord">
+            <nav ref={tree} className="room-tree" aria-label="Комнаты Discord">
                 {guildsState === "ready" && guilds.length > 0 && (
-                    <ul aria-label="Сервер" data-selected-guild={guildId}>
+                    <ul
+                        ref={rememberList}
+                        aria-label="Сервер"
+                        data-selected-guild={guildId}
+                    >
                         {guilds.filter(playableGuild).map((guild) => (
-                            <li key={guild.id}>
-                                <button
-                                    type="button"
+                            <li key={guild.id} className="room-branch">
+                                <TooltipButton
                                     className="room-node guild-node"
                                     data-guild-id={guild.id}
-                                    aria-label={`Сервер: ${guild.name}`}
+                                    label={`Сервер: ${guild.name}`}
+                                    tooltipContent={guild.name}
+                                    overflowSelector=".room-node-name"
                                     aria-expanded={expanded === guild.id}
                                     aria-controls={`room-channels-${guild.id}`}
                                     aria-current={
@@ -225,13 +241,10 @@ export default function RoomPicker({
                                         name={guild.name}
                                         url={guild.iconUrl}
                                     />
-                                    <span
-                                        className="room-node-name"
-                                        title={guild.name}
-                                    >
+                                    <span className="room-node-name">
                                         {guild.name}
                                     </span>
-                                </button>
+                                </TooltipButton>
                                 <div
                                     id={`room-channels-${guild.id}`}
                                     hidden={expanded !== guild.id}

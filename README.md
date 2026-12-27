@@ -37,7 +37,8 @@ _The current web player, shown in Russian with sample tracks._
 - **Choose the mood:** switch between the audio-reactive tunnel and spectrum,
   adjust colors, and use reduced motion.
 - **Follow your room.** The player detects your Discord voice channel and
-  follows room changes. Each server supports one active playback room.
+  follows room changes. Each server supports one active playback room. Long
+  voice channel lists scroll independently, keeping the server name visible.
 - **Keep listening.** Once the queue and any pending import finish, the bot
   waits up to two minutes for another track while listeners remain.
 - **Choose where track information appears.** With server discovery enabled,
@@ -120,7 +121,8 @@ notifications and run the monitor independently of the backend.
 
 <a id="first-release-target"></a>
 
-1. Improve channel scrolling and show a compact label for long links.
+1. Show compact labels for long links and keep the full URL available for
+   editing and copying.
 2. Add English alongside Russian, check readability in both languages, and
    refine the existing layout with details inspired by the mascot.
 3. Show connected platforms and YouTube Data API quota usage. Check whether

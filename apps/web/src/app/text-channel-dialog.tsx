@@ -31,9 +31,7 @@ export function GuildSetup({ guild, open }: ChannelActionProps) {
         <li className="room-node guild-setup">
             <GuildIcon name={guild.name} url={guild.iconUrl} />
             <div>
-                <div className="room-node-name" title={guild.name}>
-                    {guild.name}
-                </div>
+                <div className="room-node-name">{guild.name}</div>
                 {guild.inviteClientId ? (
                     <a
                         href={inviteUrl(guild.inviteClientId, guild.id)}

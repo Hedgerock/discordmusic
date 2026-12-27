@@ -87,6 +87,13 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- Long voice lists scroll inside the expanded server. Its header and message
+  channel action stay visible. The server list scrolls separately when needed.
+  Access checks in the same room preserve both positions and keyboard focus.
+  Switching rooms reveals the selection and respects reduced motion. Hover,
+  focus or tap a shortened name to read it in full. The queue, history and
+  import results use the same slim scrollbar.
+
 - Playback position updates now refresh only the progress display. The queue,
   history, import form and visualization panel stay mounted without rendering
   again for each position event. Room access, player commands, playlist

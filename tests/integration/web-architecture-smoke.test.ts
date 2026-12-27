@@ -23,7 +23,13 @@ import type {
     YoutubePlan,
 } from "@discordmusic/adapters/youtube/source-metadata.js";
 import { sourceUrl, youtubePlan } from "../support/youtube-plan.js";
-import { selectChannel, selectGuild } from "../support/room-navigation.js";
+import {
+    expandRoomFixture,
+    longRoomName,
+    selectChannel,
+    selectedChannelVisible,
+    selectGuild,
+} from "../support/room-navigation.js";
 import { DiagnosticLog } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import {
     installVisualMetrics,
@@ -6094,6 +6100,250 @@ describe("production web page through the actual HTTP adapter", () => {
                 notify(sessionRequest.actorId);
             };
         }
+
+        it("should_restore_a_browsed_channel_after_refresh_and_reveal_only_the_changed_voice_room", async () => {
+            //given
+            const move = liveRoom();
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            auth!.controls.inVoice = true;
+            await expandRoomFixture(page, 1);
+            await page.goto(origin + "/auth/discord");
+            const tree = page.locator(".room-tree");
+            const voices = tree.locator(".voice-channels");
+            const middle = tree.locator('[data-channel-id="5018"]');
+            const fixed = () =>
+                page
+                    .locator(
+                        ".account-profile, .account-controls, .guild-node, .text-channel-action, .channel-tools",
+                    )
+                    .evaluateAll((elements) =>
+                        elements.map(
+                            (item) => item.getBoundingClientRect().top,
+                        ),
+                    );
+
+            await page
+                .locator(`[data-selected-channel="${channel}"]`)
+                .waitFor();
+            await expect
+                .poll(() => selectedChannelVisible(page), { timeout: 5000 })
+                .toBe(true);
+            expect(
+                await tree.evaluate(
+                    (element) => element.scrollHeight <= element.clientHeight,
+                ),
+            ).toBe(true);
+            const controls = await fixed();
+
+            await mkdir(screenshotDirectory, { recursive: true });
+            await page.locator(".room-panel").screenshot({
+                path: join(screenshotDirectory, "room-tree-long-list.png"),
+            });
+            await middle.focus();
+            const top = await voices.evaluate((element) => element.scrollTop);
+
+            expect(top).toBeGreaterThan(0);
+            expect(await selectedChannelVisible(page)).toBe(false);
+
+            //when
+            move("main");
+            await tree.getByText(/множеством каналов 2$/).waitFor();
+            await middle.waitFor();
+
+            //then
+            expect(await voices.evaluate((element) => element.scrollTop)).toBe(
+                top,
+            );
+            expect(
+                await middle.evaluate(
+                    (element) => element === document.activeElement,
+                ),
+            ).toBe(true);
+            expect(await fixed()).toEqual(controls);
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            move("other");
+            await page
+                .locator('[data-selected-channel="345678901234567890"]')
+                .waitFor();
+            expect(await selectedChannelVisible(page)).toBe(true);
+            expect(
+                await voices.evaluate((element) => element.scrollTop),
+            ).toBeLessThan(top);
+            expect(await fixed()).toEqual(controls);
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+
+        it("should_keep_long_names_and_focus_inside_the_room_tree_with_or_without_overflow", async () => {
+            //given
+            const page = await openRoom();
+
+            await page.setViewportSize({ width: 320, height: 700 });
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await expandRoomFixture(page);
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            const tree = page.locator(".room-tree");
+            const server = tree.locator(".guild-node");
+            const last = tree.locator(`[data-channel-id="${channel}"]`);
+            const tip = page.getByRole("tooltip");
+            const width = () =>
+                server.evaluate((node) => node.getBoundingClientRect().width);
+
+            await last.waitFor();
+            await expect
+                .poll(() => selectedChannelVisible(page), { timeout: 5000 })
+                .toBe(true);
+            const initialWidth = await width();
+
+            //when
+            await last.hover();
+            await tip.filter({ hasText: longRoomName }).waitFor();
+
+            //then
+            expect(
+                await tip.evaluate((node) => {
+                    const rect = node.getBoundingClientRect();
+
+                    return (
+                        rect.left >= 0 &&
+                        rect.top >= 0 &&
+                        rect.right <= innerWidth &&
+                        rect.bottom <= innerHeight &&
+                        getComputedStyle(node).pointerEvents === "none"
+                    );
+                }),
+            ).toBe(true);
+            await page.keyboard.press("Escape");
+            await tip.waitFor({ state: "hidden" });
+            await page.mouse.move(0, 0);
+            await server.focus();
+            await tip.filter({ hasText: /множеством каналов/ }).waitFor();
+            await page.keyboard.press("Escape");
+            await server.dispatchEvent("pointerdown", { pointerType: "touch" });
+            await tip.waitFor();
+            await server.dispatchEvent("mouseout", { bubbles: true });
+            await tip.filter({ hasText: /множеством каналов/ }).waitFor();
+            await page.keyboard.press("Escape");
+            await tip.waitFor({ state: "hidden" });
+            expect(
+                await tree.evaluate((node) => ({
+                    horizontal: node.scrollWidth > node.clientWidth,
+                    vertical: node.scrollHeight > node.clientHeight,
+                    localScroll:
+                        node.querySelector(".voice-channels")!.scrollTop > 0,
+                    gutter: getComputedStyle(node).scrollbarGutter,
+                    fits: Array.from(node.querySelectorAll(".room-node")).every(
+                        (row) =>
+                            row.getBoundingClientRect().right <=
+                            node.getBoundingClientRect().left +
+                                node.clientWidth -
+                                4,
+                    ),
+                })),
+            ).toEqual({
+                horizontal: false,
+                vertical: false,
+                localScroll: true,
+                gutter: "stable",
+                fits: true,
+            });
+            await server.click();
+            await last.waitFor({ state: "hidden" });
+            expect(
+                await tree.evaluate(
+                    (node) => node.scrollHeight <= node.clientHeight,
+                ),
+            ).toBe(true);
+            expect(await width()).toBe(initialWidth);
+            await server.click();
+            await expect
+                .poll(() => selectedChannelVisible(page), { timeout: 5000 })
+                .toBe(true);
+        }, 25_000);
+
+        it("should_scroll_many_servers_separately_and_keep_both_offsets_on_refresh", async () => {
+            //given
+            const page = await openRoom();
+
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await expandRoomFixture(page, 14);
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            const tree = page.locator(".room-tree");
+            const voices = tree.locator(".voice-channels");
+            const header = tree.locator('.guild-node[aria-current="true"]');
+            const position = () =>
+                tree.evaluate((node) => {
+                    const channels = node.querySelector(".voice-channels")!;
+
+                    return {
+                        tree: node.scrollTop,
+                        channels: channels.scrollTop,
+                    };
+                });
+
+            await expect
+                .poll(() => selectedChannelVisible(page), { timeout: 5000 })
+                .toBe(true);
+            const initial = await position();
+
+            expect(initial.tree).toBeGreaterThan(0);
+            expect(initial.channels).toBeGreaterThan(0);
+            expect(
+                await header.evaluate((node) => {
+                    const bounds = node.closest("nav")!.getBoundingClientRect();
+                    const rect = node.getBoundingClientRect();
+
+                    return (
+                        rect.top >= bounds.top - 1 &&
+                        rect.bottom <= bounds.bottom
+                    );
+                }),
+            ).toBe(true);
+
+            //when
+            await voices.evaluate((node) => {
+                node.scrollTop = 220;
+            });
+            const browsed = await position();
+
+            expect(browsed).toEqual({ tree: initial.tree, channels: 220 });
+            const refresh = page.getByRole("button", {
+                name: "Обновить доступ",
+                exact: true,
+            });
+
+            await refresh.click();
+            await tree.getByText(/множеством каналов 2$/).waitFor();
+            await voices.waitFor();
+
+            //then
+            expect(await position()).toEqual(browsed);
+            expect(
+                await refresh.evaluate(
+                    (node) => node === document.activeElement,
+                ),
+            ).toBe(true);
+            await tree.evaluate((node) => {
+                node.scrollTop = 0;
+            });
+            expect(await position()).toEqual({ tree: 0, channels: 220 });
+            expect(
+                await tree.evaluate((node) => {
+                    const [first, second] =
+                        node.querySelectorAll(".guild-node");
+
+                    return (
+                        second!.getBoundingClientRect().top -
+                        first!.getBoundingClientRect().bottom
+                    );
+                }),
+            ).toBeGreaterThanOrEqual(6);
+        }, 25_000);
 
         it("should_save_a_text_channel_after_reloading_a_stale_list_and_open_the_current_room", async () => {
             //given

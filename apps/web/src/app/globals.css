@@ -867,21 +867,42 @@ main,
     min-height: 46px;
     flex: 0 0 auto;
 }
+.room-access-status:empty {
+    display: none;
+}
 .auth-card .room-access-status p {
     margin: 0;
     font-size: 12px;
     line-height: 1.45;
 }
 .room-tree {
+    min-width: 0;
     min-height: 0;
     flex: 1;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
     scrollbar-gutter: stable;
+    padding-inline-end: 6px;
+    overflow-wrap: anywhere;
+}
+.room-tree :is(button, a):focus {
+    outline-offset: -2px;
 }
 .room-tree ul {
     margin: 0;
     padding: 0;
     list-style: none;
+}
+.room-tree > ul {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+.room-branch > .guild-node[aria-expanded="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 1;
 }
 .room-node {
     display: flex;
@@ -916,13 +937,20 @@ main,
     height: 16px;
     color: #94b79b;
 }
+.room-node-label {
+    min-width: 0;
+}
 .room-node-name {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.room-node-name small {
+.guild-setup .room-node-name {
+    white-space: normal;
+}
+.room-node-label small {
     display: block;
     font-size: 9px;
     color: #b8dcb3;
@@ -947,42 +975,53 @@ main,
     transform: rotate(90deg);
 }
 .room-children {
+    --indent: 12px;
+    --branch-line: 1px solid #a6c8ac40;
     margin-left: 14px;
-    padding-left: 12px;
+}
+.room-children > :is(.text-channel-action, p, [role="status"]),
+.room-children .channel-tools,
+.voice-channels > li {
+    position: relative;
+    padding-inline-start: var(--indent);
 }
 .room-children .channel-tools {
-    position: relative;
-    height: 30px;
-    padding-left: 0;
+    min-height: 30px;
 }
+.room-tree .voice-channels {
+    overflow-x: hidden;
+    overflow-y: auto;
+    max-height: 240px;
+}
+.room-tree .voice-channels[data-scrollable] {
+    padding-inline-end: 6px;
+    overscroll-behavior-y: contain;
+}
+.voice-channels > li {
+    padding-block: 2px;
+}
+.room-children > :is(.text-channel-action, p, [role="status"])::before,
 .channel-tools::before,
-.room-children ul > li::before,
-.room-children ul > li::after {
+.voice-channels > li::before {
     content: "";
     position: absolute;
-    left: -12px;
+    inset: 0 auto 0 0;
+    border-inline-start: var(--branch-line);
     pointer-events: none;
-    border-color: #a6c8ac40;
-    border-style: solid;
-    border-width: 0;
 }
-.channel-tools::before,
-.room-children ul > li::before {
-    top: 0;
-    bottom: 0;
-    border-left-width: 1px;
-}
-.room-children ul > li {
-    position: relative;
-    padding: 2px 0;
-}
-.room-children ul > li::after {
-    top: 50%;
-    width: 12px;
-    border-top-width: 1px;
-}
-.room-children ul > li:last-child::before {
+.room-children
+    > :is(.text-channel-action, p, [role="status"]):last-child::before,
+.voice-channels > li:last-child::before {
     bottom: 50%;
+}
+.room-children > :is(.text-channel-action, p, [role="status"])::after,
+.voice-channels > li::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 0;
+    width: var(--indent);
+    border-top: var(--branch-line);
+    pointer-events: none;
 }
 .room-access .room-reset {
     width: 26px;
@@ -1005,14 +1044,17 @@ main,
     font-size: 11px;
     line-height: 1.5;
 }
+.auth-card .room-children > p {
+    margin: 0;
+    padding-block: 6px;
+}
 .channel-tools {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 9px;
-    color: #8ea597;
+    font-size: 10px;
+    color: #a8bdad;
     gap: 6px;
-    padding-left: 4px;
 }
 .auth-card .room-access-hint {
     flex: 0 0 34px;

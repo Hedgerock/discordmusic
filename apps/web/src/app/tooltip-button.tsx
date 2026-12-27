@@ -9,17 +9,21 @@ export default function TooltipButton({
     children,
     tooltipContent,
     tooltipClassName = "",
+    overflowSelector,
     ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
     readonly label: string;
     readonly tooltipContent?: ReactNode;
     readonly tooltipClassName?: string;
+    readonly overflowSelector?: string;
 }) {
     const id = useId();
 
     const anchor = useRef<HTMLButtonElement | null>(null);
 
     const tooltip = useRef<HTMLSpanElement | null>(null);
+
+    const touchName = useRef(false);
 
     const [open, setOpen] = useState(false);
 
@@ -98,6 +102,14 @@ export default function TooltipButton({
             return;
         }
 
+        if (overflowSelector) {
+            const text = button.querySelector(overflowSelector);
+
+            if (!text || text.scrollWidth <= text.clientWidth) {
+                return;
+            }
+        }
+
         anchor.current = button;
         setPosition(null);
         setOpen(true);
@@ -114,12 +126,34 @@ export default function TooltipButton({
                         .filter(Boolean)
                         .join(" ") || undefined
                 }
+                onPointerDown={(event) => {
+                    props.onPointerDown?.(event);
+
+                    touchName.current =
+                        Boolean(overflowSelector) &&
+                        event.pointerType === "touch";
+
+                    if (touchName.current) {
+                        show(event.currentTarget);
+                    }
+                }}
                 onMouseEnter={(event) => {
                     props.onMouseEnter?.(event);
                     show(event.currentTarget);
                 }}
                 onMouseLeave={(event) => {
                     props.onMouseLeave?.(event);
+
+                    // A tap can produce a compatibility mouseout after focus.
+                    if (
+                        touchName.current &&
+                        event.currentTarget === document.activeElement
+                    ) {
+                        touchName.current = false;
+
+                        return;
+                    }
+
                     setOpen(false);
                 }}
                 onFocus={(event) => {
@@ -128,6 +162,7 @@ export default function TooltipButton({
                 }}
                 onBlur={(event) => {
                     props.onBlur?.(event);
+                    touchName.current = false;
                     setOpen(false);
                 }}
                 onKeyDown={(event) => {

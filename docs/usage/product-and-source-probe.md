@@ -25,11 +25,12 @@ the room, and start playback explicitly. The queue starts empty.
 Live checks covered the two-minute wait after the queue ends, automatic voice
 channel selection, and per-server text channel setup.
 
-The [beta checklist][beta] starts with channel scrolling and compact link
-display. It also covers English and Russian support, readability, visual
-refinements, a public Privacy Policy and Terms of Service, security and load
-checks, and final acceptance in Chrome and Edge before deployment. Preparation
-delay is tracked separately.
+Long voice channel lists now scroll within the expanded server. The next item on
+the [beta checklist][beta] is a compact label for long links. The checklist also
+covers English and Russian support, readability, visual refinements, a public
+Privacy Policy and Terms of Service, security and load checks, and final
+acceptance in Chrome and Edge before deployment. Preparation delay is tracked
+separately.
 
 The planned sidebar will show connected platforms and the project's YouTube Data
 API quota usage. Ordinary playlist imports use the project's API key. The
