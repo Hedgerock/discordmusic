@@ -120,15 +120,20 @@ notifications and run the monitor independently of the backend.
 
 <a id="first-release-target"></a>
 
-1. Make long links and channel lists easier to read in narrow windows and at
-   larger text sizes.
-2. Complete the release checks in Chrome and Edge.
-3. Prepare the limited beta deployment and onboarding guide.
+1. Improve channel scrolling and show a compact label for long links.
+2. Add English alongside Russian, check readability in both languages, and
+   refine the existing layout with details inspired by the mascot.
+3. Show connected platforms and YouTube Data API quota usage. Check whether
+   YouTube supports importing a personal Mix into a shared room.
+4. Review data handling and publish a Privacy Policy and Terms of Service in
+   both languages.
+5. Verify access controls and recovery under load, repeat the Chrome and Edge
+   checks, and rehearse deployment and rollback before opening the limited beta.
 
+The [beta checklist][beta-plan] tracks acceptance criteria and completed checks.
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
-mini-player have separate roadmap items. Preparation latency and code
-decomposition are tracked as independent improvements. See the [release
-plan][roadmap].
+mini-player remain [longer-term plans][later]. Preparation latency and code
+decomposition are tracked separately.
 
 ## Documentation
 
@@ -188,6 +193,8 @@ credits][asset-credits].
 
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
+[beta-plan]: docs/roadmap/first-release.md#до-запуска-беты
+[later]: docs/roadmap/first-release/launch-and-follow-up.md#после-первой-беты
 [backend-log]: docs/monitoring.md#журнал-backend
 [metrics]: docs/monitoring.md#метрики-воспроизведения
 [telegram]: docs/monitoring.md#оповещения-в-telegram

@@ -22,10 +22,20 @@ Two Discord accounts passed the [shared-room checks][shared-room] in Chrome and
 Edge. After a [backend restart][restart], sign in again in the open tab, select
 the room, and start playback explicitly. The queue starts empty.
 
-The [beta checklist][beta] includes a two-minute wait after the queue ends,
-automatic voice channel selection, and per-server text channel setup. Compact
-link display and channel list scrolling are planned before the final Chrome and
-Edge checks. Preparation delay is tracked separately.
+Live checks covered the two-minute wait after the queue ends, automatic voice
+channel selection, and per-server text channel setup.
+
+The [beta checklist][beta] starts with channel scrolling and compact link
+display. It also covers English and Russian support, readability, visual
+refinements, a public Privacy Policy and Terms of Service, security and load
+checks, and final acceptance in Chrome and Edge before deployment. Preparation
+delay is tracked separately.
+
+The planned sidebar will show connected platforms and the project's YouTube Data
+API quota usage. Ordinary playlist imports use the project's API key. The
+current radio preview uses up to 25 entries without signing in to YouTube. It
+can differ from a personal Mix. Importing personal Mixes depends on confirmed
+API support and permission to use the results in a shared room.
 
 - **Capability:** Discord OAuth and server/channel selection **State:**
   Implemented; live verification recorded
