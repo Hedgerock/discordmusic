@@ -72,13 +72,33 @@ export default defineConfig(
         rules: { "project-style/hook-spacing": "error" },
     },
     {
-        files: ["apps/web/src/**/*.tsx", "apps/web/src/hooks/**/*.ts"],
+        files: ["apps/web/src/{api,i18n,ui}/**/*.{ts,tsx}"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            group: [
+                                "@discordmusic/web/app/**",
+                                "@discordmusic/web/features/**",
+                            ],
+                            message:
+                                "Shared web modules must be independent of routes and features.",
+                        },
+                    ],
+                },
+            ],
+        },
+    },
+    {
+        files: ["apps/web/src/**/*.tsx", "apps/web/src/**/hooks/**/*.ts"],
         rules: {
             "max-lines": ["error", { max: 350 }],
         },
     },
     {
-        files: ["apps/web/src/hooks/**/*.ts"],
+        files: ["apps/web/src/**/hooks/**/*.ts"],
         rules: {
             "max-lines-per-function": [
                 "error",

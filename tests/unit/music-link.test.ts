@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
     musicLinkCaption,
     readMusicLink,
-} from "@discordmusic/web/lib/music-link.js";
-import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview.js";
+} from "@discordmusic/web/features/playlist/music-link.js";
+import type { BrowserPlaylistPreview } from "@discordmusic/web/api/playlist-preview.js";
 
 const video = "lrSV2JAAOG8";
 const watch = `https://www.youtube.com/watch?v=${video}`;

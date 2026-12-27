@@ -163,10 +163,39 @@ describe("project code style", () => {
     });
 });
 
+describe("shared web modules", () => {
+    it.each([
+        ["api/fixture.ts", "features/player/playback-panel"],
+        ["i18n/fixture.ts", "app/page"],
+        ["ui/fixture.tsx", "features/room/room-picker"],
+    ])("should_keep_%s_independent_of_%s", async (path, target) => {
+        //given
+        const options = { filePath: resolve(root, "apps/web/src", path) };
+
+        //when
+        const [allowed] = await engine.lintText(
+            'import "@discordmusic/web/i18n/locale";',
+            options,
+        );
+        const [blocked] = await engine.lintText(
+            `import "@discordmusic/web/${target}";`,
+            options,
+        );
+
+        //then
+        expect(allowed!.messages).toEqual([]);
+        expect(blocked!.messages.map((message) => message.ruleId)).toEqual([
+            "no-restricted-imports",
+        ]);
+    });
+});
+
 describe("web source size limits", () => {
     it.each([
         ["app/size-fixture.tsx", 200],
         ["hooks/use-size-fixture.ts", 250],
+        ["features/player/size-fixture.tsx", 200],
+        ["features/room/hooks/use-size-fixture.ts", 250],
     ] as const)(
         "should_enforce_function_size_in_%s_at_%i_code_lines",
         async (path, max) => {
@@ -193,20 +222,28 @@ describe("web source size limits", () => {
         },
     );
 
-    it("should_include_comments_in_the_physical_file_limit", async () => {
-        //given
-        const source = "// explanation\n".repeat(350);
+    it.each([
+        filePath,
+        resolve(root, "apps/web/src/features/queue/hooks/use-size-fixture.ts"),
+    ])(
+        "should_include_comments_in_the_physical_file_limit_for_%s",
+        async (filename) => {
+            //given
+            const source = "// explanation\n".repeat(350);
 
-        //when
-        const [allowed] = await engine.lintText(source, { filePath });
-        const [tooLong] = await engine.lintText(source + "// more\n", {
-            filePath,
-        });
+            //when
+            const [allowed] = await engine.lintText(source, {
+                filePath: filename,
+            });
+            const [tooLong] = await engine.lintText(source + "// more\n", {
+                filePath: filename,
+            });
 
-        //then
-        expect(allowed!.messages).toEqual([]);
-        expect(tooLong!.messages.map((message) => message.ruleId)).toEqual([
-            "max-lines",
-        ]);
-    });
+            //then
+            expect(allowed!.messages).toEqual([]);
+            expect(tooLong!.messages.map((message) => message.ruleId)).toEqual([
+                "max-lines",
+            ]);
+        },
+    );
 });

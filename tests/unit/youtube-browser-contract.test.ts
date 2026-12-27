@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     parsePlaylistPreview,
     readPlaylistPreview,
-} from "@discordmusic/web/lib/playlist-preview.js";
+} from "@discordmusic/web/api/playlist-preview.js";
 import {
     addPlaylistItems,
     parsePlayback,
     startPlaylistItems,
-} from "@discordmusic/web/lib/playback.js";
+} from "@discordmusic/web/api/playback.js";
 import { PlaybackQueue } from "@discordmusic/core/model/playback-queue.js";
 import { sessionRequest } from "../support/session-fixture.js";
 import {

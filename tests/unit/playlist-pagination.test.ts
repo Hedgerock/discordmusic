@@ -19,7 +19,7 @@ import {
     playlistPreviewLimit,
     playlistPreviewLimitBytes,
     samePlaylistPrefix,
-} from "@discordmusic/web/lib/playlist-preview.js";
+} from "@discordmusic/web/api/playlist-preview.js";
 import { playlistPlan, playlistUrl } from "../support/playlist-plan.js";
 
 const json = (value: unknown) =>

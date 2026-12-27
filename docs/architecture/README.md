@@ -14,6 +14,7 @@
 - [Discord OAuth и веб-сессия][entry-8]
 - [Веб-панель и границы backend][entry-9]
 - [YouTube в существующей музыкальной очереди][entry-10]
+- [Структура веб-клиента][entry-11]
 
 [entry-1]: audio-analysis.md
 [entry-2]: module-boundaries.md
@@ -25,4 +26,5 @@
 [entry-8]: web-auth.md
 [entry-9]: web-control.md
 [entry-10]: youtube-playback.md
+[entry-11]: web-client-structure.md
 [navigation]: ../README.md

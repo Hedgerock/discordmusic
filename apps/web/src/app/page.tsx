@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { useLocale } from "@discordmusic/web/app/locale-provider";
-import { readHealth } from "@discordmusic/web/lib/health";
-import type { HealthStatus } from "@discordmusic/web/lib/health";
-import ActionButton from "@discordmusic/web/app/action-button";
-import AuthPanel from "@discordmusic/web/app/auth-panel";
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { readHealth } from "@discordmusic/web/api/health";
+import type { HealthStatus } from "@discordmusic/web/api/health";
+import ActionButton from "@discordmusic/web/ui/action-button";
+import AuthPanel from "@discordmusic/web/features/session/auth-panel";
 
 type ConnectionState = HealthStatus | "loading" | "failed";
 

@@ -15,7 +15,7 @@ import { publicFailure } from "@discordmusic/adapters/discord/session-runner.js"
 import {
     parsePlayback,
     playbackError,
-} from "@discordmusic/web/lib/playback.js";
+} from "@discordmusic/web/api/playback.js";
 import { publicSnapshot } from "@discordmusic/adapters/http/playback-streams.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";

@@ -4,7 +4,7 @@ import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.j
 import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
 import { checkYoutubePreviewTrack } from "@discordmusic/adapters/youtube/check-preview-track.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
-import { readPlaylistPreview } from "@discordmusic/web/lib/playlist-preview.js";
+import { readPlaylistPreview } from "@discordmusic/web/api/playlist-preview.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";
 import {
     sourceUrl,

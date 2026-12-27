@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import ts from "typescript";
 
-import type { VisualRenderer } from "@discordmusic/web/lib/visualization-renderer.js";
+import type { VisualRenderer } from "@discordmusic/web/features/visualization/visualization-renderer.js";
 
 declare global {
     interface Window {
@@ -14,7 +14,7 @@ declare global {
 export async function browserRendererProbe() {
     const source = await readFile(
         new URL(
-            "../../apps/web/src/lib/visualization-renderer.ts",
+            "../../apps/web/src/features/visualization/visualization-renderer.ts",
             import.meta.url,
         ),
         "utf8",

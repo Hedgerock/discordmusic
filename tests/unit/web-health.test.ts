@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readHealth } from "@discordmusic/web/lib/health.js";
+import { readHealth } from "@discordmusic/web/api/health.js";
 
 describe("web health response boundary", () => {
     afterEach(() => vi.unstubAllGlobals());

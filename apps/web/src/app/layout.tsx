@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
-import { LocaleProvider } from "@discordmusic/web/app/locale-provider";
-import "@discordmusic/web/app/globals.css";
-import "@discordmusic/web/app/workspace.css";
-import "@discordmusic/web/app/text-channel.css";
+import { LocaleProvider } from "@discordmusic/web/i18n/locale-provider";
+import "@discordmusic/web/styles/globals.css";
+import "@discordmusic/web/styles/workspace.css";
+import "@discordmusic/web/features/room/text-channel.css";
 
 export default function RootLayout({
     children,

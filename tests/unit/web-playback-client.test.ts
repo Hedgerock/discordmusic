@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createPlaybackTimeline } from "@discordmusic/web/lib/playback-clock.js";
+import { createPlaybackTimeline } from "@discordmusic/web/features/player/playback-clock.js";
 import {
     addPlaylistItems,
     applyPosition,
@@ -15,11 +15,11 @@ import {
     startPlayback,
     startPlaylistItems,
     stopPlayback,
-} from "@discordmusic/web/lib/playback.js";
+} from "@discordmusic/web/api/playback.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 import { playlistSelection, playlistUrl } from "../support/playlist-plan.js";
 import { upcomingQueueLimit as coreQueueLimit } from "@discordmusic/core/model/queue-limits.js";
-import { upcomingQueueLimit as browserQueueLimit } from "@discordmusic/web/lib/playback.js";
+import { upcomingQueueLimit as browserQueueLimit } from "@discordmusic/web/api/playback.js";
 
 const runtimeId = "43acdf53-47f8-43ce-978c-4f2251d5250a";
 const sessionId = "e6e562f2-98ca-4eb4-89e1-1c5cdd9502b1";

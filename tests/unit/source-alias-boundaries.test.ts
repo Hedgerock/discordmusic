@@ -12,9 +12,9 @@ const web = resolve(root, "apps/web/src");
 const files = new Map([
     [resolve(core, "local.ts"), "export interface Value {}"],
     [resolve(root, "src/app/host.ts"), "export interface Value {}"],
-    [resolve(web, "lib/local.ts"), "export interface Value {}"],
+    [resolve(web, "api/local.ts"), "export interface Value {}"],
     [resolve(web, "server/private.ts"), "export interface Value {}"],
-    [resolve(web, "app/globals.css"), "body {}"],
+    [resolve(web, "styles/globals.css"), "body {}"],
 ]);
 const host: ts.ModuleResolutionHost = {
     getCurrentDirectory: () => root,
@@ -70,12 +70,12 @@ describe("source aliases retain dependency boundaries", () => {
     it.each([
         {
             name: "local_module",
-            text: 'import type { Value } from "@discordmusic/web/lib/local";',
+            text: 'import type { Value } from "@discordmusic/web/api/local";',
             accepted: true,
         },
         {
             name: "local_stylesheet",
-            text: 'import "@discordmusic/web/app/globals.css";',
+            text: 'import "@discordmusic/web/styles/globals.css";',
             accepted: true,
         },
         {

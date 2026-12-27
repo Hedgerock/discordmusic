@@ -93,6 +93,10 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- Grouped web components and hooks by feature. The route tree, shared UI,
+  browser API and translations have separate directories. ESLint checks shared
+  imports and applies hook size limits inside each feature.
+
 - Recognized YouTube links show a compact label when the field loses focus.
   Verified single tracks also show their title. Focus the field to edit or copy
   the original URL, including all playlist and radio parameters.

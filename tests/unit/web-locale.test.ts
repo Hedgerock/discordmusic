@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { roomError } from "@discordmusic/web/lib/room-messages.js";
+import { roomError } from "@discordmusic/web/i18n/room-messages.js";
 import {
     playbackError,
     upcomingQueueLimit,
-} from "@discordmusic/web/lib/playback.js";
-import { resolveLocale } from "@discordmusic/web/lib/locale.js";
+} from "@discordmusic/web/api/playback.js";
+import { resolveLocale } from "@discordmusic/web/i18n/locale.js";
 
 describe("browser locale", () => {
     it.each([

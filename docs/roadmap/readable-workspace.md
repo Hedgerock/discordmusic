@@ -227,7 +227,7 @@
 [progressive]:
   ../decisions/records/ADR-0037-progressive-import-and-player-workspace.md
 [workspace-testing]: ../testing/progressive-player-testing.md
-[styles]: ../../apps/web/src/app/workspace.css
+[styles]: ../../apps/web/src/styles/workspace.css
 [smoke]: ../../tests/integration/web-architecture-smoke.test.ts
 [plan]: first-release.md#до-запуска-беты
 [room]: beta-room.md#изменения-голосового-состояния

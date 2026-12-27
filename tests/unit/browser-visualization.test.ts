@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { VisualizationFeed } from "@discordmusic/web/lib/visualization.js";
-import type { BrowserPlayback } from "@discordmusic/web/lib/playback.js";
+import { VisualizationFeed } from "@discordmusic/web/features/visualization/visualization.js";
+import type { BrowserPlayback } from "@discordmusic/web/api/playback.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 
 function setup() {

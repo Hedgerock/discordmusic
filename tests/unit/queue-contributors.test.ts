@@ -5,7 +5,7 @@ import { queueContributor } from "@discordmusic/core/model/queue-contributor.js"
 import { StartPlayback } from "@discordmusic/core/use-case/control-playback.js";
 import { ChangeQueue } from "@discordmusic/core/use-case/change-queue.js";
 import { publicSnapshot } from "@discordmusic/adapters/http/playback-streams.js";
-import { parsePlayback } from "@discordmusic/web/lib/playback.js";
+import { parsePlayback } from "@discordmusic/web/api/playback.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import {
     sessionRequest as request,

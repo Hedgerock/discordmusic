@@ -6,7 +6,7 @@ import {
     parseVisualSettings,
     saveVisualSettings,
     visualCanvasSize,
-} from "@discordmusic/web/lib/visualization-settings.js";
+} from "@discordmusic/web/features/visualization/visualization-settings.js";
 
 describe("local visualization settings and Canvas budget", () => {
     it.each([

@@ -4,7 +4,7 @@ import { readPlaylistPreview } from "@discordmusic/adapters/catalog/playlist-pre
 import {
     readPlaylistPreview as browserPreview,
     parsePlaylistPreview,
-} from "@discordmusic/web/lib/playlist-preview.js";
+} from "@discordmusic/web/api/playlist-preview.js";
 
 const url = "https://www.youtube.com/playlist?list=PLKoUDBO0HxQM";
 const response = (body: unknown) =>

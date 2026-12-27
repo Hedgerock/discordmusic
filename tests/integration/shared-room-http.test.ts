@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
-import { parsePlayback } from "@discordmusic/web/lib/playback.js";
-import type { BrowserPlayback } from "@discordmusic/web/lib/playback.js";
+import { parsePlayback } from "@discordmusic/web/api/playback.js";
+import type { BrowserPlayback } from "@discordmusic/web/api/playback.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import {
     sessionRequest as request,

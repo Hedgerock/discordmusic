@@ -6,9 +6,9 @@ import {
     importCapacity,
     sameImportContext,
     selectedPlaylistItems,
-} from "@discordmusic/web/lib/automatic-import.js";
-import type { BrowserPlayback } from "@discordmusic/web/lib/playback.js";
-import type { BrowserPlaylistPreview } from "@discordmusic/web/lib/playlist-preview.js";
+} from "@discordmusic/web/features/playlist/automatic-import.js";
+import type { BrowserPlayback } from "@discordmusic/web/api/playback.js";
+import type { BrowserPlaylistPreview } from "@discordmusic/web/api/playlist-preview.js";
 import { sessionTrack } from "../support/session-fixture.js";
 
 const preview: BrowserPlaylistPreview = {

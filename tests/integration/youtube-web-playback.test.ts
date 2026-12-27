@@ -9,7 +9,7 @@ import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
 import { youtubeTrack } from "@discordmusic/adapters/youtube/source-metadata.js";
 import type { YoutubePlan } from "@discordmusic/adapters/youtube/source-metadata.js";
-import { parsePlayback } from "@discordmusic/web/lib/playback.js";
+import { parsePlayback } from "@discordmusic/web/api/playback.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import { deferred, sessionRequest } from "../support/session-fixture.js";
 import {

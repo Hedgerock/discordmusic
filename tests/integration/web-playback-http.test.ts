@@ -13,7 +13,7 @@ import type {
 } from "@discordmusic/core/model/playback-session.js";
 import type { FeatureReading } from "@discordmusic/adapters/audio/audio-features.js";
 import type { VisualizationEvent } from "@discordmusic/adapters/audio/visualization-event.js";
-import { parsePlayback } from "@discordmusic/web/lib/playback.js";
+import { parsePlayback } from "@discordmusic/web/api/playback.js";
 import { createWebPlayback } from "../support/web-playback.js";
 import {
     deferred,

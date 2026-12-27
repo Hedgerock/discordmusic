@@ -7,7 +7,7 @@ import { publicSnapshot } from "@discordmusic/adapters/http/playback-streams.js"
 import {
     parsePlayback,
     playbackError,
-} from "@discordmusic/web/lib/playback.js";
+} from "@discordmusic/web/api/playback.js";
 import { youtubeMetadataUnavailable } from "@discordmusic/adapters/youtube/metadata-failure.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 

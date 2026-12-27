@@ -7,9 +7,9 @@ import {
     readChannels,
     readGuilds,
     readSession,
-} from "@discordmusic/web/lib/auth.js";
+} from "@discordmusic/web/api/auth.js";
 
-import { roomError } from "@discordmusic/web/lib/room-messages.js";
+import { roomError } from "@discordmusic/web/i18n/room-messages.js";
 
 const id = "456789012345678901";
 const csrf = "x".repeat(43);
