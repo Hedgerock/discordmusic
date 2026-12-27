@@ -112,14 +112,18 @@ read the daily files and check service health. A local [metrics
 snapshot][metrics] tracks active sessions, gateway connectivity, playback
 failures and time to the first playing state for each track.
 
+**Optional Telegram alerts.** Pair a dedicated bot with a private chat using
+`npm.cmd run setup:telegram`. Follow the [delivery checks][telegram] to test
+notifications and run the monitor independently of the backend.
+
 ## Next milestones
 
 <a id="first-release-target"></a>
 
-1. Send one external alert for a sustained outage and another on recovery.
-2. Make long links and channel lists easier to read in narrow windows and at
+1. Make long links and channel lists easier to read in narrow windows and at
    larger text sizes.
-3. Complete Chrome and Edge release checks and deploy the limited beta.
+2. Complete the release checks in Chrome and Edge.
+3. Prepare the limited beta deployment and onboarding guide.
 
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
 mini-player have separate roadmap items. Preparation latency and code
@@ -186,6 +190,7 @@ credits][asset-credits].
 [roadmap]: docs/roadmap/first-release.md
 [backend-log]: docs/monitoring.md#журнал-backend
 [metrics]: docs/monitoring.md#метрики-воспроизведения
+[telegram]: docs/monitoring.md#оповещения-в-telegram
 [channel-setup]:
   docs/development/sources-and-runtime.md#канал-сообщений-в-панели
 [shared-room-testing]: docs/testing/shared-room-testing.md

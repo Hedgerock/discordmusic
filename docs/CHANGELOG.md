@@ -11,6 +11,10 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The standalone monitor can alert a private Telegram chat after three
+  consecutive failures. It groups backend and web outages and sends a recovery
+  message once all monitored targets are ready again. Delivery is opt-in.
+
 - The backend saves local playback metrics in `logs/backend/metrics.json`. The
   snapshot tracks active sessions, Discord connectivity, recent failures and
   time to the first playing state without recording user or server IDs.

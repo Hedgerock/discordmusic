@@ -1,8 +1,14 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import {
+    appendFileSync,
+    mkdirSync,
+    readFileSync,
+    renameSync,
+    statSync,
+} from "node:fs";
 import { get } from "node:http";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, parseEnv } from "node:util";
 
 type Health = "ready" | "unavailable" | "offline" | "timeout" | "invalid";
 type Target = "backend" | "web";
@@ -22,6 +28,8 @@ export function monitorOptions(args: string[]) {
             port: { type: "string", default: "3001" },
             "web-port": { type: "string" },
             once: { type: "boolean", default: false },
+            telegram: { type: "boolean", default: false },
+            "telegram-test": { type: "boolean", default: false },
         },
     });
     const port = (value: string) => {
@@ -37,7 +45,19 @@ export function monitorOptions(args: string[]) {
         probes.push({ target: "web", port: port(values["web-port"]) });
     }
 
-    return { probes, once: values.once };
+    if (
+        [values.once, values.telegram, values["telegram-test"]].filter(Boolean)
+            .length > 1
+    ) {
+        throw new Error("Choose one monitor mode.");
+    }
+
+    return {
+        probes,
+        once: values.once,
+        telegram: values.telegram,
+        test: values["telegram-test"],
+    };
 }
 
 // Only the two health responses are valid. Never follow redirects or log
@@ -167,8 +187,180 @@ export function writeReport(directory: string, report: Report) {
     appendFileSync(file, line, { mode: 0o600 });
 }
 
+type Check = Pick<Report, "target" | "status"> & {
+    event: Report["event"] | undefined;
+};
+
+type Send = (text: string) => Promise<boolean>;
+
+const statusLabels: Record<Health, string> = {
+    ready: "готов",
+    offline: "нет соединения",
+    unavailable: "сервис не готов",
+    timeout: "истекло время ответа",
+    invalid: "неожиданный ответ",
+};
+
+async function acknowledged(response: Response) {
+    const reader = response.body?.getReader();
+
+    if (!reader) {
+        return false;
+    }
+
+    try {
+        if (response.status !== 200) {
+            return false;
+        }
+
+        const decoder = new TextDecoder();
+        let body = "";
+        let bytes = 0;
+
+        while (true) {
+            const { done, value } = await reader.read();
+
+            if (done) {
+                return JSON.parse(body + decoder.decode())?.ok === true;
+            }
+
+            bytes += value.byteLength;
+
+            if (bytes > 16384) {
+                return false;
+            }
+
+            body += decoder.decode(value, { stream: true });
+        }
+    } finally {
+        await reader.cancel();
+    }
+}
+
+export function telegramSender(
+    settings: Record<string, string | undefined>,
+): Send {
+    const token = settings.MONITOR_TELEGRAM_BOT_TOKEN;
+    const chat = settings.MONITOR_TELEGRAM_CHAT_ID;
+
+    if (
+        !token ||
+        !/^[1-9]\d{0,19}:[A-Za-z0-9_-]{20,128}$/.test(token) ||
+        !chat ||
+        !/^[1-9]\d{0,15}$/.test(chat) ||
+        !Number.isSafeInteger(Number(chat))
+    ) {
+        throw new Error("Invalid Telegram monitor settings.");
+    }
+
+    return async (text) => {
+        try {
+            const response = await fetch(
+                `https://api.telegram.org/bot${token}/sendMessage`,
+                {
+                    method: "POST",
+                    redirect: "error",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ chat_id: Number(chat), text }),
+                    signal: AbortSignal.timeout(3000),
+                },
+            );
+
+            return await acknowledged(response);
+        } catch {
+            // Request errors may contain the token, chat ID or response body.
+            return false;
+        }
+    };
+}
+
+export function telegramAlerts(send: Send) {
+    let incident: "none" | "sent" | "unconfirmed" = "none";
+
+    return async (checks: readonly Check[]) => {
+        const ready = checks.every((check) => check.status === "ready");
+
+        if (ready) {
+            const notify = incident === "sent";
+
+            incident = "none";
+
+            if (
+                notify &&
+                !(await send(
+                    "Discord Music · Связь восстановлена. Все проверки пройдены.",
+                ))
+            ) {
+                console.warn("Telegram recovery delivery unconfirmed.");
+            }
+
+            return;
+        }
+
+        if (
+            incident !== "none" ||
+            !checks.some((check) => check.event === "alert")
+        ) {
+            return;
+        }
+
+        const lines = checks.map(
+            ({ target, status }) =>
+                `${target === "backend" ? "Backend" : "Веб-прокси"} — ${statusLabels[status]}`,
+        );
+
+        // A timeout does not prove that Telegram rejected the message.
+        incident = "unconfirmed";
+
+        if (
+            await send(
+                [
+                    "Discord Music · Сбой после трёх проверок подряд.",
+                    ...lines,
+                ].join("\n"),
+            )
+        ) {
+            incident = "sent";
+        } else {
+            console.warn("Telegram alert delivery unconfirmed.");
+        }
+    };
+}
+
 async function run() {
-    const { probes, once } = monitorOptions(process.argv.slice(2));
+    const { probes, once, telegram, test } = monitorOptions(
+        process.argv.slice(2),
+    );
+    let notify: ReturnType<typeof telegramAlerts> | undefined;
+
+    if (telegram || test) {
+        let send: Send;
+
+        try {
+            send = telegramSender(
+                parseEnv(readFileSync(".env.monitor", "utf8")),
+            );
+        } catch {
+            console.error("Check Telegram settings in .env.monitor.");
+            process.exitCode = 2;
+
+            return;
+        }
+
+        if (test) {
+            if (await send("Discord Music · Проверка оповещений монитора.")) {
+                console.info("Telegram test confirmed.");
+            } else {
+                console.error("Telegram test delivery unconfirmed.");
+                process.exitCode = 1;
+            }
+
+            return;
+        }
+
+        notify = telegramAlerts(send);
+    }
+
     const watchers = probes.map(({ target, port }) => {
         const update = trackHealth(target);
 
@@ -181,7 +373,7 @@ async function run() {
                 writeReport("logs", report);
             }
 
-            return sample.status === "ready";
+            return { target, status: sample.status, event: report?.event };
         };
     });
 
@@ -189,12 +381,14 @@ async function run() {
         const results = await Promise.all(watchers.map((watch) => watch()));
 
         if (once) {
-            process.exitCode = results.every(Boolean) ? 0 : 1;
+            process.exitCode = results.every(({ status }) => status === "ready")
+                ? 0
+                : 1;
 
             return;
         }
 
-        await wait(5000);
+        await Promise.all([wait(5000), notify?.(results)]);
     }
 }
 
