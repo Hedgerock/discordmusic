@@ -1,5 +1,6 @@
 "use client";
 
+import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { playerMessages } from "@discordmusic/web/i18n/player-messages";
 import { useTrackCatalog } from "@discordmusic/web/features/player/hooks/use-track-catalog";
@@ -162,8 +163,8 @@ export default function PlaybackPanel({
                 <div className="player-rail">
                     <aside
                         className="player-queue"
-                        lang="ru"
-                        aria-label="Очередь и история"
+                        lang={locale}
+                        aria-label={queueMessages[locale].region}
                     >
                         <PlaylistPreviewPanel
                             key={`${guildId}:${channelId}:${session.csrfToken}`}

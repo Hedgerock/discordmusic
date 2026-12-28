@@ -1,10 +1,10 @@
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { playlistMessages } from "@discordmusic/web/i18n/playlist-messages";
+import { importExclusionReason } from "@discordmusic/web/i18n/playlist-errors";
 import type { usePlaylistSelection } from "@discordmusic/web/features/playlist/hooks/use-playlist-selection";
 import ActionButton from "@discordmusic/web/ui/action-button";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
-import {
-    playlistPreviewLimit,
-    unavailableReasons,
-} from "@discordmusic/web/api/playlist-preview";
+import { playlistPreviewLimit } from "@discordmusic/web/api/playlist-preview";
 import type { BrowserPlaylistPreview } from "@discordmusic/web/api/playlist-preview";
 
 export default function PlaylistSelection({
@@ -14,7 +14,6 @@ export default function PlaylistSelection({
     online,
     loading,
     onExtend,
-    radioNotice,
 }: {
     readonly inputId: string;
     readonly selection: ReturnType<typeof usePlaylistSelection>;
@@ -22,8 +21,10 @@ export default function PlaylistSelection({
     readonly online: boolean;
     readonly loading: boolean;
     readonly onExtend: () => void;
-    readonly radioNotice: string;
 }) {
+    const { locale } = useLocale();
+
+    const t = playlistMessages[locale];
     const {
         chosen,
         excluded,
@@ -43,21 +44,15 @@ export default function PlaylistSelection({
     ).length;
 
     return (
-        <section className="playlist-selection" aria-label="Выбор треков">
+        <section className="playlist-selection" aria-label={t.selection}>
             <div className="selection-heading">
-                <h3>Выбрать треки</h3>
-                <ActionButton
-                    label="Закрыть выбор треков"
-                    kind="cancel"
-                    onClick={close}
-                />
+                <h3>{t.select}</h3>
+                <ActionButton label={t.close} kind="cancel" onClick={close} />
             </div>
             <div className="playlist-result-area">
                 {excluded.length > 0 && (
                     <details className="playlist-capacity-report">
-                        <summary>
-                            Не добавлено: недостаточно места ({excluded.length})
-                        </summary>
+                        <summary>{t.capacity(excluded.length)}</summary>
                         <ol>
                             {excluded.map((item) => (
                                 <li key={item.position}>
@@ -68,32 +63,22 @@ export default function PlaylistSelection({
                     </details>
                 )}
                 <div className="playlist-result-summary">
-                    {unavailable > 0 && (
-                        <p>
-                            Исключено до добавления: {unavailable}. Причина
-                            указана у каждой записи ниже.
-                        </p>
-                    )}
-                    <p>
-                        Позиций: {result.items.length}. Доступно: {available}.
-                    </p>
+                    {unavailable > 0 && <p>{t.rejected(unavailable)}</p>}
+                    <p>{t.availability(result.items.length, available)}</p>
                     {result.hasMore ? (
-                        <p>
-                            Прочитано позиций: {result.items.length}. Список
-                            неполный.
-                        </p>
+                        <p>{t.partial(result.items.length)}</p>
                     ) : (
                         <p>
                             {result.kind === "radio"
-                                ? radioNotice
+                                ? t.radioNotice
                                 : result.kind === "track"
-                                  ? "Трек загружен."
-                                  : "Плейлист прочитан полностью."}
+                                  ? t.trackLoaded
+                                  : t.playlistLoaded}
                         </p>
                     )}
                     {result.hasMore && result.limit < playlistPreviewLimit && (
                         <ActionButton
-                            label="Загрузить ещё"
+                            label={t.more}
                             kind="more"
                             disabled={loading || importing}
                             onClick={onExtend}
@@ -101,15 +86,12 @@ export default function PlaylistSelection({
                     )}
                 </div>
                 {result.hasMore && result.limit >= playlistPreviewLimit && (
-                    <p>
-                        Достигнут предел чтения: 150 позиций или три страницы.
-                        Оставшиеся записи не загружены.
-                    </p>
+                    <p>{t.limit(playlistPreviewLimit)}</p>
                 )}
                 {!loading && !result.items.length && (
                     <div className="playlist-no-items">
                         <MusicMascot mood="quiet" />
-                        <p>В плейлисте нет доступных для просмотра позиций.</p>
+                        <p>{t.empty}</p>
                     </div>
                 )}
                 <ol className="playlist-preview-items">
@@ -118,7 +100,10 @@ export default function PlaylistSelection({
                             <label className="playlist-preview-choice">
                                 <input
                                     type="checkbox"
-                                    aria-label={`Выбрать позицию ${item.position + 1}: ${item.title}`}
+                                    aria-label={t.item(
+                                        item.position + 1,
+                                        item.title,
+                                    )}
                                     aria-describedby={`${inputId}-reason-${index}`}
                                     checked={chosen.includes(item.position)}
                                     disabled={
@@ -143,36 +128,27 @@ export default function PlaylistSelection({
                             <span id={`${inputId}-reason-${index}`}>
                                 {item.status === "admitted"
                                     ? result.previewId
-                                        ? "Готово к добавлению"
-                                        : "Есть проверенная запись в аудиокаталоге"
+                                        ? t.ready
+                                        : t.verified
                                     : item.status === "pending"
-                                      ? "Проверяется доступность…"
-                                      : unavailableReasons[item.code]}
+                                      ? t.pending
+                                      : importExclusionReason(
+                                            item.code,
+                                            locale,
+                                        )}
                             </span>
                         </li>
                     ))}
                 </ol>
                 <details className="playlist-import-help">
-                    <summary>Условия добавления</summary>
-                    <p>
-                        В пакет попадут только выбранные показанные позиции,
-                        прошедшие предварительную проверку. Если принятая запись
-                        станет недоступна перед запуском, очередь перейдёт к
-                        следующей. Проверка метаданных не гарантирует
-                        непрерывность будущего аудиопотока.
-                    </p>
+                    <summary>{t.terms}</summary>
+                    <p>{t.help}</p>
                 </details>
             </div>
             <div className="playlist-import-bar">
-                <p>
-                    Выбрано: {chosen.length}. Свободных мест: {remaining}.
-                </p>
+                <p>{t.selected(chosen.length, remaining)}</p>
                 <ActionButton
-                    label={
-                        canAppend
-                            ? "Добавить выбранные в очередь"
-                            : "Воспроизвести выбранные"
-                    }
+                    label={canAppend ? t.append : t.play}
                     kind={canAppend ? "add" : "play"}
                     disabled={
                         (!canAppend && !canStart) ||

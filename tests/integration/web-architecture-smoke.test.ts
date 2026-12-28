@@ -1072,6 +1072,193 @@ describe("production web page through the actual HTTP adapter", () => {
             }
         });
 
+        it("should_preserve_manual_selection_and_link_when_translating_the_preview", async () => {
+            //given
+            const read = vi.fn(async () => playlistPlan);
+            const page = await openInitialPlaylist(read);
+            const choices = page.locator(".playlist-preview-choice input");
+            const button = (name: string) =>
+                page.getByRole("button", { name, exact: true });
+
+            await choices.first().uncheck();
+
+            try {
+                //when
+                await button("English").click();
+                await page
+                    .getByText("1 track selected. 151 slots left.", {
+                        exact: true,
+                    })
+                    .waitFor();
+
+                //then
+                expect(
+                    await page
+                        .getByLabel("YouTube playlist link", { exact: true })
+                        .inputValue(),
+                ).toBe(playlistUrl);
+                expect(
+                    await page.locator(".music-link-caption").innerText(),
+                ).toBe("YouTube · Playlist");
+                expect(
+                    await page
+                        .getByRole("checkbox", { name: "Add automatically" })
+                        .isChecked(),
+                ).toBe(false);
+                expect(await choices.first().isChecked()).toBe(false);
+                expect(await choices.nth(1).isDisabled()).toBe(true);
+                expect(
+                    await page
+                        .getByRole("checkbox", {
+                            name: "Select item 3: Secret of the Forest",
+                        })
+                        .isChecked(),
+                ).toBe(true);
+                await page
+                    .getByText("No verified match in the audio catalog yet", {
+                        exact: true,
+                    })
+                    .waitFor();
+                expect(await button("Play selected tracks").isEnabled()).toBe(
+                    true,
+                );
+
+                //when
+                await button("Русский").click();
+                await page
+                    .getByText("Выбран 1 трек. Свободных мест: 151.", {
+                        exact: true,
+                    })
+                    .waitFor();
+
+                //then
+                expect(await choices.first().isChecked()).toBe(false);
+                expect(await choices.last().isChecked()).toBe(true);
+                expect(read).toHaveBeenCalledTimes(1);
+            } finally {
+                await page.evaluate(() =>
+                    localStorage.removeItem("discord-music:locale:v1"),
+                );
+            }
+        }, 25_000);
+
+        it("should_keep_one_background_import_and_translate_its_progress_queue_and_history", async () => {
+            //given
+            const gate = deferred<undefined>();
+            const plan = youtubePlan("playlist");
+            const library = new YoutubeLibrary(
+                async (_url, _mode, _signal, limit) => ({
+                    ...plan,
+                    preview: { ...plan.preview, limit },
+                }),
+                Date.now,
+                async (track) => {
+                    await gate.promise;
+
+                    return track === plan.tracks[1]
+                        ? "YOUTUBE_VIDEO_UNAVAILABLE"
+                        : undefined;
+                },
+            );
+
+            onTestFinished(() => gate.resolve(undefined));
+            const page = await openVisual({ youtube: library });
+            const before = auth!.playback.sessions.read(
+                sessionRequest.guildId,
+            )!;
+            const button = (name: string) =>
+                page.getByRole("button", { name, exact: true });
+            let imports = 0;
+
+            page.on("request", (request) => {
+                if (
+                    request.method() === "POST" &&
+                    request.url().endsWith("/playback/imports")
+                ) {
+                    imports++;
+                }
+            });
+
+            try {
+                await search(page, "Плейлист");
+                await page
+                    .locator(".playlist-feedback")
+                    .getByText("Проверено: 0/2. Добавлено: 0.", { exact: true })
+                    .waitFor();
+
+                //when
+                await button("English").click();
+                await page
+                    .locator(".playlist-feedback")
+                    .getByText("Checked: 0/2. Added: 0.", { exact: true })
+                    .waitFor();
+
+                //then
+                await expectNoticeFits(
+                    page.locator('.playlist-feedback[data-busy="true"]'),
+                );
+                expect(await button("Stop import").isEnabled()).toBe(true);
+                expect(
+                    await page
+                        .getByLabel("Queue and history", { exact: true })
+                        .getAttribute("lang"),
+                ).toBe("en");
+                expect(
+                    await page
+                        .getByLabel("YouTube playlist link", { exact: true })
+                        .inputValue(),
+                ).toBe(playlistUrl);
+                const empty = page.locator(".queue-empty p");
+
+                expect(await empty.textContent()).toBe(
+                    "No tracks in the queue yet.",
+                );
+                expect(await empty.isVisible()).toBe(false);
+
+                //when
+                gate.resolve(undefined);
+                await page
+                    .locator(".playlist-feedback")
+                    .getByText("Added: 1. Not added: 1.", { exact: true })
+                    .waitFor();
+                await page
+                    .getByRole("button", { name: /^Play track 1:/ })
+                    .waitFor();
+                await button("History and import report").click();
+                await button("Not added (1)").click();
+
+                //then
+                const dialog = page.getByRole("dialog");
+
+                await dialog
+                    .getByText("Video unavailable on YouTube", { exact: true })
+                    .waitFor();
+                await button("Close history").click();
+                await button("Русский").click();
+                await page
+                    .locator(".playlist-feedback")
+                    .getByText("Добавлено: 1. Не добавлено: 1.", {
+                        exact: true,
+                    })
+                    .waitFor();
+                await openExcluded(page, 1);
+                await dialog
+                    .getByText("Видео недоступно в YouTube", { exact: true })
+                    .waitFor();
+                expect(imports).toBe(1);
+                const after = auth!.playback.sessions.read(
+                    sessionRequest.guildId,
+                )!;
+
+                expect(after.currentItemId).toBe(before.currentItemId);
+                expect(after.upcoming).toHaveLength(1);
+                expect(auth!.playback.controls.starts).toBe(1);
+            } finally {
+                await page.evaluate(() =>
+                    localStorage.removeItem("discord-music:locale:v1"),
+                );
+            }
+        }, 25_000);
         it("should_keep_current_playback_and_show_rejected_reason_while_import_verification_runs", async () => {
             //given
             const gate = deferred<undefined>();
@@ -1681,7 +1868,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .click();
         await page
             .getByText(
-                "Плейлист изменился. Выбор сброшен; проверьте обновлённый список.",
+                "Плейлист изменился. Выбор сброшен. Проверьте обновлённый список.",
                 { exact: true },
             )
             .waitFor();

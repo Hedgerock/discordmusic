@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { importMessages } from "@discordmusic/web/i18n/import-messages";
+import type { ImportFeedback } from "@discordmusic/web/i18n/import-messages";
+import type { Locale } from "@discordmusic/web/i18n/locale";
 import {
     automaticImport,
     canStartPlaylist,
@@ -42,6 +46,18 @@ export interface SelectionContext {
     ) => Promise<boolean>;
 }
 
+function feedbackText(message: ImportFeedback, locale: Locale) {
+    const t = importMessages[locale];
+
+    if (typeof message === "string") {
+        return message && t.feedback[message];
+    }
+
+    return "error" in message
+        ? playbackError(message.error, locale)
+        : t[message.kind](message.count);
+}
+
 export function usePlaylistSelection(
     context: SelectionContext,
     url: string,
@@ -57,6 +73,8 @@ export function usePlaylistSelection(
         onStartResult,
         onAuthRequired,
     } = context;
+
+    const { locale } = useLocale();
 
     const [manualOpen, setManualOpen] = useState(false);
 
@@ -74,7 +92,7 @@ export function usePlaylistSelection(
 
     const [importing, setImporting] = useState(false);
 
-    const [importMessage, setImportMessage] = useState("");
+    const [importMessage, setImportMessage] = useState<ImportFeedback>("");
 
     const activeImport = useRef<AbortController | null>(null);
 
@@ -128,9 +146,7 @@ export function usePlaylistSelection(
             activeImport.current
         ) {
             if (automatic) {
-                setImportMessage(
-                    "Добавление не выполнено. Подтвердите доступ и выберите голосовой канал.",
-                );
+                setImportMessage("access");
             }
 
             return;
@@ -151,8 +167,8 @@ export function usePlaylistSelection(
         if (!selected.length || selected.length > capacity) {
             setImportMessage(
                 plan?.excluded.length
-                    ? `Очередь заполнена. Не добавлено: ${plan.excluded.length}.`
-                    : "Доступных позиций для добавления нет.",
+                    ? { kind: "full", count: plan.excluded.length }
+                    : "empty",
             );
 
             return;
@@ -165,11 +181,7 @@ export function usePlaylistSelection(
         activeImport.current = controller;
         setImporting(true);
         clearMessage();
-        setImportMessage(
-            !adding && starting
-                ? "Проверяем выбранные позиции и запускаем плейлист…"
-                : "Проверяем выбранные позиции и добавляем пакет…",
-        );
+        setImportMessage(!adding && starting ? "start" : "append");
 
         try {
             const receipt =
@@ -212,9 +224,9 @@ export function usePlaylistSelection(
                 setImportMessage(
                     confirmed
                         ? !adding && starting
-                            ? `Запуск принят. Треков: ${receipt.itemIds.length}.`
-                            : `Добавлено в очередь: ${receipt.itemIds.length}.`
-                        : "Пакет принят. Сеанс изменился или состояние ещё не подтверждено; проверьте очередь.",
+                            ? { kind: "started", count: receipt.itemIds.length }
+                            : { kind: "added", count: receipt.itemIds.length }
+                        : "accepted",
                 );
             }
         } catch (cause: unknown) {
@@ -242,8 +254,8 @@ export function usePlaylistSelection(
 
             setImportMessage(
                 uncertain
-                    ? "Ответ команды не получен. Исход проверяется по очереди; повторная отправка не выполняется."
-                    : playbackError((cause as PlaybackApiFailure).code),
+                    ? "uncertain"
+                    : { error: (cause as PlaybackApiFailure).code },
             );
             const recovered = await (
                 !adding && starting
@@ -252,9 +264,7 @@ export function usePlaylistSelection(
             ).catch(() => false);
 
             if (uncertain && recovered && activeImport.current === controller) {
-                setImportMessage(
-                    "Состояние очереди обновлено. Проверьте список: повторная команда не отправлялась.",
-                );
+                setImportMessage("recovered");
             }
         } finally {
             clearTimeout(timer);
@@ -300,9 +310,7 @@ export function usePlaylistSelection(
                 !sameImportContext(origin, latest.current.playback) ||
                 channel !== latest.current.channelId
             ) {
-                setImportMessage(
-                    "Сеанс или канал изменился во время поиска. Проверьте список и добавьте треки вручную.",
-                );
+                setImportMessage("context");
             } else {
                 await append(next, added, true);
             }
@@ -315,7 +323,7 @@ export function usePlaylistSelection(
         result,
         chosen,
         excluded,
-        importMessage,
+        importMessage: feedbackText(importMessage, locale),
         importing,
         manualOpen,
         canAppend,

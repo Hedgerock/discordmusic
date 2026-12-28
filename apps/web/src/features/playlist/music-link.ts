@@ -1,3 +1,5 @@
+import type { Locale } from "@discordmusic/web/i18n/locale";
+import { playlistMessages } from "@discordmusic/web/i18n/playlist-messages";
 import type {
     BrowserPlaylistPreview,
     SourceMode,
@@ -10,7 +12,6 @@ const youtubeHosts = new Set([
     "music.youtube.com",
 ]);
 const videoId = /^[\w-]{11}$/;
-const modeNames = { track: "Трек", playlist: "Плейлист", radio: "Радио" };
 
 interface MusicLink {
     readonly mode: SourceMode;
@@ -79,12 +80,13 @@ export function readMusicLink(input: string, selected: SourceMode): MusicLink {
 export function musicLinkCaption(
     link: MusicLink,
     preview: BrowserPlaylistPreview | null,
+    locale: Locale = "ru",
 ) {
     if (!link.id) {
         return null;
     }
 
-    const label = `YouTube · ${modeNames[link.mode]}`;
+    const label = `YouTube · ${playlistMessages[locale].modes[link.mode]}`;
     const item = preview?.items[0];
 
     if (

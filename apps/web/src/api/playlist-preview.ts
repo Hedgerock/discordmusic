@@ -1,3 +1,6 @@
+import { isUnavailableCode } from "@discordmusic/web/i18n/playlist-errors";
+import type { UnavailableCode } from "@discordmusic/web/i18n/playlist-errors";
+
 export type SourceMode = "track" | "playlist" | "radio";
 
 export class PlaylistPreviewFailure extends Error {
@@ -8,18 +11,6 @@ export class PlaylistPreviewFailure extends Error {
         super("Playlist preview could not be completed.");
     }
 }
-
-export const unavailableReasons = {
-    YOUTUBE_VIDEO_UNAVAILABLE: "Видео недоступно в YouTube",
-    YOUTUBE_AUTH_REQUIRED: "Запись требует авторизации в YouTube",
-    YOUTUBE_CHECK_FAILED:
-        "Не удалось подтвердить доступность. Повторите поиск позднее",
-    UNMAPPED_VIDEO: "Проверенная запись в аудиокаталоге пока не найдена",
-    MAPPED_TITLE_CHANGED: "Название записи изменилось; требуется проверка",
-    MAPPED_DURATION_UNKNOWN: "Не удалось проверить длительность записи",
-    MAPPED_DURATION_CHANGED:
-        "Длительность записи отличается; требуется проверка",
-} as const;
 
 export const playlistPageSize = 50;
 export const playlistPreviewLimit = 150;
@@ -47,7 +38,7 @@ export interface BrowserPlaylistPreview {
         | { readonly status: "pending" }
         | {
               readonly status: "unavailable";
-              readonly code: keyof typeof unavailableReasons;
+              readonly code: UnavailableCode;
           }
     ))[];
 }
@@ -109,7 +100,7 @@ export function parsePlaylistPreview(value: unknown): BrowserPlaylistPreview {
                         !Object.hasOwn(item, "code")
                       : item.status === "unavailable" &&
                         typeof item.code === "string" &&
-                        Object.hasOwn(unavailableReasons, item.code)),
+                        isUnavailableCode(item.code)),
         )
     ) {
         throw new PlaylistPreviewFailure(503, "INVALID_RESPONSE");
@@ -396,51 +387,4 @@ export async function readPlaylistPreview(
     }
 
     return parsed;
-}
-
-export function playlistPreviewError(cause: unknown): string {
-    const code =
-        cause instanceof PlaylistPreviewFailure ? cause.code : "REQUEST_FAILED";
-
-    return (
-        (
-            {
-                SOURCE_PREVIEW_EXPIRED:
-                    "Предпросмотр устарел. Покажите записи заново.",
-                SOURCE_PREVIEW_MISMATCH:
-                    "Источник изменился. Покажите записи заново.",
-                SOURCE_BUSY: "Источник занят. Повторите чуть позже.",
-                INVALID_YOUTUBE_URL:
-                    "Нужна ссылка на конкретное видео YouTube.",
-                UNSUPPORTED_RADIO_URL:
-                    "Нужна ссылка на радиомикс YouTube с параметром list=RD…",
-                SOURCE_PROCESS_FAILED:
-                    "Не удалось получить запись YouTube. Повторите запрос.",
-                SOURCE_VIDEO_UNAVAILABLE:
-                    "Видео недоступно в YouTube. Запись не добавлена.",
-                UNAVAILABLE_VIDEO:
-                    "Запись недоступна текущему источнику и не добавлена.",
-                SOURCE_PREVIEW_PENDING:
-                    "Дождитесь завершения проверки записей.",
-                SOURCE_TIMEOUT: "YouTube не ответил вовремя. Повторите запрос.",
-                INVALID_RADIO_QUEUE: "Не удалось получить очередь радиомикса.",
-                RADIO_SEED_MISMATCH: "Радиомикс изменился. Повторите запрос.",
-                INVALID_PLAYLIST_URL:
-                    "Нужна обычная ссылка на плейлист YouTube. Другие сервисы пока не поддерживаются.",
-                YOUTUBE_RADIO_NOT_SUPPORTED:
-                    "Откройте такую ссылку в режиме «Радио» или «Трек».",
-                PLAYLIST_PREVIEW_UNAVAILABLE:
-                    "Просмотр плейлистов временно недоступен.",
-                PLAYLIST_SOURCE_UNAVAILABLE:
-                    "Не удалось прочитать плейлист YouTube. Проверьте доступность ссылки и повторите запрос.",
-                PLAYLIST_PREVIEW_BUSY:
-                    "Предыдущая проверка ещё выполняется. Повторите запрос позже.",
-                PLAYLIST_RESPONSE_TOO_LARGE:
-                    "Список превысил допустимый размер. Обновите предпросмотр.",
-                RATE_LIMITED:
-                    "Слишком много проверок плейлиста. Повторите через минуту.",
-                FORBIDDEN: "Доступ к серверу не подтверждён. Обновите доступ.",
-            } as Record<string, string>
-        )[code] ?? "Не удалось получить список треков. Повторите запрос."
-    );
 }

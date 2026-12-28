@@ -2,6 +2,9 @@
 
 import { useId } from "react";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { playlistMessages } from "@discordmusic/web/i18n/playlist-messages";
+import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import MusicLinkField from "@discordmusic/web/features/playlist/music-link-field";
 import QueueHistory from "@discordmusic/web/features/queue/queue-history";
 import { usePlaylistPreview } from "@discordmusic/web/features/playlist/hooks/use-playlist-preview";
@@ -11,21 +14,20 @@ import ActionButton from "@discordmusic/web/ui/action-button";
 import BackgroundImportStatus from "@discordmusic/web/features/playlist/background-import-status";
 import { upcomingQueueLimit } from "@discordmusic/web/api/playback";
 
-const radioNotice =
-    "Подборка YouTube без учётной записи может отличаться от вашего микса.";
-
 export default function PlaylistPreviewPanel(
     context: PlaylistContext & {
         readonly canReplay: boolean;
         readonly onReplay: (itemId: string, trackReference: string) => void;
     },
 ) {
+    const { locale } = useLocale();
+
     const model = usePlaylistPreview(context);
 
     return (
         <>
             <div className="section-heading queue-heading">
-                <h3>Очередь</h3>
+                <h3>{queueMessages[locale].title}</h3>
                 <QueueHistory
                     snapshot={context.playback}
                     report={model.report}
@@ -48,7 +50,11 @@ function PlaylistForm({
 }) {
     const { playback, online } = context;
 
+    const { locale } = useLocale();
+
     const inputId = useId();
+
+    const t = playlistMessages[locale];
 
     const {
         selection,
@@ -71,22 +77,19 @@ function PlaylistForm({
     const { importing, manualOpen, result } = selection;
 
     return (
-        <section
-            className="playlist-preview"
-            aria-label="Предпросмотр плейлиста"
-        >
+        <section className="playlist-preview" aria-label={t.preview}>
             <div className="section-heading source-heading">
-                <h3 className="sr-only">Добавление музыки по ссылке</h3>
+                <h3 className="sr-only">{t.heading}</h3>
                 <div
                     className="source-mode-switch"
                     role="group"
-                    aria-label="Источник музыки"
+                    aria-label={t.source}
                 >
                     {(
                         [
-                            ["track", "Трек"],
-                            ["playlist", "Плейлист"],
-                            ["radio", "Радио"],
+                            ["track", t.modes.track],
+                            ["playlist", t.modes.playlist],
+                            ["radio", t.modes.radio],
                         ] as const
                     ).map(([value, label]) => (
                         <button
@@ -108,13 +111,7 @@ function PlaylistForm({
                     void preview();
                 }}
             >
-                <label htmlFor={inputId}>
-                    {mode === "track"
-                        ? "Ссылка на трек YouTube"
-                        : mode === "radio"
-                          ? "Ссылка на радиомикс YouTube"
-                          : "Ссылка на плейлист YouTube"}
-                </label>
+                <label htmlFor={inputId}>{t.links[mode]}</label>
                 <div className="playlist-input-row">
                     <MusicLinkField
                         inputId={inputId}
@@ -125,7 +122,7 @@ function PlaylistForm({
                         onChange={changeUrl}
                     />
                     <ActionButton
-                        label="Показать треки"
+                        label={t.search}
                         kind="search"
                         type="submit"
                         disabled={busy || !url.trim()}
@@ -136,21 +133,18 @@ function PlaylistForm({
                 <label className="playlist-auto-add">
                     <input
                         type="checkbox"
-                        aria-label="Добавлять сразу"
+                        aria-label={t.auto}
+                        aria-describedby={`${inputId}-hint`}
                         checked={autoAdd}
                         disabled={loading || importing}
                         onChange={(event) => setAutoAdd(event.target.checked)}
                     />
-                    Добавлять сразу
-                    <span className="sr-only">
-                        : после поиска добавляются доступные треки, которые
-                        помещаются в очередь
+                    {t.auto}
+                    <span className="sr-only" id={`${inputId}-hint`}>
+                        {t.autoHint}
                     </span>
                 </label>
-                <span
-                    className="playlist-queue-count"
-                    aria-label="Треков в очереди"
-                >
+                <span className="playlist-queue-count" aria-label={t.queued}>
                     {playback?.upcoming.length ?? 0}/{upcomingQueueLimit}
                 </span>
             </div>
@@ -163,9 +157,9 @@ function PlaylistForm({
             >
                 {loading ? (
                     <>
-                        <p>{progress ?? "Получаем список треков…"}</p>
+                        <p>{progress ?? t.loading}</p>
                         <ActionButton
-                            label="Отменить проверку"
+                            label={t.cancel}
                             kind="cancel"
                             onClick={cancelSearch}
                         />
@@ -183,7 +177,7 @@ function PlaylistForm({
                 ) : notice ? (
                     <p>{notice}</p>
                 ) : mode === "radio" && !result ? (
-                    <p>{radioNotice}</p>
+                    <p>{t.radioNotice}</p>
                 ) : null}
             </div>
             {manualOpen && result && (
@@ -194,7 +188,6 @@ function PlaylistForm({
                     online={online}
                     loading={loading}
                     onExtend={() => void preview(true)}
-                    radioNotice={radioNotice}
                 />
             )}
         </section>

@@ -1,0 +1,83 @@
+import type { Locale } from "@discordmusic/web/i18n/locale";
+
+const ru = {
+    region: "Очередь и история",
+    title: "Очередь",
+    upcoming: "Следующие треки",
+    empty: "Следующих треков пока нет.",
+    details: "Подробнее",
+    play: (n: number, title: string) => `Включить трек ${n}: ${title}`,
+    move: (n: number, title: string) => `Переместить трек ${n}: ${title}`,
+    remove: (n: number, title: string) => `Удалить трек ${n}: ${title}`,
+    moving: "Перемещение трека",
+    position: (n: number, total: number) =>
+        `Предварительная позиция ${n} из ${total}. Стрелки — выбор, Enter — подтвердить, Escape — отменить.`,
+    confirm: "Подтвердить перемещение",
+    cancel: "Отменить перемещение",
+    notices: {
+        changed: "Очередь изменилась или связь потеряна. Перемещение отменено.",
+        cancelled: "Перемещение отменено.",
+        waiting: "Ожидаем подтверждённый порядок…",
+        updated: "Порядок обновлён.",
+        unconfirmed: "Порядок не подтверждён. Проверьте состояние очереди.",
+    },
+    report: "История и отчёт добавления",
+    badge: (count: number) => `Не добавлено: ${count}`,
+    history: "История",
+    close: "Закрыть историю",
+    tabs: "Раздел истории",
+    played: "Ранее",
+    excluded: "Не добавлено",
+    noHistory: "Предыдущих треков пока нет.",
+    noExclusions: "Исключённых треков нет.",
+    noImports: "Добавлений пока нет.",
+    previous: "Предыдущие треки",
+    notAdded: "Не добавленные треки",
+    completed: "Завершён",
+    unavailable: "Недоступен",
+    skipped: "Пропущен",
+    replay: (title: string) => `Сыграть снова: ${title}`,
+};
+
+const en: typeof ru = {
+    region: "Queue and history",
+    title: "Queue",
+    upcoming: "Up next",
+    empty: "No tracks in the queue yet.",
+    details: "Details",
+    play: (n, title) => `Play track ${n}: ${title}`,
+    move: (n, title) => `Move track ${n}: ${title}`,
+    remove: (n, title) => `Remove track ${n}: ${title}`,
+    moving: "Move track",
+    position: (n, total) =>
+        `Preview position ${n} of ${total}. Use the arrow keys to move, Enter to confirm or Escape to cancel.`,
+    confirm: "Confirm move",
+    cancel: "Cancel move",
+    notices: {
+        changed:
+            "The queue changed or the connection was lost. Move cancelled.",
+        cancelled: "Move cancelled.",
+        waiting: "Waiting for the new order…",
+        updated: "Queue order updated.",
+        unconfirmed: "The new order was not confirmed. Check the queue.",
+    },
+    report: "History and import report",
+    badge: (count) => `Not added: ${count}`,
+    history: "History",
+    close: "Close history",
+    tabs: "History section",
+    played: "Previous",
+    excluded: "Not added",
+    noHistory: "No previous tracks yet.",
+    noExclusions: "No tracks were excluded.",
+    noImports: "No imports yet.",
+    previous: "Previous tracks",
+    notAdded: "Tracks not added",
+    completed: "Played",
+    unavailable: "Unavailable",
+    skipped: "Skipped",
+    replay: (title) => `Play again: ${title}`,
+};
+
+export const queueMessages = { ru, en } satisfies Record<Locale, typeof ru>;
+export type MoveNotice = keyof typeof ru.notices | "";

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import ActionButton from "@discordmusic/web/ui/action-button";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
@@ -55,6 +57,9 @@ export default function QueueHistory({
         }
     }, [open]);
 
+    const { locale } = useLocale();
+
+    const t = queueMessages[locale];
     const visibleHistory = recentTracks(snapshot);
     const empty =
         tab === "played" ? !visibleHistory.length : !report?.excluded.length;
@@ -63,7 +68,7 @@ export default function QueueHistory({
         <>
             <span className="history-button">
                 <ActionButton
-                    label="История и отчёт добавления"
+                    label={t.report}
                     kind="history"
                     aria-expanded={open}
                     onClick={() => setOpen(true)}
@@ -71,7 +76,7 @@ export default function QueueHistory({
                 {Boolean(report?.excluded.length) && (
                     <span
                         className="history-count"
-                        aria-label={`Не добавлено: ${report!.excluded.length}`}
+                        aria-label={t.badge(report!.excluded.length)}
                     >
                         {report!.excluded.length}
                     </span>
@@ -80,36 +85,32 @@ export default function QueueHistory({
             <dialog
                 ref={dialog}
                 className="queue-history-dialog"
-                aria-label="История и отчёт добавления"
+                aria-label={t.report}
                 onClose={() => setOpen(false)}
                 onCancel={() => setOpen(false)}
             >
                 <div className="section-heading">
-                    <h3>История</h3>
+                    <h3>{t.history}</h3>
                     <ActionButton
-                        label="Закрыть историю"
+                        label={t.close}
                         kind="clear"
                         onClick={() => setOpen(false)}
                     />
                 </div>
-                <div
-                    className="history-tabs"
-                    role="group"
-                    aria-label="Раздел истории"
-                >
+                <div className="history-tabs" role="group" aria-label={t.tabs}>
                     <button
                         type="button"
                         aria-pressed={tab === "played"}
                         onClick={() => setTab("played")}
                     >
-                        Ранее ({visibleHistory.length}/20)
+                        {t.played} ({visibleHistory.length}/20)
                     </button>
                     <button
                         type="button"
                         aria-pressed={tab === "excluded"}
                         onClick={() => setTab("excluded")}
                     >
-                        Не добавлено ({report?.excluded.length ?? 0})
+                        {t.excluded} ({report?.excluded.length ?? 0})
                     </button>
                 </div>
                 <div className="history-content" key={tab}>
@@ -129,20 +130,20 @@ export default function QueueHistory({
                                 />
                             )}
                             {tab === "played" ? (
-                                <p>Предыдущих треков пока нет.</p>
+                                <p>{t.noHistory}</p>
                             ) : report ? (
                                 <>
-                                    <p>Исключённых треков нет.</p>
+                                    <p>{t.noExclusions}</p>
                                     <p>{report.summary}</p>
                                 </>
                             ) : (
-                                <p>Добавлений пока нет.</p>
+                                <p>{t.noImports}</p>
                             )}
                         </div>
                     ) : tab === "played" ? (
                         <ol
                             className="queue-list history-list"
-                            aria-label="Предыдущие треки"
+                            aria-label={t.previous}
                         >
                             {visibleHistory.map((item) => {
                                 const track = snapshot!.tracks.find(
@@ -173,15 +174,17 @@ export default function QueueHistory({
                                         <div className="history-row-actions">
                                             <span className="queue-outcome">
                                                 {item.outcome === "completed"
-                                                    ? "Завершён"
+                                                    ? t.completed
                                                     : item.outcome ===
                                                         "unavailable"
-                                                      ? "Недоступен"
-                                                      : "Пропущен"}
+                                                      ? t.unavailable
+                                                      : t.skipped}
                                             </span>
                                             {item.outcome === "completed" && (
                                                 <ActionButton
-                                                    label={`Сыграть снова: ${track.title}`}
+                                                    label={t.replay(
+                                                        track.title,
+                                                    )}
                                                     kind="play"
                                                     disabled={!canReplay}
                                                     onClick={() => {
@@ -200,11 +203,8 @@ export default function QueueHistory({
                         </ol>
                     ) : (
                         <div className="import-history">
-                            <p>{report?.summary ?? "Добавлений пока нет."}</p>
-                            <ol
-                                className="queue-list"
-                                aria-label="Не добавленные треки"
-                            >
+                            <p>{report?.summary ?? t.noImports}</p>
+                            <ol className="queue-list" aria-label={t.notAdded}>
                                 {report?.excluded.map((item) => (
                                     <li key={item.position}>
                                         <strong>

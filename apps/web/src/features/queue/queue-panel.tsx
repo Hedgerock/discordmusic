@@ -1,5 +1,7 @@
 "use client";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import { useQueueReorder } from "@discordmusic/web/features/queue/hooks/use-queue-reorder";
 import type { QueueOptions } from "@discordmusic/web/features/queue/hooks/use-queue-reorder";
 import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
@@ -36,6 +38,9 @@ function QueueRow({
     readonly grip: ReturnType<typeof useQueueReorder>["grip"];
     readonly onCommand: QueueOptions["onCommand"];
 }) {
+    const { locale } = useLocale();
+
+    const t = queueMessages[locale];
     const { pointerStart, begin, handleKey } = grip;
     const activate = () => {
         void onCommand({ action: "activate", itemId: item.itemId });
@@ -51,7 +56,7 @@ function QueueRow({
         >
             <div className="queue-row-leading">
                 <TooltipButton
-                    label={`Включить трек ${index + 1}: ${track.title}`}
+                    label={t.play(index + 1, track.title)}
                     className="queue-button queue-play"
 
                     disabled={!canPlay}
@@ -78,7 +83,7 @@ function QueueRow({
                 </p>
                 <QueueContributor contributor={item.addedBy} />
                 <details>
-                    <summary>Подробнее</summary>
+                    <summary>{t.details}</summary>
                     <p>{track.attribution}</p>
                 </details>
             </div>
@@ -87,7 +92,7 @@ function QueueRow({
             </span>
             <div className="queue-row-actions">
                 <TooltipButton
-                    label={`Переместить трек ${index + 1}: ${track.title}`}
+                    label={t.move(index + 1, track.title)}
                     className="queue-button queue-grip"
                     data-move-id={item.itemId}
 
@@ -113,7 +118,7 @@ function QueueRow({
                     </svg>
                 </TooltipButton>
                 <TooltipButton
-                    label={`Удалить трек ${index + 1}: ${track.title}`}
+                    label={t.remove(index + 1, track.title)}
                     className="queue-button"
                     disabled={locked}
                     onClick={() => {
@@ -130,6 +135,9 @@ function QueueRow({
     );
 }
 export default function QueuePanel(options: QueueOptions) {
+    const { locale } = useLocale();
+
+    const t = queueMessages[locale];
     const { snapshot, disabled, online, onCommand } = options;
 
     const { motion, heading, notice, draft, positions, commit, cancel, grip } =
@@ -148,7 +156,7 @@ export default function QueuePanel(options: QueueOptions) {
     return (
         <div className="queue-panel" ref={motion}>
             <h4 className="sr-only" ref={heading} tabIndex={-1}>
-                Следующие треки
+                {t.upcoming}
             </h4>
             <div className="queue-scroll">
                 {!snapshot.upcoming.length ? (
@@ -164,10 +172,10 @@ export default function QueuePanel(options: QueueOptions) {
                                 }
                             />
                         )}
-                        <p>Следующих треков пока нет.</p>
+                        <p>{t.empty}</p>
                     </div>
                 ) : (
-                    <ol className="queue-list" aria-label="Следующие треки">
+                    <ol className="queue-list" aria-label={t.upcoming}>
                         {snapshot.upcoming.map((item, index) => (
                             <QueueRow
                                 key={item.itemId}
@@ -189,11 +197,9 @@ export default function QueuePanel(options: QueueOptions) {
                 )}
             </div>
             {draft?.keyboard && (
-                <div className="queue-move" aria-label="Перемещение трека">
+                <div className="queue-move" aria-label={t.moving}>
                     <p aria-live="polite">
-                        Предварительная позиция {draft.index + 1} из{" "}
-                        {snapshot.upcoming.length}. Стрелки — выбор, Enter —
-                        подтвердить, Escape — отменить.
+                        {t.position(draft.index + 1, snapshot.upcoming.length)}
                     </p>
                     <button
                         type="button"
@@ -201,10 +207,10 @@ export default function QueuePanel(options: QueueOptions) {
                             void commit();
                         }}
                     >
-                        Подтвердить перемещение
+                        {t.confirm}
                     </button>
                     <button type="button" onClick={cancel}>
-                        Отменить перемещение
+                        {t.cancel}
                     </button>
                 </div>
             )}
@@ -213,7 +219,7 @@ export default function QueuePanel(options: QueueOptions) {
                 role="status"
                 aria-live="polite"
             >
-                {notice}
+                {notice && t.notices[notice]}
             </div>
         </div>
     );

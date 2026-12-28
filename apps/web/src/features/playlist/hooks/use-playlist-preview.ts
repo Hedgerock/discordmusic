@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { importMessages } from "@discordmusic/web/i18n/import-messages";
+import { playlistPreviewError } from "@discordmusic/web/i18n/playlist-errors";
 import {
     musicLinkCaption,
     readMusicLink,
@@ -15,7 +18,6 @@ import {
 import type { SelectionContext } from "@discordmusic/web/features/playlist/hooks/use-playlist-selection";
 import {
     playlistPageSize,
-    playlistPreviewError,
     PlaylistPreviewFailure,
     playlistPreviewLimit,
     readPlaylistPreview,
@@ -29,6 +31,8 @@ export interface PlaylistContext extends SelectionContext {
 export function usePlaylistPreview(context: PlaylistContext) {
     const { guildId, csrfToken, onAuthRequired, playback, channelId, online } =
         context;
+
+    const { locale } = useLocale();
 
     const serverImport = usePlaylistImport(guildId, csrfToken, onAuthRequired);
 
@@ -44,11 +48,16 @@ export function usePlaylistPreview(context: PlaylistContext) {
 
     const autoAdd = mode === "radio" ? radioAutoAdd : regularAutoAdd;
 
-    const [message, setMessage] = useState("");
+    const [message, setMessage] = useState<
+        "" | "changed" | "cancelled" | { error: string }
+    >("");
 
     const [loading, setLoading] = useState(false);
 
-    const [progress, setProgress] = useState<string | null>(null);
+    const [progress, setProgress] = useState<{
+        checked: number;
+        total: number;
+    } | null>(null);
 
     const active = useRef<AbortController | null>(null);
 
@@ -75,11 +84,12 @@ export function usePlaylistPreview(context: PlaylistContext) {
         [],
     );
 
+    const t = importMessages[locale];
     const operation = serverImport.operation;
     const report = result
-        ? previewHistory(result, excluded, importMessage)
+        ? previewHistory(result, excluded, importMessage, locale)
         : operation
-          ? importHistory(operation)
+          ? importHistory(operation, locale)
           : null;
 
     const cancel = () => {
@@ -202,9 +212,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
                         active.current === controller &&
                         !controller.signal.aborted
                     ) {
-                        setProgress(
-                            `Проверяем доступность: ${checked} из ${total}…`,
-                        );
+                        setProgress({ checked, total });
                     }
                 },
             );
@@ -224,9 +232,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
                         channelId,
                     ))
                 ) {
-                    setMessage(
-                        "Плейлист изменился. Выбор сброшен; проверьте обновлённый список.",
-                    );
+                    setMessage("changed");
                 }
             }
         } catch (cause: unknown) {
@@ -240,7 +246,12 @@ export function usePlaylistPreview(context: PlaylistContext) {
             ) {
                 onAuthRequired();
             } else {
-                setMessage(playlistPreviewError(cause));
+                setMessage({
+                    error:
+                        cause instanceof PlaylistPreviewFailure
+                            ? cause.code
+                            : "REQUEST_FAILED",
+                });
             }
         } finally {
             if (active.current === controller) {
@@ -253,24 +264,34 @@ export function usePlaylistPreview(context: PlaylistContext) {
     const busy = loading || importing || serverBusy;
     const selectionNotice =
         chosen.length > remaining
-            ? "Выбранный пакет не помещается. Уменьшите выбор; частичное добавление не выполняется."
+            ? t.tooMany
             : !canAppend && !canStart && result
-              ? "Дождитесь подтверждённого завершения текущего сеанса и выберите голосовой канал."
+              ? t.wait
               : "";
-    const notice = message || importMessage || selectionNotice;
+    const notice = message
+        ? typeof message === "string"
+            ? t[message]
+            : playlistPreviewError(message.error, locale)
+        : importMessage || selectionNotice;
     const showServerStatus =
         serverBusy ||
         (!result && !notice && (serverImport.operation || serverImport.error));
 
     return {
         report,
-        caption: musicLinkCaption(link, result ?? serverImport.linkPreview),
+        caption: musicLinkCaption(
+            link,
+            result ?? serverImport.linkPreview,
+            locale,
+        ),
         selection,
         mode,
         url,
         autoAdd,
         loading,
-        progress,
+        progress: progress
+            ? t.checking(progress.checked, progress.total)
+            : null,
         busy,
         notice,
         serverImport,
@@ -281,7 +302,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
         preview,
         cancelSearch: () => {
             cancel();
-            setMessage("Проверка отменена.");
+            setMessage("cancelled");
         },
     };
 }

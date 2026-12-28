@@ -3,6 +3,7 @@
 import type { KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
+import type { MoveNotice } from "@discordmusic/web/i18n/queue-messages";
 import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
 import { useQueueMotion } from "@discordmusic/web/features/queue/hooks/use-queue-motion";
 import { usePointerQueue } from "@discordmusic/web/features/queue/hooks/use-pointer-queue";
@@ -38,7 +39,7 @@ export function useQueueReorder({
 
     const motion = useRef<HTMLDivElement | null>(null);
 
-    const [notice, setNotice] = useState("");
+    const [notice, setNotice] = useState<MoveNotice>("");
 
     const pendingFocus = useRef<string | null>(null);
 
@@ -84,9 +85,7 @@ export function useQueueReorder({
         ) {
             pendingFocus.current = draft.itemId;
             updateDraft(null);
-            setNotice(
-                "Очередь изменилась или связь потеряна. Перемещение отменено.",
-            );
+            setNotice("changed");
         }
     }, [draft, online, snapshot.queueVersion, snapshot.sessionId]);
 
@@ -112,7 +111,7 @@ export function useQueueReorder({
         const id = draftRef.current?.itemId;
 
         updateDraft(null);
-        setNotice("Перемещение отменено.");
+        setNotice("cancelled");
 
         if (id) {
             pendingFocus.current = id;
@@ -151,7 +150,7 @@ export function useQueueReorder({
             return;
         }
 
-        setNotice("Ожидаем подтверждённый порядок…");
+        setNotice("waiting");
         const accepted = await onCommand({
             action: "move",
             itemId: id,
@@ -159,11 +158,7 @@ export function useQueueReorder({
             expectedQueueVersion: current.version,
         });
 
-        setNotice(
-            accepted
-                ? "Порядок обновлён."
-                : "Порядок не подтверждён. Проверьте состояние очереди.",
-        );
+        setNotice(accepted ? "updated" : "unconfirmed");
         pendingFocus.current = id;
         restoreFocus();
     };

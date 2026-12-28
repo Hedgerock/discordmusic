@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { playlistMessages } from "@discordmusic/web/i18n/playlist-messages.js";
+import { queueMessages } from "@discordmusic/web/i18n/queue-messages.js";
+import { importMessages } from "@discordmusic/web/i18n/import-messages.js";
+import {
+    importExclusionReason,
+    isUnavailableCode,
+    playlistImportError,
+    playlistPreviewError,
+} from "@discordmusic/web/i18n/playlist-errors.js";
 import { roomError } from "@discordmusic/web/i18n/room-messages.js";
 import {
     playbackError,
@@ -54,6 +63,83 @@ describe("localized room and playback feedback", () => {
         );
         expect(playbackError("SOURCE_UNAVAILABLE", "ru")).toBe(
             "Источник трека временно недоступен.",
+        );
+    });
+});
+
+describe("localized queue and import feedback", () => {
+    it.each([
+        [0, "Выбрано 0 треков", "0 tracks selected"],
+        [1, "Выбран 1 трек", "1 track selected"],
+        [2, "Выбрано 2 трека", "2 tracks selected"],
+        [5, "Выбрано 5 треков", "5 tracks selected"],
+        [11, "Выбрано 11 треков", "11 tracks selected"],
+        [21, "Выбран 21 трек", "21 tracks selected"],
+        [112, "Выбрано 112 треков", "112 tracks selected"],
+    ] as const)(
+        "should_format_the_selected_track_count_%i",
+        (count, ru, en) => {
+            //when & then
+            expect(playlistMessages.ru.selected(count, 0)).toBe(
+                `${ru}. Свободных мест: 0.`,
+            );
+            expect(playlistMessages.en.selected(count, 1)).toBe(
+                `${en}. 1 slot left.`,
+            );
+        },
+    );
+
+    it.each(["UNKNOWN", "constructor", "__proto__", "toString"])(
+        "should_hide_unrecognized_playlist_codes_%s",
+        (code) => {
+            //when & then
+            expect(isUnavailableCode(code)).toBe(false);
+
+            for (const locale of ["ru", "en"] as const) {
+                for (const message of [
+                    playlistImportError,
+                    playlistPreviewError,
+                    importExclusionReason,
+                ]) {
+                    expect(message(code, locale)).toBe(
+                        message("FALLBACK", locale),
+                    );
+                    expect(message(code, locale)).not.toContain(code);
+                    expect(message(code, "ru")).not.toBe(message(code, "en"));
+                }
+            }
+        },
+    );
+
+    it("should_localize_queue_actions_and_preserve_track_titles", () => {
+        //given
+        const title = "Вечер / Evening";
+
+        //when & then
+        expect(queueMessages.en.move(3, title)).toBe(
+            "Move track 3: Вечер / Evening",
+        );
+        expect(queueMessages.ru.replay(title)).toBe(
+            "Сыграть снова: Вечер / Evening",
+        );
+        expect(queueMessages.en.position(1, 2)).toContain("1 of 2");
+        expect(importMessages.ru.complete(0, 1)).toBe(
+            "Добавлено: 0. Не добавлено: 1.",
+        );
+        expect(importMessages.en.progress(3, 10, 2)).toBe(
+            "Checked: 3/10. Added: 2.",
+        );
+        expect(importExclusionReason("QUEUE_FULL", "en")).toContain(
+            "queue is full",
+        );
+        expect(importExclusionReason("YOUTUBE_AUTH_REQUIRED", "ru")).toContain(
+            "авторизации",
+        );
+        expect(playlistPreviewError("INVALID_RADIO_QUEUE", "en")).toContain(
+            "YouTube Mix",
+        );
+        expect(playlistImportError("IMPORT_CANCELLED", "en")).toContain(
+            "Import stopped",
         );
     });
 });

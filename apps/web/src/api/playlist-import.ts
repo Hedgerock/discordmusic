@@ -1,8 +1,8 @@
+import { isUnavailableCode } from "@discordmusic/web/i18n/playlist-errors";
 import {
     boundedPreviewJson,
     parsePlaylistPreview,
     PlaylistPreviewFailure,
-    unavailableReasons,
 } from "@discordmusic/web/api/playlist-preview";
 import type {
     BrowserPlaylistPreview,
@@ -91,8 +91,7 @@ export function parsePlaylistImport(value: unknown): BrowserPlaylistImport {
                 entry.title.length > 0 &&
                 entry.title.length <= 512 &&
                 typeof entry.code === "string" &&
-                (entry.code === "QUEUE_FULL" ||
-                    Object.hasOwn(unavailableReasons, entry.code)),
+                (entry.code === "QUEUE_FULL" || isUnavailableCode(entry.code)),
         ) ||
         new Set(
             value.excluded.map((entry: { position: number }) => entry.position),
@@ -247,32 +246,4 @@ export async function cancelPlaylistImport(
     }
 
     return result;
-}
-export function playlistImportError(cause: unknown): string {
-    const code =
-        cause instanceof PlaylistPreviewFailure
-            ? cause.code
-            : "IMPORT_UNCERTAIN";
-
-    return (
-        (
-            {
-                IMPORT_BUSY:
-                    "Предыдущее добавление ещё выполняется. Дождитесь завершения или остановите его.",
-                IMPORT_CAPACITY:
-                    "Сервис занят добавлением плейлистов. Повторите позже.",
-                IMPORT_CONTEXT_CHANGED:
-                    "Целевой сеанс изменился. Дальнейшее добавление остановлено.",
-                IMPORT_TIMEOUT:
-                    "Время добавления истекло. Уже добавленные треки сохранены.",
-                IMPORT_CANCELLED:
-                    "Добавление остановлено. Уже добавленные треки сохранены.",
-                IMPORT_UNCERTAIN:
-                    "Ответ не подтверждён. Проверяется состояние операции; повторная команда не отправляется.",
-                NO_PLAYABLE_TRACKS:
-                    "В источнике не найдено доступных для воспроизведения записей.",
-            } as Record<string, string>
-        )[code] ??
-        "Не удалось завершить добавление. Уже добавленные записи сохранены."
-    );
 }

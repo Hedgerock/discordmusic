@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { useLocale } from "@discordmusic/web/i18n/locale-provider";
+import { importMessages } from "@discordmusic/web/i18n/import-messages";
+import { playlistImportError } from "@discordmusic/web/i18n/playlist-errors";
 import {
     cancelPlaylistImport,
     importRunning,
-    playlistImportError,
     readPlaylistImport,
     startPlaylistImport,
 } from "@discordmusic/web/api/playlist-import";
@@ -14,11 +16,34 @@ import { PlaylistPreviewFailure } from "@discordmusic/web/api/playlist-preview";
 import type { SourceMode } from "@discordmusic/web/api/playlist-preview";
 import type { BrowserPlayback } from "@discordmusic/web/api/playback";
 
+function importFailureCode(cause: unknown) {
+    return cause instanceof PlaylistPreviewFailure
+        ? cause.code
+        : "IMPORT_UNCERTAIN";
+}
+
+function progressChanged(
+    previous: BrowserPlaylistImport | null,
+    next: BrowserPlaylistImport | null,
+) {
+    return (
+        previous?.id !== next?.id ||
+        previous?.updatedAt !== next?.updatedAt ||
+        previous?.state !== next?.state ||
+        previous?.checked !== next?.checked ||
+        previous?.total !== next?.total ||
+        previous?.addedPositions.length !== next?.addedPositions.length ||
+        previous?.excluded.length !== next?.excluded.length
+    );
+}
+
 export function usePlaylistImport(
     guildId: string,
     csrfToken: string,
     onAuthRequired: () => void,
 ) {
+    const { locale } = useLocale();
+
     const [operation, setOperation] = useState<BrowserPlaylistImport | null>(
         null,
     );
@@ -29,7 +54,7 @@ export function usePlaylistImport(
 
     const [error, setError] = useState("");
 
-    const [connectionError, setConnectionError] = useState("");
+    const [connectionError, setConnectionError] = useState(false);
 
     const [mutating, setMutating] = useState(false);
 
@@ -59,20 +84,12 @@ export function usePlaylistImport(
         const previous = current.current;
         const next = result.operation;
 
-        if (
-            previous?.id !== next?.id ||
-            previous?.updatedAt !== next?.updatedAt ||
-            previous?.state !== next?.state ||
-            previous?.checked !== next?.checked ||
-            previous?.total !== next?.total ||
-            previous?.addedPositions.length !== next?.addedPositions.length ||
-            previous?.excluded.length !== next?.excluded.length
-        ) {
+        if (progressChanged(previous, next)) {
             current.current = next;
             setOperation(next);
         }
 
-        setConnectionError("");
+        setConnectionError(false);
 
         if (
             clearError ||
@@ -120,9 +137,7 @@ export function usePlaylistImport(
                     ) {
                         auth.current();
                     } else {
-                        setConnectionError(
-                            "Не удалось обновить состояние добавления. Проверка будет повторена.",
-                        );
+                        setConnectionError(true);
                     }
                 }
             } finally {
@@ -159,7 +174,7 @@ export function usePlaylistImport(
         }
 
         if (mutation.current || importRunning(current.current)) {
-            setError("Добавление уже выполняется.");
+            setError("IMPORT_BUSY");
 
             return "failed";
         }
@@ -246,7 +261,7 @@ export function usePlaylistImport(
                     uncertainRequest.current = requestId;
                 }
 
-                setError(playlistImportError(cause));
+                setError(importFailureCode(cause));
             }
 
             return "failed";
@@ -289,7 +304,7 @@ export function usePlaylistImport(
             }
         } catch (cause: unknown) {
             if (mounted.current) {
-                setError(playlistImportError(cause));
+                setError(importFailureCode(cause));
             }
         } finally {
             mutation.current = null;
@@ -307,7 +322,11 @@ export function usePlaylistImport(
             operation?.requestId === linkRequestId ? operation.preview : null,
         clearLinkPreview: () => setLinkRequestId(null),
         available,
-        error: error || connectionError,
+        error: error
+            ? playlistImportError(error, locale)
+            : connectionError
+              ? importMessages[locale].connection
+              : "",
         mutating,
         running: importRunning(operation),
         start,
