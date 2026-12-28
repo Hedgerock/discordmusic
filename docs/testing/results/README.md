@@ -32,3 +32,7 @@
 - [Общая очередь: участники и добавление по ссылке][shared-room]
 
 [shared-room]: 2026-12-13-shared-room-implementation.md
+
+- [Читаемость панели и движение в очереди и тоннеле][audit]
+
+[audit]: 2026-12-28-web-readability-audit.md
