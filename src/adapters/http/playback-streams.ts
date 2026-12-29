@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+import { trackCounts } from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type {
     CloseReason,
@@ -8,6 +9,7 @@ import type {
 import type {
     PlaybackPosition,
     PlaybackSession,
+    SessionTrack,
 } from "@discordmusic/core/model/playback-session.js";
 import type { WebSession } from "@discordmusic/adapters/auth/web-sessions.js";
 import {
@@ -44,6 +46,33 @@ export class PlaybackPayloadFailure extends Error {
     readonly status = 503;
 }
 export const playbackSnapshotLimitBytes = 512 * 1024;
+function publicTrack(track: SessionTrack, current: boolean): SessionTrack {
+    const {
+        trackReference,
+        title,
+        artist,
+        durationSeconds,
+        attribution,
+        sourceChannelId,
+    } = track;
+
+    return {
+        trackReference,
+        title,
+        artist,
+        durationSeconds,
+        attribution,
+        ...(current && trackReference.startsWith("youtube:")
+            ? trackCounts(track.viewCount, track.likeCount)
+            : {}),
+        ...(trackReference.startsWith("youtube:") &&
+        typeof sourceChannelId === "string" &&
+        /^UC[\w-]{22}$/.test(sourceChannelId)
+            ? { sourceChannelId }
+            : {}),
+    };
+}
+
 export function publicSnapshot(
     snapshot: PlaybackSession,
 ): PlaybackSession & { serverTimeMs?: number } {
@@ -100,33 +129,16 @@ export function publicSnapshot(
                     : {}),
             }),
         ),
-        tracks: snapshot.tracks.map(
-            ({
-                trackReference,
-                title,
-                artist,
-                durationSeconds,
-                attribution,
-            }) => ({
-                trackReference,
-                title,
-                artist,
-                durationSeconds,
-                attribution,
-            }),
+        tracks: snapshot.tracks.map((track) =>
+            publicTrack(
+                track,
+                track.trackReference === snapshot.track?.trackReference,
+            ),
         ),
         state: snapshot.state,
         sessionId: snapshot.sessionId,
         voiceChannelId: snapshot.voiceChannelId,
-        track: snapshot.track
-            ? {
-                  trackReference: snapshot.track.trackReference,
-                  title: snapshot.track.title,
-                  artist: snapshot.track.artist,
-                  durationSeconds: snapshot.track.durationSeconds,
-                  attribution: snapshot.track.attribution,
-              }
-            : null,
+        track: snapshot.track ? publicTrack(snapshot.track, true) : null,
         error: snapshot.error
             ? { code: snapshot.error.code, message: snapshot.error.message }
             : null,

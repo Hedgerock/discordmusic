@@ -50,7 +50,7 @@ function fitChannels(tree: HTMLElement, channels: HTMLElement) {
     );
 }
 
-function revealRow(tree: HTMLElement, row: Element) {
+function revealRow(tree: HTMLElement, row: Element, immediate: boolean) {
     const area = tree.getBoundingClientRect();
     const item = row.getBoundingClientRect();
     const delta =
@@ -61,15 +61,20 @@ function revealRow(tree: HTMLElement, row: Element) {
     if (delta) {
         tree.scrollBy({
             top: delta,
-            behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
-                .matches
-                ? "instant"
-                : "smooth",
+            behavior:
+                immediate ||
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                    ? "instant"
+                    : "smooth",
         });
     }
 }
 
-function revealSelection(panel: HTMLElement, channels: HTMLElement | null) {
+function revealSelection(
+    panel: HTMLElement,
+    channels: HTMLElement | null,
+    immediate = false,
+) {
     const server = panel.querySelector('[data-guild-id][aria-current="true"]');
 
     if (!server) {
@@ -82,10 +87,11 @@ function revealSelection(panel: HTMLElement, channels: HTMLElement | null) {
     revealRow(
         panel,
         branch.offsetHeight <= panel.clientHeight ? branch : server,
+        immediate,
     );
 
     if (channels && row) {
-        revealRow(channels, row);
+        revealRow(channels, row, immediate);
     }
 }
 
@@ -160,7 +166,8 @@ export function useRoomTree({
         };
 
         // The initial playback snapshot can keep the whole sidebar hidden.
-        let restored = false;
+        let width = 0;
+        let height = 0;
         let frame = 0;
 
         const layout = () => {
@@ -172,10 +179,28 @@ export function useRoomTree({
                 fitChannels(panel, channels);
             }
 
-            if (!restored) {
+            if (!height) {
                 restore();
-                restored = true;
+            } else if (
+                width !== panel.clientWidth ||
+                height !== panel.clientHeight
+            ) {
+                // Zoom can invalidate both scroll offsets.
+                // Let a different focused node keep its place during keyboard browsing.
+                const focused = document.activeElement;
+
+                if (
+                    !panel.contains(focused) ||
+                    focused?.matches(
+                        '[aria-current="true"], [aria-pressed="true"]',
+                    )
+                ) {
+                    revealSelection(panel, channels, true);
+                }
             }
+
+            width = panel.clientWidth;
+            height = panel.clientHeight;
         };
 
         layout();

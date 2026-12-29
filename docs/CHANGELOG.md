@@ -97,6 +97,29 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- YouTube queue cards link directly to the video below the drag handle. On
+  narrow cards the handle separates the link from Remove. Audius credits still
+  expand in place.
+
+- The link button now shows whether it will preview, play or queue music. Its
+  icon and tooltip follow the source and the automatic import setting. Pasting a
+  YouTube Mix into Playlist shows the Radio preference before submission.
+
+- An idle room shows the mascot and an Add music button that focuses the YouTube
+  link field. No pilot recording is requested or selected on entry. Track titles
+  have extra room below the baseline for descending letters.
+
+- The server tree keeps room for the selected channel at high zoom. YouTube
+  video and channel links open separately from playback. Queue title tooltips
+  explain that selecting a title starts the track in Discord.
+- A compact YouTube icon opens the video. Its tooltip appears on hover and
+  keyboard focus. The player shows available video views and likes from the
+  existing import check. Changes to these counts do not block repeat imports.
+
+- The web player scales track text with the browser font size. The header,
+  source selector and queue cards reflow on narrow screens. The selected source
+  has an underline, and long contributor names keep a visible prefix.
+
 - Grouped web components and hooks by feature. The route tree, shared UI,
   browser API and translations have separate directories. ESLint checks shared
   imports and applies hook size limits inside each feature.

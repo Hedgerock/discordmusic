@@ -22,10 +22,26 @@ const ru = {
     preview: "Предпросмотр плейлиста",
     heading: "Добавление музыки по ссылке",
     source: "Источник музыки",
-    search: "Показать треки",
+    submit: {
+        search: {
+            track: "Показать трек",
+            playlist: "Показать треки",
+            radio: "Показать радиомикс",
+        },
+        play: {
+            track: "Включить трек по ссылке",
+            playlist: "Включить плейлист",
+            radio: "Включить радиомикс",
+        },
+        add: {
+            track: "Добавить трек в очередь",
+            playlist: "Добавить плейлист в очередь",
+            radio: "Добавить радиомикс в очередь",
+        },
+    },
     auto: "Добавлять сразу",
     autoHint:
-        "После поиска добавляются доступные треки, которые помещаются в очередь.",
+        "Если плеер свободен, начнётся воспроизведение. В очередь попадут доступные треки, для которых есть место. Пауза сохранится.",
     queued: "Треков в очереди",
     loading: "Получаем список треков…",
     cancel: "Отменить проверку",
@@ -68,9 +84,26 @@ const en: typeof ru = {
     preview: "Playlist preview",
     heading: "Add music by link",
     source: "Music source",
-    search: "Show tracks",
+    submit: {
+        search: {
+            track: "Preview track",
+            playlist: "Preview playlist",
+            radio: "Preview mix",
+        },
+        play: {
+            track: "Play track from link",
+            playlist: "Play playlist",
+            radio: "Play mix",
+        },
+        add: {
+            track: "Add track to queue",
+            playlist: "Add playlist to queue",
+            radio: "Add mix to queue",
+        },
+    },
     auto: "Add automatically",
-    autoHint: "After searching, add playable tracks until the queue is full.",
+    autoHint:
+        "Start playback if the player is idle. Add available tracks until the queue is full. Paused playback stays paused.",
     queued: "Tracks in queue",
     loading: "Loading tracks…",
     cancel: "Cancel check",

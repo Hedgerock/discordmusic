@@ -50,13 +50,11 @@ export default function PlaybackControls({
     snapshot,
     canControl,
     busy,
-    hasCatalog,
     commands,
 }: {
     readonly snapshot: BrowserPlayback | null;
     readonly canControl: boolean;
     readonly busy: boolean;
-    readonly hasCatalog: boolean;
     readonly commands: PlaybackCommands;
 }) {
     const { locale } = useLocale();
@@ -96,7 +94,7 @@ export default function PlaybackControls({
                     !canControl ||
                     pending ||
                     busy ||
-                    !hasCatalog ||
+                    !snapshot?.track ||
                     snapshot?.cleanupComplete === false
                 }
                 onClick={() => {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { trackCounts } from "@discordmusic/core/model/track-catalog.js";
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 import type { MappedPlaylistItem } from "@discordmusic/adapters/catalog/approved-youtube-mapping.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
@@ -26,12 +27,35 @@ const clean = (value: unknown, maximum: number, fallback: string) =>
               .slice(0, maximum)
         : "") || fallback;
 
-export function youtubeTrack(input: {
-    videoId: string;
-    title: string;
-    artist?: unknown;
-    durationSeconds: number;
-}): SessionTrack {
+export type YoutubeDetails = Pick<
+    SessionTrack,
+    "sourceChannelId" | "viewCount" | "likeCount"
+>;
+
+export function youtubeDetails(metadata: unknown): YoutubeDetails {
+    if (!metadata || typeof metadata !== "object") {
+        return {};
+    }
+
+    const fields = metadata as Record<string, unknown>;
+    const id = fields.channel_id;
+
+    return {
+        ...(typeof id === "string" && /^UC[\w-]{22}$/.test(id)
+            ? { sourceChannelId: id }
+            : {}),
+        ...trackCounts(fields.view_count, fields.like_count),
+    };
+}
+
+export function youtubeTrack(
+    input: {
+        videoId: string;
+        title: string;
+        artist?: unknown;
+        durationSeconds: number;
+    } & YoutubeDetails,
+): SessionTrack {
     if (
         !/^[\w-]{11}$/.test(input.videoId) ||
         !Number.isFinite(input.durationSeconds) ||
@@ -55,6 +79,10 @@ export function youtubeTrack(input: {
         artist,
         durationSeconds,
         attribution,
+        ...trackCounts(input.viewCount, input.likeCount),
+        ...(input.sourceChannelId
+            ? { sourceChannelId: input.sourceChannelId }
+            : {}),
     });
 }
 
@@ -163,6 +191,7 @@ export class YoutubeExtractor {
             available: boolean;
             durationSeconds: number | null;
             artist?: unknown;
+            details?: YoutubeDetails;
         }[];
 
         if (mode === "playlist") {
@@ -202,6 +231,7 @@ export class YoutubeExtractor {
 
                 return {
                     ...item,
+                    details: youtubeDetails(fields),
                     artist:
                         fields?.artist ?? fields?.uploader ?? fields?.channel,
                 };
@@ -235,6 +265,7 @@ export class YoutubeExtractor {
                 videoId: item.videoId,
                 title: item.title,
                 artist: item.artist,
+                ...item.details,
                 durationSeconds: item.durationSeconds,
             });
 

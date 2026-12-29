@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import type { BackendLog } from "@discordmusic/adapters/diagnostics/backend-log.js";
 import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
-import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import {
+    copyTrackCatalog,
+    registerCatalogTrack,
+} from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import { upcomingQueueLimit } from "@discordmusic/core/model/queue-limits.js";
 import type {
@@ -462,16 +465,9 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         );
 
         for (const track of admitted) {
-            const previous = catalog.get(track.trackReference);
-
-            if (
-                previous &&
-                JSON.stringify(previous) !== JSON.stringify(track)
-            ) {
+            if (!registerCatalogTrack(catalog, track)) {
                 return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
             }
-
-            catalog.set(track.trackReference, track);
         }
 
         if (

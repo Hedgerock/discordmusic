@@ -33,14 +33,20 @@ import {
     stopYoutubeProcess,
 } from "@discordmusic/adapters/youtube/probe-process.js";
 import {
+    youtubeDetails,
+    type YoutubeDetails,
     YoutubeExtractor,
     youtubeReferencePattern,
 } from "@discordmusic/adapters/youtube/source-metadata.js";
 
+type ResolvedYoutubeTrack = ResolvedMusicTrack & {
+    readonly details: YoutubeDetails;
+};
+
 export class YoutubeMusicSource implements MusicSource {
     readonly inputFormat = "auto";
     private readonly lifetime = new AbortController();
-    private resolving: Promise<ResolvedMusicTrack> | undefined;
+    private resolving: Promise<ResolvedYoutubeTrack> | undefined;
     private verified = false;
     private metadataCleanupFailed = false;
     private process: ReturnType<typeof startYoutubeProcess> | undefined;
@@ -59,7 +65,7 @@ export class YoutubeMusicSource implements MusicSource {
         private readonly trace?: DiagnosticTrace,
         private readonly reservePlaybackCapacity = false,
     ) {}
-    resolve(id: string, parent: AbortSignal): Promise<ResolvedMusicTrack> {
+    resolve(id: string, parent: AbortSignal): Promise<ResolvedYoutubeTrack> {
         if (this.resolving || this.closing) {
             return Promise.reject(new MusicPilotFailure("track source state"));
         }
@@ -148,6 +154,7 @@ export class YoutubeMusicSource implements MusicSource {
                     id,
                     duration: this.track.durationSeconds,
                     mediaUrl: new URL(link.url),
+                    details: youtubeDetails(value),
                 };
             } catch (cause: unknown) {
                 const unavailable =

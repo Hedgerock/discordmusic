@@ -1,15 +1,22 @@
 "use client";
 
+import { useRef } from "react";
+
 import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { playerMessages } from "@discordmusic/web/i18n/player-messages";
-import { useTrackCatalog } from "@discordmusic/web/features/player/hooks/use-track-catalog";
+import EmptyPlayer from "@discordmusic/web/features/player/empty-player";
 import { usePlaybackConnection } from "@discordmusic/web/features/player/hooks/use-playback-connection";
 import {
     importReconciliation,
     usePlaybackCommands,
 } from "@discordmusic/web/features/player/hooks/use-playback-commands";
 import PlaybackProgress from "@discordmusic/web/features/player/playback-progress";
+import {
+    TrackArtist,
+    TrackSource,
+} from "@discordmusic/web/features/player/track-source";
+import VideoStatistics from "@discordmusic/web/features/player/video-statistics";
 import PlaybackStatus from "@discordmusic/web/features/player/playback-status";
 import PlaybackControls from "@discordmusic/web/features/player/playback-controls";
 import { playbackError } from "@discordmusic/web/api/playback";
@@ -41,7 +48,7 @@ export default function PlaybackPanel({
 }) {
     const { locale } = useLocale();
 
-    const { catalog, catalogFailed } = useTrackCatalog(onAuthRequired);
+    const linkInput = useRef<HTMLInputElement>(null);
 
     const { features, clock, snapshot, connection, message, control } =
         usePlaybackConnection(
@@ -66,13 +73,13 @@ export default function PlaybackPanel({
                 ? t.joinRoom(roomName)
                 : t.joinBot
             : "";
-    const selected = snapshot && (snapshot.track ?? catalog);
+    const selected = snapshot?.track ?? null;
+    const empty = confirmed && snapshot?.state === "idle" && Boolean(channelId);
 
     const commands = usePlaybackCommands(control, {
         snapshot,
         channelId,
         csrfToken: session.csrfToken,
-        catalog,
         canControl,
         busy,
     });
@@ -98,67 +105,76 @@ export default function PlaybackPanel({
             <div className="playback-layout">
                 <div className="player-deck">
                     <VisualizationPanel feed={features} />
-                    <div className="track-summary">
-                        {selected && (
-                            <>
-                                <p
-                                    className="track-title"
-                                    title={selected.title}
-                                >
-                                    {selected.title}
-                                </p>
-                                <p
-                                    className="track-artist"
-                                    title={selected.artist}
-                                >
-                                    {selected.artist}
-                                </p>
-                                <details className="track-attribution">
-                                    <summary>{t.attribution}</summary>
-                                    <p>{selected.attribution}</p>
-                                </details>
-                                <QueueContributor
-                                    contributor={snapshot?.currentAddedBy}
-                                />
-                            </>
-                        )}
-                        {catalogFailed && <p>{t.catalog}</p>}
-                    </div>
+                    {empty ? (
+                        <EmptyPlayer linkInput={linkInput} />
+                    ) : (
+                        <>
+                            <div className="track-summary">
+                                {selected && (
+                                    <>
+                                        <div className="track-info">
+                                            <p
+                                                className="track-title"
+                                                title={selected.title}
+                                            >
+                                                {selected.title}
+                                            </p>
+                                            <TrackArtist
+                                                className="track-artist"
+                                                track={selected}
+                                            />
+                                        </div>
+                                        <TrackSource track={selected} />
+                                        <div className="track-byline">
+                                            <QueueContributor
+                                                contributor={
+                                                    snapshot?.currentAddedBy
+                                                }
+                                            />
+                                            <VideoStatistics track={selected} />
+                                        </div>
+                                    </>
+                                )}
+                            </div>
 
-                    <PlaybackStatus
-                        snapshot={snapshot}
-                        connection={connection}
-                        roomHint={roomHint}
-                    />
-                    <PlaybackProgress
-                        clock={clock}
-                        selected={selected}
-                        confirmed={confirmed}
-                        playing={snapshot?.state === "playing"}
-                    />
-                    <PlaybackControls
-                        commands={commands}
-                        snapshot={snapshot}
-                        busy={busy}
-                        hasCatalog={Boolean(catalog)}
-                        canControl={canControl}
-                    />
-                    <div
-                        className="playback-feedback"
-                        data-busy={pending}
-                        role="status"
-                        aria-live="polite"
-                    >
-                        {roomHint ? null : message ? (
-                            <p className="account-message">
-                                {typeof message === "string"
-                                    ? t.feedback[message]
-                                    : playbackError(message.error, locale)}
-                            </p>
-                        ) : (
-                            !channelId && <p>{t.join}</p>
-                        )}
-                    </div>
+                            <PlaybackStatus
+                                snapshot={snapshot}
+                                connection={connection}
+                                roomHint={roomHint}
+                            />
+                            <PlaybackProgress
+                                clock={clock}
+                                selected={selected}
+                                confirmed={confirmed}
+                                playing={snapshot?.state === "playing"}
+                            />
+                            <PlaybackControls
+                                commands={commands}
+                                snapshot={snapshot}
+                                busy={busy}
+                                canControl={canControl}
+                            />
+                            <div
+                                className="playback-feedback"
+                                data-busy={pending}
+                                role="status"
+                                aria-live="polite"
+                            >
+                                {roomHint ? null : message ? (
+                                    <p className="account-message">
+                                        {typeof message === "string"
+                                            ? t.feedback[message]
+                                            : playbackError(
+                                                  message.error,
+                                                  locale,
+                                              )}
+                                    </p>
+                                ) : (
+                                    !channelId && <p>{t.join}</p>
+                                )}
+                            </div>
+                        </>
+                    )}
                 </div>
                 <div className="player-rail">
                     <aside
@@ -167,6 +183,7 @@ export default function PlaybackPanel({
                         aria-label={queueMessages[locale].region}
                     >
                         <PlaylistPreviewPanel
+                            linkInput={linkInput}
                             key={`${guildId}:${channelId}:${session.csrfToken}`}
                             guildId={guildId}
                             csrfToken={session.csrfToken}

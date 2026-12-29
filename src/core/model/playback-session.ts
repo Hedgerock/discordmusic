@@ -25,6 +25,9 @@ export interface SessionTrack {
     readonly artist: string;
     readonly durationSeconds: number;
     readonly attribution: string;
+    readonly sourceChannelId?: string;
+    readonly viewCount?: number;
+    readonly likeCount?: number;
 }
 export type SessionErrorCode =
     | "TEXT_ACCESS_REVOKED"

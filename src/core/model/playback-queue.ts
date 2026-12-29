@@ -1,5 +1,8 @@
 import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
-import { copyTrackCatalog } from "@discordmusic/core/model/track-catalog.js";
+import {
+    copyTrackCatalog,
+    registerCatalogTrack,
+} from "@discordmusic/core/model/track-catalog.js";
 import { queueContributor } from "@discordmusic/core/model/queue-contributor.js";
 import type {
     PlaybackSession,
@@ -271,16 +274,9 @@ export class PlaybackQueue {
         const catalog = new Map(this.catalog);
 
         for (const track of admitted ?? []) {
-            const previous = catalog.get(track.trackReference);
-
-            if (
-                previous &&
-                JSON.stringify(previous) !== JSON.stringify(track)
-            ) {
+            if (!registerCatalogTrack(catalog, track)) {
                 return rejected("TRACK_NOT_ALLOWED");
             }
-
-            catalog.set(track.trackReference, track);
         }
 
         if (items.some((item) => !catalog.has(item.trackReference))) {

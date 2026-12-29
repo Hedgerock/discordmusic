@@ -10,6 +10,9 @@ export interface BrowserTrack {
     readonly artist: string;
     readonly durationSeconds: number;
     readonly attribution: string;
+    readonly sourceChannelId?: string;
+    readonly viewCount?: number;
+    readonly likeCount?: number;
 }
 export type PlaybackState =
     | "idle"
@@ -123,6 +126,12 @@ function contributor(value: unknown): BrowserContributor | undefined {
     };
 }
 
+function validCount(value: unknown): value is number {
+    return (
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    );
+}
+
 function track(value: unknown): BrowserTrack {
     if (
         !object(value) ||
@@ -138,12 +147,25 @@ function track(value: unknown): BrowserTrack {
         throw new PlaybackApiFailure(503, "INVALID_RESPONSE");
     }
 
+    const youtube = value.trackReference.startsWith("youtube:");
+
     return {
         trackReference: value.trackReference,
         title: value.title,
         artist: value.artist,
         durationSeconds: value.durationSeconds,
         attribution: value.attribution,
+        ...(youtube && validCount(value.viewCount)
+            ? { viewCount: value.viewCount }
+            : {}),
+        ...(youtube && validCount(value.likeCount)
+            ? { likeCount: value.likeCount }
+            : {}),
+        ...(youtube &&
+        typeof value.sourceChannelId === "string" &&
+        /^UC[\w-]{22}$/.test(value.sourceChannelId)
+            ? { sourceChannelId: value.sourceChannelId }
+            : {}),
     };
 }
 export function parsePlayback(value: unknown): BrowserPlayback {

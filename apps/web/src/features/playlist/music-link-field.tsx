@@ -1,7 +1,10 @@
+import type { Ref } from "react";
+
 import type { SourceMode } from "@discordmusic/web/api/playlist-preview";
 
 export default function MusicLinkField({
     inputId,
+    inputRef,
     mode,
     url,
     caption,
@@ -9,6 +12,7 @@ export default function MusicLinkField({
     onChange,
 }: {
     readonly inputId: string;
+    readonly inputRef: Ref<HTMLInputElement>;
     readonly mode: SourceMode;
     readonly url: string;
     readonly caption: string | null;
@@ -20,6 +24,7 @@ export default function MusicLinkField({
     return (
         <div className="music-link">
             <input
+                ref={inputRef}
                 id={inputId}
                 type="url"
                 required

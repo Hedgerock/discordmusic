@@ -10,6 +10,7 @@ import {
     selectGuild,
 } from "../tests/support/room-navigation.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
+import { startFixtureTrack } from "../tests/support/start-fixture-track.js";
 import { createBrowserOAuth } from "../tests/support/browser-oauth.js";
 import {
     sessionRequest,
@@ -277,9 +278,7 @@ it("records_serial_production_web_profiles_after_warmup", async () => {
                     .click();
                 await selectGuild(page, sessionRequest.guildId);
                 await selectChannel(page, sessionRequest.voiceChannelId);
-                await page
-                    .getByRole("button", { name: "Включить трек", exact: true })
-                    .click();
+                await startFixtureTrack(page);
                 await page.locator('[data-visual-status="ready"]').waitFor();
                 await page
                     .getByRole("button", {

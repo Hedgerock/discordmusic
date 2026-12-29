@@ -6,6 +6,7 @@ import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import ActionButton from "@discordmusic/web/ui/action-button";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
+import { TrackArtist } from "@discordmusic/web/features/player/track-source";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
 import type { ImportHistory } from "@discordmusic/web/features/queue/import-history";
 import type { BrowserPlayback } from "@discordmusic/web/api/playback";
@@ -164,9 +165,10 @@ export default function QueueHistory({
                                             >
                                                 {track.title}
                                             </p>
-                                            <p className="queue-artist">
-                                                {track.artist}
-                                            </p>
+                                            <TrackArtist
+                                                track={track}
+                                                className="queue-artist"
+                                            />
                                             <QueueContributor
                                                 contributor={item.addedBy}
                                             />

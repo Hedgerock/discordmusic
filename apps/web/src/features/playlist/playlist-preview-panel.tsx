@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import type { Ref } from "react";
 
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { playlistMessages } from "@discordmusic/web/i18n/playlist-messages";
@@ -16,6 +17,7 @@ import { upcomingQueueLimit } from "@discordmusic/web/api/playback";
 
 export default function PlaylistPreviewPanel(
     context: PlaylistContext & {
+        readonly linkInput: Ref<HTMLInputElement>;
         readonly canReplay: boolean;
         readonly onReplay: (itemId: string, trackReference: string) => void;
     },
@@ -45,7 +47,9 @@ function PlaylistForm({
     context,
     model,
 }: {
-    readonly context: Pick<PlaylistContext, "playback" | "online">;
+    readonly context: Pick<PlaylistContext, "playback" | "online"> & {
+        readonly linkInput: Ref<HTMLInputElement>;
+    };
     readonly model: ReturnType<typeof usePlaylistPreview>;
 }) {
     const { playback, online } = context;
@@ -59,6 +63,7 @@ function PlaylistForm({
     const {
         selection,
         mode,
+        sourceMode,
         url,
         autoAdd,
         loading,
@@ -75,6 +80,11 @@ function PlaylistForm({
     } = model;
 
     const { importing, manualOpen, result } = selection;
+    const action = !autoAdd
+        ? "search"
+        : selection.canStart || playback?.state === "waiting"
+          ? "play"
+          : "add";
 
     return (
         <section className="playlist-preview" aria-label={t.preview}>
@@ -114,6 +124,7 @@ function PlaylistForm({
                 <label htmlFor={inputId}>{t.links[mode]}</label>
                 <div className="playlist-input-row">
                     <MusicLinkField
+                        inputRef={context.linkInput}
                         inputId={inputId}
                         mode={mode}
                         url={url}
@@ -122,8 +133,8 @@ function PlaylistForm({
                         onChange={changeUrl}
                     />
                     <ActionButton
-                        label={t.search}
-                        kind="search"
+                        label={t.submit[action][sourceMode]}
+                        kind={action}
                         type="submit"
                         disabled={busy || !url.trim()}
                     />

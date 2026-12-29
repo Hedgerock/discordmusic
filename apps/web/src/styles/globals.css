@@ -62,36 +62,40 @@ button:hover:not(:disabled),
     min-height: 0;
     width: 100%;
     display: grid;
-    grid-template-rows: 56px minmax(0, 1fr) 32px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    container: shell / inline-size;
 }
 .topbar {
-    height: 56px;
     min-width: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 24px;
+    padding: 4px 24px;
     gap: 16px;
     border-bottom: 1px solid #ffffff10;
     background: #0d1510;
+    min-height: 56px;
 }
 .brand {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    font-size: 21px;
+    font-size: 1.3125rem;
     font-weight: 700;
     letter-spacing: -0.7px;
+    flex-shrink: 0;
 }
 .brand-mark {
-    width: 32px;
-    height: 32px;
+    width: max(32px, 1.25em);
+    height: max(32px, 1.25em);
     display: grid;
     place-items: center;
     border-radius: 10px;
     background: #bce8af;
     color: #17271a;
-    font-size: 23px;
+    font-size: 1.4375rem;
+    line-height: 1;
 }
 .brand-light {
     color: #a4b0a8;
@@ -104,11 +108,11 @@ button:hover:not(:disabled),
     flex: none;
     display: flex;
     gap: 2px;
-    height: 36px;
     padding: 2px;
     border: 1px solid #ffffff1c;
     border-radius: 10px;
     background: #14241a;
+    min-height: 36px;
 }
 .locale-switch button {
     min-width: 36px;
@@ -116,7 +120,7 @@ button:hover:not(:disabled),
     border-radius: 7px;
     background: transparent;
     color: #c0cfc3;
-    font-size: 13px;
+    font-size: 0.875rem;
     font-weight: 600;
 }
 .locale-switch button[aria-pressed="true"] {
@@ -133,12 +137,12 @@ button:hover:not(:disabled),
 .connection-card {
     margin-inline-start: auto;
     min-width: 0;
-    width: 220px;
-    height: 36px;
+    width: min(25em, 100%);
     display: flex;
     gap: 8px;
     align-items: center;
     justify-content: flex-end;
+    min-height: 36px;
 }
 .connection-status {
     min-width: 0;
@@ -151,11 +155,12 @@ button:hover:not(:disabled),
 }
 .connection-status strong {
     display: block;
-    font-size: 11px;
+    font-size: 0.875rem;
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    line-height: 1.25;
 }
 .status-dot {
     width: 7px;
@@ -187,21 +192,23 @@ main {
     padding: 16px 24px;
     overflow: auto;
     overscroll-behavior: contain;
+    position: relative;
 }
 .app-footer {
-    height: 32px;
     min-height: 32px;
     display: flex;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding: 0 24px;
-    gap: 12px;
-    font-size: 10px;
+    padding: 4px 24px;
+    gap: 0 12px;
+    font-size: 0.875rem;
     color: #8b9c90;
     border-top: 1px solid #ffffff0d;
     background: #0d1510;
-    white-space: nowrap;
+
+    overflow-wrap: anywhere;
+    flex-wrap: wrap;
 }
 .icon-button {
     position: relative;
@@ -241,12 +248,13 @@ main {
     overflow: hidden;
 }
 .section-heading {
-    height: 36px;
-    flex: 0 0 36px;
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    min-height: 36px;
+    overflow-wrap: anywhere;
 }
 .section-heading h3 {
     margin: 0;
@@ -777,9 +785,6 @@ main,
     .queue-row {
         grid-template-columns: 1rem minmax(0, 1fr) auto;
     }
-    .queue-row-actions {
-        grid-column: 2 / -1;
-    }
     .queue-history {
         grid-template-columns: minmax(0, 1fr) auto;
     }
@@ -827,10 +832,12 @@ main,
     color: #96aa9b;
 }
 .room-panel-heading {
-    flex: 0 0 44px;
+    flex: 0 0 auto;
+    min-height: 44px;
+    overflow-wrap: anywhere;
 }
 .room-panel-heading h2 {
-    font-size: 17px;
+    font-size: 1.0625rem;
     margin: 5px 0 0;
 }
 .account-profile {
@@ -877,7 +884,7 @@ main,
 }
 .auth-card .account-feedback p {
     margin: 0;
-    font-size: 12px;
+    font-size: 0.875rem;
     line-height: 1.4;
 }
 .room-access {
@@ -888,7 +895,7 @@ main,
     gap: 8px;
 }
 .room-access .section-heading h3 {
-    font-size: 11px;
+    font-size: 0.875rem;
     color: #a8bdad;
 }
 .room-access .icon-button {
@@ -910,7 +917,7 @@ main,
 }
 .auth-card .room-access-status p {
     margin: 0;
-    font-size: 12px;
+    font-size: 0.875rem;
     line-height: 1.45;
 }
 .room-tree {
@@ -1079,7 +1086,7 @@ main,
 }
 .auth-card .room-children p {
     margin: 6px 0;
-    font-size: 11px;
+    font-size: 0.875rem;
     line-height: 1.5;
 }
 .auth-card .room-children > p {
@@ -1090,7 +1097,7 @@ main,
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 10px;
+    font-size: 0.8125rem;
     color: #a8bdad;
     gap: 6px;
 }
@@ -1210,9 +1217,7 @@ main,
     margin: 0;
 }
 .auth-card .visualization-notice {
-    height: 28px;
-    min-height: 28px;
-    flex: 0 0 28px;
+    flex: 0 0 auto;
     margin: 0;
     overflow: auto;
     font-size: 11px;
@@ -1445,10 +1450,6 @@ main,
     flex-direction: column;
     gap: 6px;
 }
-.playlist-preview > .section-heading {
-    flex: 0 0 24px;
-    height: 24px;
-}
 .playlist-preview h3 {
     margin: 0;
     font-size: 13px;
@@ -1504,7 +1505,7 @@ main,
     scrollbar-gutter: stable;
 }
 .auth-card .playlist-result-area p {
-    font-size: 10px;
+    font-size: 0.875rem;
     line-height: 1.5;
     margin: 0 0 6px;
 }
@@ -1541,7 +1542,7 @@ main,
     margin-left: 23px;
 }
 .playlist-import-help {
-    font-size: 10px;
+    font-size: 0.875rem;
     color: #9db4a4;
     margin: 5px 0;
 }
@@ -1551,17 +1552,18 @@ main,
     overflow: auto;
 }
 .playlist-import-bar {
-    height: 36px;
-    flex: 0 0 36px;
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     border-top: 1px solid #ffffff10;
+    min-height: 36px;
+    overflow-wrap: anywhere;
 }
 .auth-card .playlist-import-bar p {
     margin: 0;
-    font-size: 10px;
+    font-size: 0.875rem;
 }
 .playlist-import-bar .icon-button {
     width: 32px;
@@ -1716,7 +1718,7 @@ main,
         height: 270px;
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-        grid-template-rows: 44px 52px minmax(0, 1fr) 40px;
+        grid-template-rows: auto 52px minmax(0, 1fr) auto;
         gap: 8px 16px;
     }
     .room-access {
@@ -1772,32 +1774,64 @@ main,
         min-height: 430px;
     }
 }
+@container shell (max-width: 36em) {
+    .brand-name {
+        display: none;
+    }
+    .connection-status strong {
+        white-space: normal;
+        text-align: right;
+        overflow-wrap: anywhere;
+    }
+    .connection-card {
+        min-height: max(36px, 2.25em);
+    }
+}
+@container shell (max-width: 24em) {
+    .app-footer {
+        flex-direction: column;
+        justify-content: center;
+    }
+    .room-panel {
+        display: flex;
+        height: auto;
+    }
+    .room-access {
+        flex: 0 0 auto;
+        height: auto;
+    }
+    .room-tree {
+        flex: 0 1 auto;
+        max-height: max(220px, 40dvh);
+    }
+    .account-feedback {
+        height: auto;
+    }
+}
+@container shell (max-width: 19em) {
+    .topbar {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding-block: 6px;
+    }
+    .connection-card {
+        grid-row: 2;
+        grid-column: 1 / -1;
+    }
+}
 @media (max-width: 520px) {
     .topbar,
     .app-footer {
         padding-left: 12px;
         padding-right: 12px;
     }
-    .brand-name {
-        display: none;
-    }
     .topbar {
         gap: 8px;
-    }
-    .connection-status strong {
-        white-space: normal;
-        text-align: right;
-    }
-    .app-footer {
-        font-size: 9px;
     }
     .room-panel {
         padding: 10px;
         gap: 6px 8px;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-    }
-    .room-panel-heading h2 {
-        font-size: 14px;
     }
     .section-kicker {
         font-size: 8px;
@@ -1831,12 +1865,6 @@ main,
     }
     .room-children {
         margin-left: 9px;
-    }
-    .channel-tools > span {
-        font-size: 8px;
-    }
-    .room-access .section-heading h3 {
-        font-size: 10px;
     }
     .room-access-hint {
         display: none;
@@ -1909,7 +1937,7 @@ main,
 }
 .playlist-capacity-report {
     margin: 4px 0 8px;
-    font-size: 11px;
+    font-size: 0.875rem;
     overflow-wrap: anywhere;
 }
 .playlist-capacity-report summary {
@@ -1976,21 +2004,22 @@ main,
 
 .source-mode-switch {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, 1fr);
     width: 100%;
-    height: 32px;
     border: 1px solid #bce8af20;
     border-radius: 8px;
     overflow: hidden;
+    min-height: 36px;
 }
 .source-mode-switch button {
     border: 0;
     border-right: 1px solid #bce8af20;
     border-radius: 0;
     background: transparent;
-    font-size: 11px;
+    font-size: 1rem;
     padding: 4px;
     color: #a9bcb0;
+    overflow-wrap: anywhere;
 }
 .source-mode-switch button:last-child {
     border-right: 0;
@@ -1998,6 +2027,7 @@ main,
 .source-mode-switch button[aria-pressed="true"] {
     background: #31513a;
     color: #e1f4da;
+    box-shadow: inset 0 -3px #b8efb3;
 }
 .source-mode-switch button:hover:not(:disabled) {
     background: #bce8af18;

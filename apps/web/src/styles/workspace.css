@@ -4,6 +4,7 @@
 }
 .player-rail {
     display: block;
+    min-height: 32em;
 }
 .player-queue {
     height: 100%;
@@ -12,31 +13,41 @@
     overflow: hidden;
 }
 .queue-heading {
-    flex: 0 0 44px;
+    flex: 0 0 auto;
     margin: 0;
     align-items: center;
+    min-height: 44px;
 }
 .queue-heading h3 {
     margin: 0;
-    font-size: 20px;
+    font-size: 1.25rem;
 }
 .player-deck {
     display: grid;
+    container: deck / inline-size;
     /* Equal side columns keep the transport centered as feedback changes. */
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    grid-template-rows: auto minmax(140px, 1fr) auto 44px 44px;
+    grid-template-rows:
+        max-content minmax(max(140px, 8.75em), 1fr) auto max(44px, 2.75em)
+        auto;
     gap: 8px;
     overflow: hidden;
+    min-height: min-content;
 }
 .player-deck > * {
     grid-column: 1 / -1;
 }
 .player-deck .visualization {
     min-height: 0;
+    container: visual / inline-size;
 }
 .player-deck .visualization-stage {
     flex: 0 0 auto;
-    height: clamp(160px, calc(100dvh - 544px), 536px);
+    height: clamp(
+        160px,
+        calc(100dvh - 544px - var(--feedback-extra, 0px)),
+        536px
+    );
     min-height: 0;
 }
 .player-deck:has([data-playback-state="waiting"]) .visualization-stage {
@@ -62,10 +73,72 @@
     justify-content: flex-end;
 }
 .auth-card .visualization-notice {
-    height: 24px;
-    min-height: 24px;
-    flex-basis: 24px;
-    font-size: 14px;
+    min-height: max(24px, 1.5em);
+    font-size: 1rem;
+    overflow: visible;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+@container visual (max-width: 23em) {
+    .auth-card .visualization-notice {
+        min-height: 2.7em;
+    }
+}
+.playback-layout:has(.playlist-no-items) .empty-player .music-mascot,
+.player-deck:has(.empty-player) .visualization-notice {
+    visibility: hidden;
+}
+.player-deck .empty-player {
+    grid-row: 2 / 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 8px 0 20px;
+    overflow-wrap: anywhere;
+}
+.empty-player .music-mascot {
+    width: 128px;
+}
+.empty-player h4 {
+    margin: 0;
+    font-size: 1.5rem;
+    line-height: 1.4;
+}
+.auth-card .empty-player p {
+    max-width: 42ch;
+    margin: 4px 0 16px;
+    font-size: 1rem;
+    line-height: 1.45;
+    color: #b2c9b8;
+}
+.empty-player button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    max-width: 100%;
+    border-radius: 10px;
+    border: 1px solid #bce8af44;
+    background: #1b3123;
+    color: #bce8af;
+    padding: 8px 14px;
+    font-size: 1rem;
+    font-weight: 600;
+}
+.empty-player button svg {
+    flex: none;
+}
+@container deck (max-width: 32em) {
+    .player-deck .empty-player {
+        flex-direction: column;
+        gap: 8px;
+        text-align: center;
+    }
+    .empty-player .music-mascot {
+        width: min(92px, 50%);
+    }
 }
 .player-deck .track-summary {
     height: auto;
@@ -81,30 +154,135 @@
     scrollbar-color: #52745a transparent;
 }
 .player-deck .track-title {
-    font-size: 22px;
-    line-height: 28px;
+    font-size: 1.5rem;
+    line-height: 1.4;
 }
-.track-summary:not(:has(.track-attribution[open])) .track-title {
+.track-summary:has(.track-attribution:not([open])) .track-title {
     -webkit-line-clamp: 1;
 }
 .player-deck .track-artist {
-    font-size: 16px;
-    line-height: 22px;
+    font-size: 1rem;
+    line-height: 1.375;
 }
 .player-deck .track-summary .queue-contributor {
     margin-top: 0;
 }
+/* The recording, external destination and contributor have separate roles. */
+.track-summary:has(> .video-link) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: safe center;
+    align-items: center;
+    gap: 10px 12px;
+    padding-inline: 2px;
+}
+.track-summary:has(> .video-link) > .track-byline {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    border-top: 1px solid #bce8af26;
+    padding-top: 8px;
+}
+.track-byline .queue-contributor {
+    min-width: 0;
+    max-width: 100%;
+}
+.video-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    color: #b2c9b8;
+}
+.video-stats span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.video-stats svg {
+    color: #9dc6a6;
+    flex-shrink: 0;
+    width: 1.2em;
+    height: 1.2em;
+}
+.track-info {
+    min-width: 0;
+}
+.track-summary:has(> .video-link) .track-title {
+    -webkit-line-clamp: 2;
+    margin-bottom: 4px;
+}
+.auth-card a.artist-link,
+.auth-card .video-link,
+.queue-panel .video-link {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.45em;
+    color: #bce8af;
+    vertical-align: top;
+}
+.auth-card .artist-link {
+    width: fit-content;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    text-decoration-color: #bce8af66;
+}
+.artist-link span {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+.artist-link svg {
+    flex: none;
+    width: 0.9em;
+    height: 0.9em;
+}
+.video-link {
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid #bce8af44;
+    border-radius: 10px;
+    background: #1b3123;
+    padding: 0;
+}
+.video-link:hover {
+    background: #274631;
+}
+.artist-link:hover {
+    text-decoration-color: currentColor;
+}
+.auth-card :is(.artist-link, .video-link):focus-visible {
+    outline-offset: -2px;
+}
+@container deck (max-width: 32em) {
+    .track-summary:has(> .video-link) {
+        gap: 6px 10px;
+    }
+    .track-summary:has(> .video-link) .track-title {
+        -webkit-line-clamp: 1;
+    }
+    .track-summary:has(> .video-link) > .track-byline {
+        padding-top: 4px;
+    }
+}
 .player-deck .track-attribution {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 1rem;
+    line-height: 1.25;
 }
 .auth-card .track-attribution p {
-    margin: 4px 0;
-    font-size: 14px;
-    line-height: 1.5;
+    margin: 1px 0;
+    font-size: 1rem;
+    line-height: 1.25;
 }
 .playback-status:not(.sr-only) {
-    height: 50px;
+    height: max(50px, 3.125em);
     padding-block: 4px;
     align-content: safe center;
     overflow-y: auto;
@@ -112,9 +290,10 @@
     scrollbar-gutter: stable;
 }
 .auth-card .playback-status p {
-    font-size: 14px;
+    font-size: 1rem;
     height: auto;
     overflow-wrap: anywhere;
+    line-height: 1.25;
 }
 .player-deck .playback-status-compact {
     border-color: transparent;
@@ -128,6 +307,7 @@
 }
 .playback-actions {
     grid-area: 5 / 2;
+    align-self: center;
     height: 44px;
     flex-wrap: nowrap;
 }
@@ -140,8 +320,8 @@
     display: none;
 }
 .auth-card .playback-time {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 1rem;
+    line-height: 1.25;
 }
 @media (forced-colors: none) {
     :is(
@@ -169,10 +349,10 @@
 }
 .room-node-name,
 .auth-card .account-name {
-    font-size: 16px;
+    font-size: 1rem;
 }
 .room-node-label small {
-    font-size: 12px;
+    font-size: 0.875rem;
 }
 .account-controls {
     justify-content: space-between;
@@ -201,23 +381,25 @@
 .player-queue .playlist-preview form {
     flex: 0 0 auto;
 }
-.playlist-preview > .section-heading {
-    flex: 0 0 36px;
-}
-.source-mode-switch {
-    height: 36px;
-}
-.source-mode-switch button {
-    font-size: 16px;
+@container (max-width: 14em) {
+    .source-mode-switch {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .source-mode-switch button:not(:last-child) {
+        border-right: 0;
+        border-bottom: 1px solid #bce8af20;
+    }
 }
 .playlist-preview form > label {
-    font-size: 14px;
-    line-height: 22px;
+    font-size: 1rem;
+    line-height: 1.375;
+    overflow-wrap: anywhere;
 }
 .playlist-preview input[type="url"] {
-    font-size: 14px;
-    height: 44px;
+    font-size: 1rem;
     min-width: 0;
+    min-height: 44px;
+    line-height: 1.25;
 }
 .playlist-input-row {
     display: grid;
@@ -240,7 +422,7 @@
     border-radius: 7px;
     color: #d6f2cc;
     background: #14241a;
-    font-size: 14px;
+    font-size: 1rem;
     pointer-events: none;
 }
 .music-link-caption svg {
@@ -273,49 +455,54 @@
     justify-content: space-between;
     gap: 8px;
     min-height: 28px;
+    flex-wrap: wrap;
 }
 .playlist-auto-add,
 .playlist-queue-count {
-    font-size: 14px;
-    white-space: nowrap;
+    font-size: 1rem;
 }
 .playlist-auto-add {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 .playlist-queue-count {
+    margin-inline-start: auto;
+    white-space: nowrap;
     color: #b8cbb9;
 }
 .player-queue .playlist-feedback {
-    flex: 0 0 48px;
+    flex: 0 0 auto;
     min-width: 0;
     display: flex;
     gap: 8px;
     align-items: center;
+    min-height: 3em;
 }
 .auth-card .playlist-feedback p {
     flex: 1;
     min-width: 0;
     margin: 0;
-    font-size: 14px;
-    line-height: 1.35;
+    font-size: 1rem;
+    line-height: 1.25;
     font-variant-numeric: tabular-nums;
 }
 .playlist-feedback .icon-button {
     flex-shrink: 0;
 }
-@container (max-width: 480px) {
+@container (max-width: 30em) {
     .player-queue .playlist-feedback {
-        flex-basis: 60px;
+        min-height: 3.75em;
     }
 }
-@container (max-width: 350px) {
+@container (max-width: 22em) {
     .player-queue .playlist-feedback {
-        flex-basis: 80px;
+        min-height: 5em;
     }
 }
-@container (max-width: 270px) {
+@container (max-width: 17em) {
     .player-queue .playlist-feedback {
-        flex-basis: 96px;
+        min-height: 6em;
     }
 }
 .queue-list {
@@ -335,6 +522,9 @@
     flex: 0 0 auto;
     border: 1px solid #ffffff12;
     border-radius: 10px;
+}
+.queue-row:has(.video-link) {
+    align-items: center;
 }
 .queue-row-leading {
     display: flex;
@@ -360,7 +550,7 @@
     display: block;
     width: 100%;
     text-align: left;
-    font-size: 18px;
+    font-size: 1.125rem;
     line-height: 1.35;
     font-weight: 600;
     white-space: nowrap;
@@ -374,41 +564,47 @@
     color: #edf3ed;
 }
 .queue-panel .queue-artist,
-.queue-history-dialog .queue-artist,
-.auth-card .queue-contributor,
-.queue-drag-layer .queue-contributor {
-    font-size: 14px;
-    line-height: 20px;
+.queue-history-dialog .queue-artist {
+    display: block;
+    font-size: 1rem;
+    line-height: 1.32;
     margin: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
-.queue-panel .queue-artist,
-.queue-history-dialog .queue-artist {
-    font-size: 16px;
-    line-height: 22px;
+.auth-card .queue-contributor,
+.queue-panel .queue-contributor {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25em;
+    font-size: 1rem;
+    line-height: 1.32;
+    margin: 0;
 }
 .queue-duration,
 .queue-number {
-    font-size: 14px;
-    line-height: 22px;
+    font-size: 1rem;
+    line-height: 1.375;
     white-space: nowrap;
 }
 .queue-row-actions {
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(2, 36px);
+    gap: 12px 4px;
+}
+.queue-row-actions .video-link {
+    grid-area: 2 / 1;
 }
 .queue-row details {
     margin-top: 0;
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 1rem;
+    line-height: 1.32;
     color: #bce8af;
 }
 .queue-row details p {
     white-space: normal;
-    font-size: 14px;
+    font-size: 1rem;
 }
 .queue-grip {
     cursor: grab;
@@ -468,8 +664,8 @@
     gap: 8px;
     padding: 8px;
     min-height: 44px;
-    font-size: 14px;
-    line-height: 18px;
+    font-size: 0.9375rem;
+    line-height: 1.25;
     pointer-events: none;
 }
 .participant-tooltip .account-avatar,
@@ -494,8 +690,9 @@
     background: #bce8af;
     color: #142119;
     padding: 1px 5px;
-    font-size: 12px;
+    font-size: 0.75rem;
     pointer-events: none;
+    line-height: 1.25;
 }
 .queue-history-dialog {
     color: #edf3ed;
@@ -505,8 +702,9 @@
     width: min(620px, calc(100vw - 32px));
     height: min(520px, calc(100dvh - 48px));
     overflow: hidden;
-    padding: 20px;
-    font-size: 16px;
+    padding: clamp(12px, 3vw, 20px);
+    font-size: 1rem;
+    container: history / inline-size;
 }
 .queue-history-dialog[open] {
     display: flex;
@@ -558,6 +756,8 @@ dialog::backdrop {
 .history-tabs button {
     padding: 10px;
     border-radius: 8px;
+    overflow-wrap: anywhere;
+    min-width: 0;
 }
 .history-tabs button[aria-pressed="true"] {
     background: #31513a;
@@ -571,7 +771,7 @@ dialog::backdrop {
     align-items: flex-end;
     flex-direction: column;
     gap: 4px;
-    font-size: 13px;
+    font-size: 0.875rem;
 }
 .queue-history-dialog p {
     margin: 4px 0;
@@ -597,16 +797,16 @@ dialog::backdrop {
 }
 .playlist-selection .playlist-preview-title,
 .playlist-selection .playlist-preview-items li > span {
-    font-size: 16px;
+    font-size: 1rem;
 }
 .playback-feedback {
     grid-area: 5 / 1;
-    height: auto;
+    height: max(44px, 2.75em);
     min-width: 0;
     align-content: safe center;
 }
 .auth-card .playback-feedback p {
-    font-size: 13px;
+    font-size: 0.875rem;
 }
 @media (max-width: 1650px) {
     .playback-layout {
@@ -616,9 +816,35 @@ dialog::backdrop {
         grid-template-columns: 210px minmax(0, 1fr);
     }
 }
-@media (min-width: 1251px) and (max-height: 704px) {
+/* Keep the server tree usable when zoom leaves little vertical space.
+   The main area already scrolls past the player to reach the queue. */
+@media (min-width: 901px) {
     .workspace {
-        min-height: 584px;
+        min-height: max(584px, 36.5rem);
+    }
+}
+@media (min-width: 901px) and (max-width: 1250px) and (max-height: 600px) {
+    .workspace {
+        min-height: max(490px, 31rem);
+    }
+    .room-panel {
+        gap: 6px;
+        padding-block: 8px;
+    }
+    .room-panel-heading {
+        min-height: 0;
+    }
+    .room-panel-heading h2 {
+        margin-top: 0;
+    }
+    .account-profile {
+        flex-basis: 36px;
+    }
+    .account-avatar,
+    .account-avatar img {
+        width: 36px;
+        height: 36px;
+        flex-basis: 36px;
     }
 }
 @media (max-width: 1250px) {
@@ -630,7 +856,7 @@ dialog::backdrop {
         height: auto;
     }
     .player-rail {
-        height: 780px;
+        height: max(780px, 40em);
     }
     .player-deck {
         height: auto;
@@ -655,22 +881,90 @@ dialog::backdrop {
         min-height: 260px;
     }
     .player-deck {
-        grid-template-rows: auto minmax(180px, 1fr) auto 44px 58px 44px;
+        grid-template-rows:
+            max-content minmax(max(180px, 9em), 1fr) auto max(44px, 2.75em)
+            auto;
     }
+}
+/* Reserve a third line without shifting controls as messages change. */
+@container deck (max-width: 39em) {
+    .playback-feedback {
+        height: max(62px, 3.875em);
+    }
+    .visualization-stage {
+        --feedback-extra: 18px;
+    }
+}
+@container deck (max-width: 28em) {
     .playback-feedback {
         grid-column: 1 / -1;
     }
     .playback-actions {
         grid-row: 6;
     }
+}
+@container deck (max-width: 11em) {
+    .playback-feedback {
+        height: 5.125em;
+    }
+}
+.queue-panel {
+    container: queue / inline-size;
+}
+@container queue (max-width: 23em) {
     .queue-row {
-        grid-template-columns: 44px minmax(0, 1fr) auto;
+        grid-template-columns: max-content minmax(0, 1fr) auto;
+        align-items: center;
+    }
+    .queue-metadata {
+        grid-column: 2 / -1;
+    }
+    .queue-row-leading {
+        align-self: start;
     }
     .queue-row-actions {
+        display: flex;
+        flex-wrap: nowrap;
+        grid-column: 3;
+    }
+    .queue-row-actions .video-link {
+        margin-inline-end: 6px;
+    }
+    .queue-duration {
+        grid-column: 2;
+    }
+    .queue-row:has(.video-link) .queue-duration {
+        grid-column: 1 / 3;
+        justify-self: end;
+    }
+}
+@container queue (max-width: 14em) {
+    .queue-metadata {
+        grid-area: 1 / 1 / 2 / -1;
+    }
+    .queue-panel .queue-contributor {
+        flex-direction: column;
+        gap: 0;
+    }
+    .queue-row:has(.video-link) .queue-row-leading {
+        grid-area: 2 / 1 / 4 / 2;
+        align-self: center;
+    }
+    .queue-row:has(.video-link) .queue-duration {
+        grid-column: 2 / -1;
+    }
+    .queue-row:has(.video-link) .queue-row-actions {
         grid-column: 2 / -1;
         justify-content: flex-end;
     }
-    .queue-duration {
-        font-size: 12px;
+}
+@container history (max-width: 19em) {
+    .queue-history-dialog .queue-history {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .history-row-actions {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
     }
 }

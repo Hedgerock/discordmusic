@@ -16,9 +16,12 @@ export function checkYoutubePreviewTrack(
         );
 
         try {
-            await source.resolve(track.trackReference.split(":")[1]!, signal);
+            const { details } = await source.resolve(
+                track.trackReference.split(":")[1]!,
+                signal,
+            );
 
-            return undefined;
+            return Object.keys(details).length ? details : undefined;
         } catch (cause: unknown) {
             signal.throwIfAborted();
 

@@ -51,6 +51,48 @@ describe("pure bounded playback queue", () => {
         ]);
         expect(Object.isFrozen(queue.snapshot().upcoming[0])).toBe(true);
     });
+    it("should_allow_new_counts_for_a_repeat_without_replacing_the_current_track", () => {
+        //given
+        const trackReference = `youtube:abcdefghijk:${"a".repeat(64)}`;
+        const track = {
+            ...sessionTrack,
+            trackReference,
+            viewCount: 12,
+            likeCount: 2,
+        };
+        const queue = new PlaybackQueue({
+            runtimeId: "runtime",
+            sessionId: "session",
+            guildId: "guild",
+            voiceChannelId: "voice",
+            first: { itemId: "a", trackReference },
+            tracks: [track],
+        });
+
+        queue.playing("a");
+
+        //when
+        const result = queue.addMany(
+            [{ itemId: "b", trackReference }],
+            queue.snapshot().queueVersion,
+            [{ ...track, viewCount: 15, likeCount: 3 }],
+        );
+        const rejected = queue.addMany(
+            [{ itemId: "c", trackReference }],
+            queue.snapshot().queueVersion,
+            [{ ...track, title: "Different title" }],
+        );
+
+        //then
+        expect(result.status).toBe("applied");
+        expect(rejected).toMatchObject({
+            status: "rejected",
+            code: "TRACK_NOT_ALLOWED",
+        });
+        expect(queue.snapshot().track).toEqual(track);
+        expect(queue.snapshot().tracks).toEqual([track]);
+        expect(queue.snapshot().upcoming).toHaveLength(1);
+    });
     it("should_reject_whole_batch_when_only_one_slot_remains", () => {
         //given
         const queue = setup();

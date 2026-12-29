@@ -1,17 +1,21 @@
 import type { PlaylistMappingCode } from "@discordmusic/adapters/catalog/approved-youtube-mapping.js";
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
-import type { YoutubePlan } from "@discordmusic/adapters/youtube/source-metadata.js";
+import type {
+    YoutubeDetails,
+    YoutubePlan,
+} from "@discordmusic/adapters/youtube/source-metadata.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 
 export type CheckYoutubePreviewTrack = (
     track: SessionTrack,
     signal: AbortSignal,
-) => Promise<PlaylistMappingCode | undefined>;
+) => Promise<PlaylistMappingCode | YoutubeDetails | undefined>;
 
 /** Pending candidates cannot be imported. Each step commits at most three results. */
 export class YoutubePreviewReview {
     private cursor = 0;
     private busy = false;
+    private readonly details = new Map<string, YoutubeDetails>();
     private readonly rejected = new Map<string, PlaylistMappingCode>();
     constructor(
         private readonly original: YoutubePlan,
@@ -47,11 +51,16 @@ export class YoutubePreviewReview {
             }
 
             results.forEach((result, index) => {
-                if (result.status === "fulfilled" && result.value) {
-                    this.rejected.set(
-                        batch[index]!.trackReference,
-                        result.value,
-                    );
+                if (result.status !== "fulfilled" || !result.value) {
+                    return;
+                }
+
+                const reference = batch[index]!.trackReference;
+
+                if (typeof result.value === "string") {
+                    this.rejected.set(reference, result.value);
+                } else {
+                    this.details.set(reference, result.value);
                 }
             });
             this.cursor += batch.length;
@@ -101,11 +110,20 @@ export class YoutubePreviewReview {
                 verification: this.progress(),
             },
             tracks: Object.freeze(
-                this.original.tracks.filter(
-                    (track) =>
-                        checked.has(track.trackReference) &&
-                        !this.rejected.has(track.trackReference),
-                ),
+                this.original.tracks
+                    .filter(
+                        (track) =>
+                            checked.has(track.trackReference) &&
+                            !this.rejected.has(track.trackReference),
+                    )
+                    .map((track) => {
+                        // Presentation details never change the frozen audio reference.
+                        const details = this.details.get(track.trackReference);
+
+                        return details
+                            ? Object.freeze({ ...track, ...details })
+                            : track;
+                    }),
             ),
         };
     }

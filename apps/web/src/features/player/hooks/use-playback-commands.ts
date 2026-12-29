@@ -13,7 +13,6 @@ import {
 } from "@discordmusic/web/api/playback";
 import type {
     BrowserPlayback,
-    BrowserTrack,
     QueueOperation,
 } from "@discordmusic/web/api/playback";
 
@@ -23,14 +22,12 @@ export function usePlaybackCommands(
         snapshot,
         channelId,
         csrfToken,
-        catalog,
         canControl,
         busy,
     }: {
         readonly snapshot: BrowserPlayback | null;
         readonly channelId: string;
         readonly csrfToken: string;
-        readonly catalog: BrowserTrack | null;
         readonly canControl: boolean;
         readonly busy: boolean;
     },
@@ -57,10 +54,7 @@ export function usePlaybackCommands(
         }
 
         const current = latest.current;
-        const startReference =
-            requestedTrack ??
-            current?.track?.trackReference ??
-            catalog?.trackReference;
+        const startReference = requestedTrack ?? current?.track?.trackReference;
 
         if (
             !current ||

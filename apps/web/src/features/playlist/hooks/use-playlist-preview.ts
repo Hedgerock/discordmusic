@@ -38,15 +38,17 @@ export function usePlaylistPreview(context: PlaylistContext) {
 
     const [url, setUrl] = useState("");
 
-    const [regularAutoAdd, setRegularAutoAdd] = useState(true);
+    const regularAutoAdd = useState(true);
 
-    const [radioAutoAdd, setRadioAutoAdd] = useState(false);
+    const radioAutoAdd = useState(false);
 
     const [mode, setMode] = useState<SourceMode>("playlist");
 
     const link = useMemo(() => readMusicLink(url.trim(), mode), [url, mode]);
 
-    const autoAdd = mode === "radio" ? radioAutoAdd : regularAutoAdd;
+    // A shared mix pasted into Playlist uses the Radio preference on submit.
+    const [autoAdd, setAutoAdd] =
+        link.mode === "radio" ? radioAutoAdd : regularAutoAdd;
 
     const [message, setMessage] = useState<
         "" | "changed" | "cancelled" | { error: string }
@@ -130,13 +132,11 @@ export function usePlaylistPreview(context: PlaylistContext) {
 
         const sourceUrl = url.trim();
         const searchMode = link.mode;
-        const addImmediately =
-            searchMode === "radio" ? radioAutoAdd : regularAutoAdd;
 
         setMode(searchMode);
         serverImport.clearLinkPreview();
 
-        if (addImmediately && !extend && playback && online && channelId) {
+        if (autoAdd && !extend && playback && online && channelId) {
             selection.reset();
             setMessage("");
             // Edits invalidate the local fallback, never the server import.
@@ -172,7 +172,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
                           previous.limit + playlistPageSize,
                           playlistPreviewLimit,
                       )
-                    : addImmediately
+                    : autoAdd
                       ? playlistPreviewLimit
                       : playlistPageSize;
 
@@ -218,7 +218,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
             );
 
             if (active.current === controller && !controller.signal.aborted) {
-                if (addImmediately && !extend) {
+                if (autoAdd && !extend) {
                     active.current = null;
                     setLoading(false);
                 }
@@ -227,7 +227,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
                     !(await selection.accept(
                         next,
                         previous,
-                        addImmediately,
+                        autoAdd,
                         playback,
                         channelId,
                     ))
@@ -286,6 +286,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
         ),
         selection,
         mode,
+        sourceMode: link.mode,
         url,
         autoAdd,
         loading,
@@ -298,7 +299,7 @@ export function usePlaylistPreview(context: PlaylistContext) {
         showServerStatus,
         changeMode,
         changeUrl,
-        setAutoAdd: mode === "radio" ? setRadioAutoAdd : setRegularAutoAdd,
+        setAutoAdd,
         preview,
         cancelSearch: () => {
             cancel();

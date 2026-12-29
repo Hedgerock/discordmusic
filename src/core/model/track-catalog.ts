@@ -1,5 +1,37 @@
 import type { SessionTrack } from "@discordmusic/core/model/playback-session.js";
 
+export function trackCounts(viewCount: unknown, likeCount: unknown) {
+    const valid = (value: unknown): value is number =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+    return {
+        ...(valid(viewCount) ? { viewCount } : {}),
+        ...(valid(likeCount) ? { likeCount } : {}),
+    };
+}
+
+// Keep the first snapshot so a later import cannot change the playing track.
+export function registerCatalogTrack(
+    catalog: Map<string, SessionTrack>,
+    track: SessionTrack,
+): boolean {
+    const previous = catalog.get(track.trackReference);
+
+    if (!previous) {
+        catalog.set(track.trackReference, track);
+
+        return true;
+    }
+
+    return (
+        previous.title === track.title &&
+        previous.artist === track.artist &&
+        previous.durationSeconds === track.durationSeconds &&
+        previous.attribution === track.attribution &&
+        previous.sourceChannelId === track.sourceChannelId
+    );
+}
+
 export function copyTrackCatalog(
     value: unknown,
 ): readonly SessionTrack[] | undefined {
@@ -39,6 +71,13 @@ export function copyTrackCatalog(
                 artist: track.artist,
                 durationSeconds: track.durationSeconds,
                 attribution: track.attribution,
+                ...(track.trackReference.startsWith("youtube:")
+                    ? trackCounts(track.viewCount, track.likeCount)
+                    : {}),
+                ...(typeof track.sourceChannelId === "string" &&
+                /^[a-zA-Z0-9_-]{1,64}$/.test(track.sourceChannelId)
+                    ? { sourceChannelId: track.sourceChannelId }
+                    : {}),
             }),
         );
     }

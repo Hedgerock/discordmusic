@@ -1,7 +1,10 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
-import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
+import {
+    youtubeDetails,
+    YoutubeExtractor,
+} from "@discordmusic/adapters/youtube/source-metadata.js";
 import { checkYoutubePreviewTrack } from "@discordmusic/adapters/youtube/check-preview-track.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 import { readPlaylistPreview } from "@discordmusic/web/api/playlist-preview.js";
@@ -13,6 +16,128 @@ import {
 } from "../support/youtube-plan.js";
 
 describe("pre-import verification of frozen YouTube entries", () => {
+    it.each([null, undefined, -1, 0.5, "15", NaN, Infinity, 2 ** 53])(
+        "should_omit_invalid_youtube_counts_independently_for_%s",
+        (value) => {
+            //given
+            const metadata = { view_count: value, like_count: 0 };
+
+            //when
+            const details = youtubeDetails(metadata);
+
+            //then
+            expect(details).toEqual({ likeCount: 0 });
+            expect(
+                youtubeDetails({ view_count: 15, like_count: value }),
+            ).toEqual({ viewCount: 15 });
+        },
+    );
+    it.each(["playlist", "radio"] as const)(
+        "should_keep_channel_ids_from_existing_%s_checks_without_changing_frozen_references",
+        async (mode) => {
+            //given
+            const plan = youtubePlan(mode);
+            const channelId = `UC${"y".repeat(22)}`;
+            const extractor = new YoutubeExtractor({
+                executable: "never-spawned.exe",
+            });
+            const metadata = vi
+                .spyOn(extractor, "metadata")
+                .mockImplementation(async (url) => {
+                    const id = new URL(url).searchParams.get("v");
+
+                    return {
+                        id,
+                        duration: 2,
+                        is_live: false,
+                        availability: "public",
+                        view_count: id === "abcdefghijk" ? 1245201 : 0,
+                        like_count: id === "abcdefghijk" ? 48702 : null,
+                        channel_id:
+                            id === "abcdefghijk"
+                                ? channelId
+                                : "../not-a-channel",
+                    };
+                });
+            const library = new YoutubeLibrary(
+                async () => plan,
+                Date.now,
+                checkYoutubePreviewTrack(extractor),
+            );
+            const signal = new AbortController().signal;
+            const preview = await library.preview(
+                "session:guild",
+                sourceUrl,
+                mode,
+                signal,
+                50,
+            );
+
+            //when
+            await library.verify(
+                "session:guild",
+                sourceUrl,
+                preview.previewId!,
+                signal,
+                () => {},
+            );
+            const selected = library.select(
+                "session:guild",
+                sourceUrl,
+                preview.previewId!,
+                youtubeSelection(plan),
+            );
+
+            //then
+            expect(
+                selected.admittedTracks.map((track) => track.sourceChannelId),
+            ).toEqual([channelId, undefined]);
+            expect(selected.admittedTracks[0]).toMatchObject({
+                viewCount: 1245201,
+                likeCount: 48702,
+            });
+            expect(selected.admittedTracks[1]?.viewCount).toBe(0);
+            expect(selected.admittedTracks[1]).not.toHaveProperty("likeCount");
+            expect(selected.trackReferences).toEqual(
+                plan.tracks.map((track) => track.trackReference),
+            );
+            expect(metadata).toHaveBeenCalledTimes(2);
+        },
+    );
+    it("should_capture_the_channel_of_a_single_youtube_track_without_another_request", async () => {
+        //given
+        const extractor = new YoutubeExtractor({
+            executable: "never-spawned.exe",
+        });
+        const channelId = `UC${"x".repeat(22)}`;
+        const metadata = vi.spyOn(extractor, "metadata").mockResolvedValue({
+            id: "abcdefghijk",
+            title: "Song",
+            duration: 2,
+            is_live: false,
+            availability: "public",
+            channel_id: channelId,
+            channel: "Example",
+            view_count: 362010,
+            like_count: 0,
+        });
+
+        //when
+        const plan = await extractor.preview(
+            "https://www.youtube.com/watch?v=abcdefghijk",
+            "track",
+            new AbortController().signal,
+            1,
+        );
+
+        //then
+        expect(plan.tracks[0]).toMatchObject({
+            sourceChannelId: channelId,
+            viewCount: 362010,
+            likeCount: 0,
+        });
+        expect(metadata).toHaveBeenCalledOnce();
+    });
     it("should_exclude_known_unavailable_and_unverified_entries_when_batches_complete", async () => {
         //given
         const plan = youtubePlan("playlist", [

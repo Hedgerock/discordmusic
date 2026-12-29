@@ -4,22 +4,25 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-export default function TooltipButton({
-    label,
-    children,
-    tooltipContent,
-    tooltipClassName = "",
-    overflowSelector,
-    ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+interface TooltipOptions {
     readonly label: string;
     readonly tooltipContent?: ReactNode;
     readonly tooltipClassName?: string;
-    readonly overflowSelector?: string;
-}) {
+    readonly overflowSelector?: string | undefined;
+}
+
+function useTooltip(
+    {
+        label,
+        tooltipContent,
+        tooltipClassName = "",
+        overflowSelector,
+    }: TooltipOptions,
+    preferLeft = false,
+) {
     const id = useId();
 
-    const anchor = useRef<HTMLButtonElement | null>(null);
+    const anchor = useRef<HTMLElement | null>(null);
 
     const tooltip = useRef<HTMLSpanElement | null>(null);
 
@@ -51,6 +54,19 @@ export default function TooltipButton({
         tip.style.maxHeight = `${Math.max(1, height - 16)}px`;
         const size = tip.getBoundingClientRect();
         const button = anchor.current.getBoundingClientRect();
+        const beside = button.left - 8 - size.width;
+
+        if (preferLeft && beside >= left && button.left <= right) {
+            const centered = button.top + (button.height - size.height) / 2;
+
+            setPosition({
+                left: beside,
+                top: Math.max(top, Math.min(centered, bottom - size.height)),
+            });
+
+            return;
+        }
+
         const above = button.top - 8 - size.height;
         const below = button.bottom + 8;
         const preferred =
@@ -68,7 +84,7 @@ export default function TooltipButton({
             ),
             top: Math.max(top, Math.min(preferred, bottom - size.height)),
         });
-    }, [open, label]);
+    }, [open, label, preferLeft]);
 
     useEffect(() => {
         if (!open) {
@@ -97,7 +113,7 @@ export default function TooltipButton({
         };
     }, [open]);
 
-    const show = (button: HTMLButtonElement) => {
+    const show = (button: HTMLElement) => {
         if (open) {
             return;
         }
@@ -115,6 +131,90 @@ export default function TooltipButton({
         setOpen(true);
     };
 
+    const overlay =
+        open &&
+        createPortal(
+            <span
+                ref={tooltip}
+                id={id}
+                role="tooltip"
+                className={`action-tooltip ${tooltipClassName}`}
+                style={{
+                    left: position?.left ?? 0,
+                    top: position?.top ?? 0,
+                    visibility: position ? "visible" : "hidden",
+                }}
+            >
+                {tooltipContent ?? label}
+            </span>,
+            anchor.current?.closest("dialog") ?? document.body,
+        );
+
+    return {
+        show,
+        hide: () => setOpen(false),
+        touchName,
+        description: open ? id : undefined,
+        overlay,
+    };
+}
+
+export function TooltipLink({
+    href,
+    label,
+    tooltip,
+    preferLeft,
+    className,
+    children,
+}: {
+    readonly href: string;
+    readonly label: string;
+    readonly tooltip: string;
+    readonly preferLeft?: boolean;
+    readonly className: string;
+    readonly children: ReactNode;
+}) {
+    const { show, hide, description, overlay } = useTooltip(
+        { label: tooltip },
+        preferLeft,
+    );
+
+    return (
+        <>
+            <a
+                className={className}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={label}
+                aria-describedby={description}
+                onFocus={(event) => show(event.currentTarget)}
+                onBlur={hide}
+                onMouseEnter={(event) => show(event.currentTarget)}
+                onMouseLeave={hide}
+            >
+                {children}
+            </a>
+            {overlay}
+        </>
+    );
+}
+
+export default function TooltipButton({
+    label,
+    children,
+    tooltipContent,
+    tooltipClassName = "",
+    overflowSelector,
+    ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & TooltipOptions) {
+    const { show, hide, touchName, description, overlay } = useTooltip({
+        label,
+        tooltipContent,
+        tooltipClassName,
+        overflowSelector,
+    });
+
     return (
         <>
             <button
@@ -122,7 +222,7 @@ export default function TooltipButton({
                 {...props}
                 aria-label={label}
                 aria-describedby={
-                    [props["aria-describedby"], open ? id : undefined]
+                    [props["aria-describedby"], description]
                         .filter(Boolean)
                         .join(" ") || undefined
                 }
@@ -154,7 +254,7 @@ export default function TooltipButton({
                         return;
                     }
 
-                    setOpen(false);
+                    hide();
                 }}
                 onFocus={(event) => {
                     props.onFocus?.(event);
@@ -163,35 +263,19 @@ export default function TooltipButton({
                 onBlur={(event) => {
                     props.onBlur?.(event);
                     touchName.current = false;
-                    setOpen(false);
+                    hide();
                 }}
                 onKeyDown={(event) => {
                     props.onKeyDown?.(event);
 
                     if (event.key === "Escape") {
-                        setOpen(false);
+                        hide();
                     }
                 }}
             >
                 {children}
             </button>
-            {open &&
-                createPortal(
-                    <span
-                        ref={tooltip}
-                        id={id}
-                        role="tooltip"
-                        className={`action-tooltip ${tooltipClassName}`}
-                        style={{
-                            left: position?.left ?? 0,
-                            top: position?.top ?? 0,
-                            visibility: position ? "visible" : "hidden",
-                        }}
-                    >
-                        {tooltipContent ?? label}
-                    </span>,
-                    anchor.current?.closest("dialog") ?? document.body,
-                )}
+            {overlay}
         </>
     );
 }

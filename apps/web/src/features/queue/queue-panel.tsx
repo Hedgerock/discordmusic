@@ -5,6 +5,10 @@ import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import { useQueueReorder } from "@discordmusic/web/features/queue/hooks/use-queue-reorder";
 import type { QueueOptions } from "@discordmusic/web/features/queue/hooks/use-queue-reorder";
 import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
+import {
+    TrackArtist,
+    TrackSource,
+} from "@discordmusic/web/features/player/track-source";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
@@ -41,6 +45,7 @@ function QueueRow({
     const { locale } = useLocale();
 
     const t = queueMessages[locale];
+    const isVideo = track.trackReference.startsWith("youtube:");
     const { pointerStart, begin, handleKey } = grip;
     const activate = () => {
         void onCommand({ action: "activate", itemId: item.itemId });
@@ -70,7 +75,7 @@ function QueueRow({
             </div>
             <div className="queue-metadata">
                 <TooltipButton
-                    label={track.title}
+                    label={t.playNow(track.title)}
                     className="queue-title"
 
                     disabled={!canPlay}
@@ -78,19 +83,15 @@ function QueueRow({
                 >
                     {track.title}
                 </TooltipButton>
-                <p className="queue-artist" title={track.artist}>
-                    {track.artist}
-                </p>
+                <TrackArtist track={track} className="queue-artist" />
                 <QueueContributor contributor={item.addedBy} />
-                <details>
-                    <summary>{t.details}</summary>
-                    <p>{track.attribution}</p>
-                </details>
+                {!isVideo && <TrackSource track={track} details={t.details} />}
             </div>
             <span className="queue-duration">
                 {formatPlaybackTime(track.durationSeconds * 1000)}
             </span>
             <div className="queue-row-actions">
+                {isVideo && <TrackSource track={track} preferLeft />}
                 <TooltipButton
                     label={t.move(index + 1, track.title)}
                     className="queue-button queue-grip"
@@ -161,7 +162,7 @@ export default function QueuePanel(options: QueueOptions) {
             <div className="queue-scroll">
                 {!snapshot.upcoming.length ? (
                     <div className="queue-empty">
-                        {online && (
+                        {online && snapshot.state !== "idle" && (
                             <MusicMascot
                                 mood={
                                     snapshot.state === "playing"
