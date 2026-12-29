@@ -6,7 +6,8 @@ import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { roomError, roomMessages } from "@discordmusic/web/i18n/room-messages";
 import type { BrowserGuild } from "@discordmusic/web/api/auth";
 import GuildIcon from "@discordmusic/web/features/room/guild-icon";
-import ActionButton from "@discordmusic/web/ui/action-button";
+import ActionButton, { ActionIcon } from "@discordmusic/web/ui/action-button";
+import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 import { useTextChannel } from "@discordmusic/web/features/room/hooks/use-text-channel";
 import type { TextChannelActions } from "@discordmusic/web/features/room/hooks/use-text-channel";
 
@@ -73,15 +74,16 @@ export function ChannelAction({ guild, open }: ChannelActionProps) {
                 guild.setupRequired && <span>{t.required}</span>
             )}
             {guild.canSetTextChannel && (
-                <button
-                    type="button"
+                <TooltipButton
                     aria-haspopup="dialog"
-                    aria-label={`${t.channel} — ${guild.name}`}
+                    label={`${t.channel} — ${guild.name}`}
+                    tooltipContent={t.channel}
+                    overflowSelector=".channel-action-label"
                     onClick={() => open(guild.id)}
                 >
-                    <span aria-hidden="true">#</span>{" "}
-                    {guild.setupRequired ? t.configure : t.channel}
-                </button>
+                    <ActionIcon kind="channel" />
+                    <span className="channel-action-label">{t.channel}</span>
+                </TooltipButton>
             )}
         </div>
     );
@@ -183,20 +185,18 @@ export function TextChannelDialog({
                 </p>
             </div>
             <div className="text-channel-buttons">
-                <button
-                    type="button"
+                <ActionButton
+                    label={t.reload}
+                    kind="refresh"
                     onClick={reload}
                     disabled={loading || saving}
-                >
-                    {t.reload}
-                </button>
-                <button
-                    type="button"
+                />
+                <ActionButton
+                    label={t.save}
+                    kind="confirm"
                     onClick={() => void save()}
                     disabled={blocked}
-                >
-                    {t.save}
-                </button>
+                />
             </div>
         </dialog>
     );

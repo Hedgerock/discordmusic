@@ -6,6 +6,8 @@ import type { RefObject } from "react";
 interface Row {
     readonly node: HTMLElement;
     readonly rect: DOMRect;
+    readonly top: number;
+    readonly moving: boolean;
 }
 
 export function useQueueMotion(
@@ -36,6 +38,8 @@ export function useQueueMotion(
             rows.set(node.dataset.queueMotionId!, {
                 node,
                 rect: node.getBoundingClientRect(),
+                top: node.offsetTop,
+                moving: node.matches(".queue-drag-slot, .queue-keyboard-slot"),
             });
         }
 
@@ -75,15 +79,24 @@ export function useQueueMotion(
 
             const old = before.rows.get(id);
 
+            if (
+                row.moving ||
+                old?.moving ||
+                row.node.matches(":focus-within")
+            ) {
+                budget++;
+                continue;
+            }
+
             if (!old) {
                 animate(row.node, [{ opacity: 0 }, { opacity: 1 }]);
             } else if (
-                Math.abs(old.rect.top - row.rect.top) > 1 ||
+                Math.abs(old.top - row.top) > 1 ||
                 Math.abs(old.rect.left - row.rect.left) > 1
             ) {
                 animate(row.node, [
                     {
-                        transform: `translate(${old.rect.left - row.rect.left}px, ${old.rect.top - row.rect.top}px)`,
+                        transform: `translate(${old.rect.left - row.rect.left}px, ${old.top - row.top}px)`,
                     },
                     { transform: "translate(0,0)" },
                 ]);
@@ -154,8 +167,14 @@ export function useQueueMotion(
         };
         const media = window.matchMedia("(prefers-reduced-motion: reduce)");
         const node = container.current;
+        const onScroll = () => {
+            // During a drag, offsets are relative to the list, not the viewport.
+            if (!node?.querySelector(".queue-drag-slot")) {
+                reset();
+            }
+        };
 
-        node?.addEventListener("scroll", reset, {
+        node?.addEventListener("scroll", onScroll, {
             capture: true,
             passive: true,
         });
@@ -164,7 +183,7 @@ export function useQueueMotion(
         media.addEventListener("change", reset);
 
         return () => {
-            node?.removeEventListener("scroll", reset, true);
+            node?.removeEventListener("scroll", onScroll, true);
             window.removeEventListener("resize", reset);
             document.removeEventListener("visibilitychange", reset);
             media.removeEventListener("change", reset);

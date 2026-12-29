@@ -4,6 +4,7 @@ import { importExclusionReason } from "@discordmusic/web/i18n/playlist-errors";
 import type { usePlaylistSelection } from "@discordmusic/web/features/playlist/hooks/use-playlist-selection";
 import ActionButton from "@discordmusic/web/ui/action-button";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
+import { OverflowText } from "@discordmusic/web/ui/tooltip-button";
 import { playlistPreviewLimit } from "@discordmusic/web/api/playlist-preview";
 import type { BrowserPlaylistPreview } from "@discordmusic/web/api/playlist-preview";
 
@@ -118,12 +119,12 @@ export default function PlaylistSelection({
                                         )
                                     }
                                 />
-                                <span
+                                <OverflowText
+                                    as="span"
                                     className="playlist-preview-title"
-                                    title={item.title}
                                 >
-                                    {item.position + 1}. {item.title}
-                                </span>
+                                    {`${item.position + 1}. ${item.title}`}
+                                </OverflowText>
                             </label>
                             <span id={`${inputId}-reason-${index}`}>
                                 {item.status === "admitted"

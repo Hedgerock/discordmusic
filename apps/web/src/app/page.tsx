@@ -6,6 +6,7 @@ import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { readHealth } from "@discordmusic/web/api/health";
 import type { HealthStatus } from "@discordmusic/web/api/health";
 import ActionButton from "@discordmusic/web/ui/action-button";
+import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 import AuthPanel from "@discordmusic/web/features/session/auth-panel";
 
 type ConnectionState = HealthStatus | "loading" | "failed";
@@ -19,24 +20,22 @@ function LanguageSwitch() {
             role="group"
             aria-label={messages.language}
         >
-            <button
-                type="button"
+            <TooltipButton
                 lang="ru"
-                aria-label="Русский"
+                label="Русский"
                 aria-pressed={ready && locale === "ru"}
                 onClick={() => selectLocale("ru")}
             >
                 RU
-            </button>
-            <button
-                type="button"
+            </TooltipButton>
+            <TooltipButton
                 lang="en"
-                aria-label="English"
+                label="English"
                 aria-pressed={ready && locale === "en"}
                 onClick={() => selectLocale("en")}
             >
                 EN
-            </button>
+            </TooltipButton>
         </div>
     );
 }

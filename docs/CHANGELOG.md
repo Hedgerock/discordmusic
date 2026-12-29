@@ -97,6 +97,27 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- A pencil on each queued track opens the position controls. Space on the handle
+  still works. New tracks appended during editing preserve the chosen position.
+  A removal, reorder or session change cancels the pending move. Clicking Cancel
+  keeps focus on the list without reopening the pencil hint. Keyboard
+  cancellation returns focus to the original control.
+- Opening history focuses its heading. Closing it restores focus without
+  reopening the tooltip. Names and titles have text hints only when clipped. The
+  palette highlights only its clickable labels and controls.
+- Escape cancels a pending move even outside the queue, after any open dialog or
+  palette closes. Space on the list keeps its scroll position while a track
+  starts.
+
+- Queue moves now have six compact SVG buttons with keyboard hints. Music
+  sources, history and the empty player use icons with localized tooltips.
+  History counts and the message channel label stay visible.
+- The visualizer palette stays highlighted while open. Escape returns focus to
+  the palette button. Clicking outside closes it and leaves focus at the click.
+- Keyboard moves keep the selected queue card in view. Playing a card moves
+  focus to a neighbour or the empty queue. Wheel input during a drag reverses
+  direction immediately and stops automatic scrolling at the current edge.
+
 - YouTube queue cards link directly to the video below the drag handle. On
   narrow cards the handle separates the link from Remove. Audius credits still
   expand in place.

@@ -4,7 +4,23 @@ import type { ButtonHTMLAttributes } from "react";
 
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 
+const paths = {
+    first: "M5 4h14M12 20V8m-6 6 6-6 6 6",
+    up: "M12 20V4m-7 7 7-7 7 7",
+    down: "M12 4v16m-7-7 7 7 7-7",
+    last: "M5 20h14M12 4v12m-6-6 6 6 6-6",
+    confirm: "m5 12 4.5 4.5L19 7",
+    edit: "M4 16 16.5 3.5a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8 20l-5 1 1-5Zm10-10 4 4M13 21h8",
+    channel: "M10 4 6 20M18 4l-4 16M4 9h17M3 15h17",
+    track: "M9 17V6l11-2v11M9 17a3 2.5 0 1 1-6 0 3 2.5 0 0 1 6 0m11-2a3 2.5 0 1 1-6 0 3 2.5 0 0 1 6 0",
+    playlist:
+        "M3 5h13M3 11h8M3 17h6M17 17V9l4 1m-4 7a3 2.5 0 1 1-6 0 3 2.5 0 0 1 6 0",
+    radio: "M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+    excluded: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 12h8",
+};
+
 export type ActionKind =
+    | keyof typeof paths
     | "history"
     | "reset"
     | "refresh"
@@ -33,7 +49,9 @@ export function ActionIcon({ kind }: { readonly kind: ActionKind }) {
             aria-hidden="true"
             focusable="false"
         >
-            {kind === "history" ? (
+            {Object.hasOwn(paths, kind) ? (
+                <path d={paths[kind as keyof typeof paths]} />
+            ) : kind === "history" ? (
                 <>
                     <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2" />
                 </>

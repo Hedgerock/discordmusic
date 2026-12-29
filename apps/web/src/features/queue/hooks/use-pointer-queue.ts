@@ -3,6 +3,8 @@
 import { useEffect, useRef } from "react";
 import type { PointerEvent, RefObject } from "react";
 
+import { createDragScroll } from "@discordmusic/web/features/queue/drag-scroll";
+
 export function usePointerQueue(
     container: RefObject<HTMLDivElement | null>,
     identity: string,
@@ -71,14 +73,7 @@ export function usePointerQueue(
         let finished = false;
         const pointerId = event.pointerId;
         let lastFrame = performance.now();
-        let scrollPosition = viewport.scrollTop;
-        let wheelTarget: number | undefined;
-        let wheelUntil = 0;
-        const clampScroll = (top: number) =>
-            Math.max(
-                0,
-                Math.min(viewport.scrollHeight - viewport.clientHeight, top),
-            );
+        const scroll = createDragScroll(viewport.scrollTop);
 
         handle.setPointerCapture(pointerId);
         latest.current.start(id);
@@ -150,43 +145,14 @@ export function usePointerQueue(
             );
 
             ghost.style.transform = `translate(${x}px, ${y}px)`;
-            const elapsed = Math.max(0, Math.min(now - lastFrame, 32));
+            const scrollPosition = scroll.step(
+                now - lastFrame,
+                pointer.y - area.top,
+                height,
+                viewport.scrollHeight - viewport.clientHeight,
+            );
 
             lastFrame = now;
-
-            if (wheelTarget !== undefined) {
-                const distance = wheelTarget - scrollPosition;
-
-                if (Math.abs(distance) <= 0.5) {
-                    scrollPosition = wheelTarget;
-
-                    if (now >= wheelUntil) {
-                        wheelTarget = undefined;
-                    }
-                } else {
-                    scrollPosition +=
-                        Math.sign(distance) *
-                        Math.min(
-                            Math.abs(distance) * (1 - Math.exp(-elapsed / 80)),
-                            elapsed * 0.85,
-                        );
-                }
-            } else {
-                const zone = Math.min(52, height / 3);
-                const towardTop = Math.max(
-                    0,
-                    1 - (pointer.y - area.top) / zone,
-                );
-                const towardBottom = Math.max(
-                    0,
-                    1 - (area.bottom - pointer.y) / zone,
-                );
-                const speed = 0.42 * (towardBottom ** 2 - towardTop ** 2);
-
-                scrollPosition += speed * elapsed;
-            }
-
-            scrollPosition = clampScroll(scrollPosition);
 
             if (viewport.scrollTop !== Math.round(scrollPosition)) {
                 viewport.scrollTop = scrollPosition;
@@ -260,13 +226,13 @@ export function usePointerQueue(
                     : value.deltaMode === WheelEvent.DOM_DELTA_LINE
                       ? 20
                       : 1;
-            const delta = Math.max(
-                -viewport.clientHeight,
-                Math.min(viewport.clientHeight, value.deltaY * unit),
-            );
+            const area = bounds();
 
-            wheelTarget = clampScroll((wheelTarget ?? scrollPosition) + delta);
-            wheelUntil = performance.now() + 180;
+            scroll.wheel(
+                value.deltaY * unit,
+                pointer.y - area.top,
+                area.bottom - area.top,
+            );
         };
         const key = (value: KeyboardEvent) => {
             if (value.key === "Escape") {

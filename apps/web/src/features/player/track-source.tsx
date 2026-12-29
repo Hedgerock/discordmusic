@@ -1,6 +1,6 @@
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { playerMessages } from "@discordmusic/web/i18n/player-messages";
-import { TooltipLink } from "@discordmusic/web/ui/tooltip-button";
+import { OverflowText, TooltipLink } from "@discordmusic/web/ui/tooltip-button";
 import type { BrowserTrack } from "@discordmusic/web/api/playback";
 
 function ExternalIcon() {
@@ -41,9 +41,7 @@ export function TrackArtist({
         !/^UC[\w-]{22}$/.test(id)
     ) {
         return (
-            <p className={className} title={track.artist}>
-                {track.artist}
-            </p>
+            <OverflowText className={className}>{track.artist}</OverflowText>
         );
     }
 

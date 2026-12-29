@@ -62,6 +62,7 @@ export default function AuthPanel({
                             name={view.session.user.displayName}
                             avatarUrl={view.session.user.avatarUrl}
                             className="account-name"
+                            onlyIfClipped
                         />
                     </div>
                 )}

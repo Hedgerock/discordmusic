@@ -1,10 +1,11 @@
 "use client";
 
 import type { KeyboardEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import type { MoveNotice } from "@discordmusic/web/i18n/queue-messages";
 import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
+import { useQueueFocus } from "@discordmusic/web/features/queue/hooks/use-queue-focus";
 import { useQueueMotion } from "@discordmusic/web/features/queue/hooks/use-queue-motion";
 import { usePointerQueue } from "@discordmusic/web/features/queue/hooks/use-pointer-queue";
 import type {
@@ -15,7 +16,8 @@ import type {
 interface Draft {
     itemId: string;
     version: number;
-    sessionId: string;
+    identity: string;
+    order: readonly string[];
     index: number;
     keyboard: boolean;
 }
@@ -41,9 +43,7 @@ export function useQueueReorder({
 
     const [notice, setNotice] = useState<MoveNotice>("");
 
-    const pendingFocus = useRef<string | null>(null);
-
-    const heading = useRef<HTMLHeadingElement | null>(null);
+    const remember = useQueueFocus(motion, snapshot, disabled, draft);
 
     useQueueMotion(
         motion,
@@ -55,46 +55,61 @@ export function useQueueReorder({
         draftRef.current = value;
         setDraft(value);
     };
-    const restoreFocus = () => {
-        const id = pendingFocus.current;
+    const active = hasActiveQueue(snapshot);
+    const identity = `${snapshot.runtimeId}:${snapshot.sessionId}:${snapshot.currentItemId}`;
 
-        if (!id || disabled) {
+    useLayoutEffect(() => {
+        if (!draft) {
             return;
         }
 
-        const target = motion.current?.querySelector<HTMLButtonElement>(
-            `[data-move-id="${id}"]`,
-        );
+        if (online && active && draft.identity === identity) {
+            if (draft.version === snapshot.queueVersion) {
+                return;
+            }
 
-        if (target && !target.disabled) {
-            target.focus({ preventScroll: true });
-            pendingFocus.current = null;
-        } else if (!target) {
-            heading.current?.focus({ preventScroll: true });
-            pendingFocus.current = null;
+            // Appending verified entries leaves every existing slot intact.
+            if (
+                draft.keyboard &&
+                snapshot.queueVersion > draft.version &&
+                snapshot.upcoming.length > draft.order.length &&
+                draft.order.every(
+                    (id, i) => snapshot.upcoming[i]?.itemId === id,
+                )
+            ) {
+                updateDraft({
+                    ...draft,
+                    version: snapshot.queueVersion,
+                    order: snapshot.upcoming.map((item) => item.itemId),
+                });
+
+                return;
+            }
         }
+
+        remember(draft.itemId, "move", draft.keyboard);
+        updateDraft(null);
+        setNotice("changed");
+    }, [
+        draft,
+        online,
+        active,
+        identity,
+        snapshot.queueVersion,
+        snapshot.upcoming,
+        remember,
+    ]);
+
+    const runRowCommand: QueueOptions["onCommand"] = (operation) => {
+        if (operation.action === "activate") {
+            remember(operation.itemId, "activate");
+        }
+
+        return onCommand(operation);
     };
-    const active = hasActiveQueue(snapshot);
-
-    useEffect(() => {
-        if (
-            draft &&
-            (!online ||
-                draft.version !== snapshot.queueVersion ||
-                draft.sessionId !== snapshot.sessionId)
-        ) {
-            pendingFocus.current = draft.itemId;
-            updateDraft(null);
-            setNotice("changed");
-        }
-    }, [draft, online, snapshot.queueVersion, snapshot.sessionId]);
-
-    useEffect(() => {
-        restoreFocus();
-    }, [disabled, snapshot.queueVersion]);
 
     const begin = (itemId: string, keyboard: boolean) => {
-        if (disabled || !active) {
+        if (disabled || !online || !active || draftRef.current) {
             return;
         }
 
@@ -103,20 +118,25 @@ export function useQueueReorder({
             keyboard,
             index: snapshot.upcoming.findIndex((x) => x.itemId === itemId),
             version: snapshot.queueVersion,
-            sessionId: snapshot.sessionId!,
+            identity,
+            order: snapshot.upcoming.map((item) => item.itemId),
         });
         setNotice("");
     };
-    const cancel = () => {
-        const id = draftRef.current?.itemId;
+    const cancel = (restoreCard = true) => {
+        const current = draftRef.current;
+
+        if (!restoreCard) {
+            // Keep Space scoped to the list without reopening the edit tooltip.
+            motion.current
+                ?.querySelector<HTMLElement>(".queue-scroll")
+                ?.focus({ preventScroll: true });
+        } else if (current) {
+            remember(current.itemId, "move", current.keyboard);
+        }
 
         updateDraft(null);
         setNotice("cancelled");
-
-        if (id) {
-            pendingFocus.current = id;
-            restoreFocus();
-        }
     };
     const choose = (index: number) => {
         const current = draftRef.current;
@@ -132,8 +152,10 @@ export function useQueueReorder({
         if (
             !current ||
             disabled ||
+            !online ||
+            !active ||
             current.version !== snapshot.queueVersion ||
-            current.sessionId !== snapshot.sessionId
+            current.identity !== identity
         ) {
             return;
         }
@@ -141,6 +163,7 @@ export function useQueueReorder({
         const id = current.itemId;
         const rest = snapshot.upcoming.filter((x) => x.itemId !== id);
 
+        remember(id, "move", current.keyboard);
         updateDraft(null);
 
         if (
@@ -159,14 +182,12 @@ export function useQueueReorder({
         });
 
         setNotice(accepted ? "updated" : "unconfirmed");
-        pendingFocus.current = id;
-        restoreFocus();
     };
 
     const pointerStart = usePointerQueue(
         motion,
         `${snapshot.runtimeId}:${snapshot.sessionId}:${snapshot.queueVersion}`,
-        !disabled && active && online,
+        !disabled && active && online && !draft?.keyboard,
         {
             start: (id) => begin(id, false),
             move: choose,
@@ -189,51 +210,53 @@ export function useQueueReorder({
 
     const positions = new Map(order.map((item, index) => [item.itemId, index]));
 
-    function handleKey(
-        event: KeyboardEvent<HTMLButtonElement>,
-        itemId: string,
+    function moveByKey(
+        key: string,
+        source: "keyboard" | "pointer" = "keyboard",
     ) {
-        if (!draft?.keyboard || draft.itemId !== itemId) {
+        const current = draftRef.current;
+
+        if (!current?.keyboard) {
             return;
         }
 
-        if (
-            [
-                "ArrowUp",
-                "ArrowDown",
-                "Home",
-                "End",
-                "Enter",
-                "Escape",
-                " ",
-            ].includes(event.key)
-        ) {
-            event.preventDefault();
+        if (key === "ArrowUp") {
+            choose(current.index - 1);
+        } else if (key === "ArrowDown") {
+            choose(current.index + 1);
+        } else if (key === "Home") {
+            choose(0);
+        } else if (key === "End") {
+            choose(snapshot.upcoming.length - 1);
+        } else if (key === "Escape") {
+            cancel(source === "keyboard");
+        } else if (key === "Enter" || key === " ") {
+            void commit();
+        }
+    }
+
+    function handleKey(event: KeyboardEvent, itemId?: string) {
+        if (!draft?.keyboard || (itemId && draft.itemId !== itemId)) {
+            return;
         }
 
-        if (event.key === "ArrowUp") {
-            choose(draft.index - 1);
-        } else if (event.key === "ArrowDown") {
-            choose(draft.index + 1);
-        } else if (event.key === "Home") {
-            choose(0);
-        } else if (event.key === "End") {
-            choose(snapshot.upcoming.length - 1);
-        } else if (event.key === "Escape") {
-            cancel();
-        } else if (event.key === "Enter" || event.key === " ") {
-            void commit();
+        // Inside the move controls, Enter and Space click the focused button.
+        if (
+            ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key) ||
+            (itemId && (event.key === "Enter" || event.key === " "))
+        ) {
+            event.preventDefault();
+            moveByKey(event.key);
         }
     }
 
     return {
         motion,
-        heading,
+        runRowCommand,
         notice,
         draft,
         positions,
-        commit,
-        cancel,
-        grip: { begin, pointerStart, handleKey },
+        moveByKey,
+        grip: { begin, pointerStart, handleKey, commit },
     };
 }

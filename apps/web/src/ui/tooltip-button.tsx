@@ -1,162 +1,38 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { createPortal } from "react-dom";
 
-interface TooltipOptions {
-    readonly label: string;
-    readonly tooltipContent?: ReactNode;
-    readonly tooltipClassName?: string;
-    readonly overflowSelector?: string | undefined;
-}
+import { useTooltip } from "@discordmusic/web/ui/use-tooltip";
+import type { TooltipOptions } from "@discordmusic/web/ui/use-tooltip";
 
-function useTooltip(
-    {
-        label,
-        tooltipContent,
-        tooltipClassName = "",
-        overflowSelector,
-    }: TooltipOptions,
-    preferLeft = false,
-) {
-    const id = useId();
+export function OverflowText({
+    as: Tag = "p",
+    className,
+    children,
+}: {
+    readonly as?: "p" | "span";
+    readonly className: string;
+    readonly children: string;
+}) {
+    const { show, hide, description, overlay } = useTooltip({
+        label: children,
+        overflowSelector: ":scope",
+    });
 
-    const anchor = useRef<HTMLElement | null>(null);
-
-    const tooltip = useRef<HTMLSpanElement | null>(null);
-
-    const touchName = useRef(false);
-
-    const [open, setOpen] = useState(false);
-
-    const [position, setPosition] = useState<{
-        left: number;
-        top: number;
-    } | null>(null);
-
-    useLayoutEffect(() => {
-        if (!open || !anchor.current || !tooltip.current) {
-            return;
-        }
-
-        const viewport = window.visualViewport;
-        const left = (viewport?.offsetLeft ?? 0) + 8;
-        const top = (viewport?.offsetTop ?? 0) + 8;
-        const width = viewport?.width ?? document.documentElement.clientWidth;
-        const height =
-            viewport?.height ?? document.documentElement.clientHeight;
-        const right = left + Math.max(0, width - 16);
-        const bottom = top + Math.max(0, height - 16);
-        const tip = tooltip.current;
-
-        tip.style.maxWidth = `${Math.max(1, Math.min(240, width - 16))}px`;
-        tip.style.maxHeight = `${Math.max(1, height - 16)}px`;
-        const size = tip.getBoundingClientRect();
-        const button = anchor.current.getBoundingClientRect();
-        const beside = button.left - 8 - size.width;
-
-        if (preferLeft && beside >= left && button.left <= right) {
-            const centered = button.top + (button.height - size.height) / 2;
-
-            setPosition({
-                left: beside,
-                top: Math.max(top, Math.min(centered, bottom - size.height)),
-            });
-
-            return;
-        }
-
-        const above = button.top - 8 - size.height;
-        const below = button.bottom + 8;
-        const preferred =
-            above >= top || button.top - top >= bottom - button.bottom
-                ? above
-                : below;
-
-        setPosition({
-            left: Math.max(
-                left,
-                Math.min(
-                    button.left + (button.width - size.width) / 2,
-                    right - size.width,
-                ),
-            ),
-            top: Math.max(top, Math.min(preferred, bottom - size.height)),
-        });
-    }, [open, label, preferLeft]);
-
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-
-        const hide = () => setOpen(false);
-        const escape = (event: KeyboardEvent) => {
-            if (event.key === "Escape") {
-                hide();
-            }
-        };
-
-        window.addEventListener("scroll", hide, true);
-        window.addEventListener("resize", hide);
-        window.addEventListener("keydown", escape);
-        window.visualViewport?.addEventListener("resize", hide);
-        window.visualViewport?.addEventListener("scroll", hide);
-
-        return () => {
-            window.removeEventListener("scroll", hide, true);
-            window.removeEventListener("resize", hide);
-            window.removeEventListener("keydown", escape);
-            window.visualViewport?.removeEventListener("resize", hide);
-            window.visualViewport?.removeEventListener("scroll", hide);
-        };
-    }, [open]);
-
-    const show = (button: HTMLElement) => {
-        if (open) {
-            return;
-        }
-
-        if (overflowSelector) {
-            const text = button.querySelector(overflowSelector);
-
-            if (!text || text.scrollWidth <= text.clientWidth) {
-                return;
-            }
-        }
-
-        anchor.current = button;
-        setPosition(null);
-        setOpen(true);
-    };
-
-    const overlay =
-        open &&
-        createPortal(
-            <span
-                ref={tooltip}
-                id={id}
-                role="tooltip"
-                className={`action-tooltip ${tooltipClassName}`}
-                style={{
-                    left: position?.left ?? 0,
-                    top: position?.top ?? 0,
-                    visibility: position ? "visible" : "hidden",
-                }}
+    return (
+        <>
+            <Tag
+                className={className}
+                aria-describedby={description}
+                onMouseEnter={({ currentTarget }) => show(currentTarget)}
+                onMouseLeave={hide}
             >
-                {tooltipContent ?? label}
-            </span>,
-            anchor.current?.closest("dialog") ?? document.body,
-        );
-
-    return {
-        show,
-        hide: () => setOpen(false),
-        touchName,
-        description: open ? id : undefined,
-        overlay,
-    };
+                {children}
+            </Tag>
+            {overlay}
+        </>
+    );
 }
 
 export function TooltipLink({
@@ -206,8 +82,18 @@ export default function TooltipButton({
     tooltipContent,
     tooltipClassName = "",
     overflowSelector,
+    waitForMouseMove = false,
     ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & TooltipOptions) {
+}: ButtonHTMLAttributes<HTMLButtonElement> &
+    TooltipOptions & {
+        readonly waitForMouseMove?: boolean;
+    }) {
+    const dialogTrigger = props["aria-haspopup"] === "dialog";
+    // Closing a panel can expose a button under a stationary pointer.
+    const requireMotion = dialogTrigger || waitForMouseMove;
+
+    const returning = useRef(false);
+
     const { show, hide, touchName, description, overlay } = useTooltip({
         label,
         tooltipContent,
@@ -237,10 +123,32 @@ export default function TooltipButton({
                         show(event.currentTarget);
                     }
                 }}
+                onClick={(event) => {
+                    if (dialogTrigger) {
+                        returning.current = true;
+                        hide();
+                    }
+
+                    props.onClick?.(event);
+                }}
                 onMouseEnter={(event) => {
                     props.onMouseEnter?.(event);
-                    show(event.currentTarget);
+
+                    if (!requireMotion) {
+                        show(event.currentTarget);
+                    }
                 }}
+                onMouseMove={
+                    requireMotion
+                        ? (event) => {
+                              props.onMouseMove?.(event);
+
+                              if (!description) {
+                                  show(event.currentTarget);
+                              }
+                          }
+                        : props.onMouseMove
+                }
                 onMouseLeave={(event) => {
                     props.onMouseLeave?.(event);
 
@@ -258,6 +166,14 @@ export default function TooltipButton({
                 }}
                 onFocus={(event) => {
                     props.onFocus?.(event);
+
+                    // Native dialog focus restoration is not a new visit via Tab.
+                    if (returning.current) {
+                        returning.current = false;
+
+                        return;
+                    }
+
                     show(event.currentTarget);
                 }}
                 onBlur={(event) => {

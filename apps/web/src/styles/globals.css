@@ -451,8 +451,16 @@ main {
 .visualization-settings .visualization-color,
 .visualization-settings .visualization-auto {
     display: flex;
+    justify-self: start;
+    max-width: 100%;
     align-items: center;
     gap: 12px;
+    cursor: pointer;
+    border-radius: 6px;
+}
+.visualization-settings label:is(:hover, :focus-within) {
+    color: #bce8af;
+    background: #bce8af12;
 }
 .visualization-color input {
     width: 48px;
@@ -463,6 +471,7 @@ main {
     cursor: pointer;
 }
 .visualization-auto input {
+    cursor: pointer;
     width: 18px;
     height: 18px;
     accent-color: #b8efb3;

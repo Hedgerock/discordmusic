@@ -11,7 +11,8 @@ import QueueHistory from "@discordmusic/web/features/queue/queue-history";
 import { usePlaylistPreview } from "@discordmusic/web/features/playlist/hooks/use-playlist-preview";
 import type { PlaylistContext } from "@discordmusic/web/features/playlist/hooks/use-playlist-preview";
 import PlaylistSelection from "@discordmusic/web/features/playlist/playlist-selection";
-import ActionButton from "@discordmusic/web/ui/action-button";
+import ActionButton, { ActionIcon } from "@discordmusic/web/ui/action-button";
+import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 import BackgroundImportStatus from "@discordmusic/web/features/playlist/background-import-status";
 import { upcomingQueueLimit } from "@discordmusic/web/api/playback";
 
@@ -102,15 +103,15 @@ function PlaylistForm({
                             ["radio", t.modes.radio],
                         ] as const
                     ).map(([value, label]) => (
-                        <button
-                            type="button"
+                        <TooltipButton
                             key={value}
+                            label={label}
                             aria-pressed={mode === value}
                             disabled={importing}
                             onClick={() => changeMode(value)}
                         >
-                            {label}
-                        </button>
+                            <ActionIcon kind={value} />
+                        </TooltipButton>
                     ))}
                 </div>
             </div>

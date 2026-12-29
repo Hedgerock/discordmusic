@@ -291,9 +291,36 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //when
             await page.reload();
+            const channelButton = page.getByRole("button", {
+                name: "Message channel — Мой сервер",
+            });
+
+            expect(await channelButton.innerText()).toContain(
+                "Message channel",
+            );
+            const name = page.locator(".account-name");
+
+            for (const control of [name, channelButton]) {
+                await control.hover();
+                expect(
+                    await control.getAttribute("aria-describedby"),
+                ).toBeNull();
+            }
+
+            await page.addStyleTag({
+                content:
+                    ".account-name, .channel-action-label { max-width: 16px !important; overflow: hidden; white-space: nowrap; }",
+            });
+            await name.hover();
             await page
-                .getByRole("button", { name: "Message channel — Мой сервер" })
-                .click();
+                .getByRole("tooltip")
+                .filter({ hasText: "Тест" })
+                .waitFor();
+            await channelButton.hover();
+            await page
+                .getByRole("tooltip", { name: "Message channel", exact: true })
+                .waitFor();
+            await channelButton.click();
             const dialog = page.getByRole("dialog", {
                 name: "Message channel",
             });
@@ -315,9 +342,11 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByRole("button", { name: "Close channel settings" })
                 .click();
             await page.getByRole("button", { name: "Русский" }).click();
-            await page
-                .getByRole("button", { name: "Канал сообщений — Мой сервер" })
-                .waitFor();
+            const translated = page.getByRole("button", {
+                name: "Канал сообщений — Мой сервер",
+            });
+
+            expect(await translated.innerText()).toContain("Канал сообщений");
         });
 
         it("should_translate_paused_controls_without_resetting_the_room_or_canvas_when_language_changes", async () => {
@@ -371,6 +400,12 @@ describe("production web page through the actual HTTP adapter", () => {
                 expect(await page.locator(".track-title").innerText()).toBe(
                     track,
                 );
+                expect(
+                    await button("Visualizer color").getAttribute(
+                        "aria-expanded",
+                    ),
+                ).toBe("false");
+                await button("Visualizer color").click();
                 expect(await page.getByLabel("Base color").inputValue()).toBe(
                     color,
                 );
@@ -2889,6 +2924,9 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //then
             await tip("Показать трек").waitFor();
+            await input.dispatchEvent("scroll");
+            await page.evaluate(() => new Promise(requestAnimationFrame));
+            expect(await tip("Показать трек").isVisible()).toBe(true);
             expect(await preview.boundingBox()).toEqual(before);
             await modeButton(page, "Плейлист").click();
             await action("Показать радиомикс").waitFor();
@@ -3701,6 +3739,100 @@ describe("production web page through the actual HTTP adapter", () => {
 
             await waitForDraws(page, draws + 3);
         }, 30000);
+
+        it("should_leave_the_blank_space_next_to_palette_controls_inactive", async () => {
+            //given
+            const page = await openVisual();
+            const panel = page.locator(".visualization-settings");
+            const automatic = page.getByLabel("Плавная смена цвета", {
+                exact: true,
+            });
+
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .click();
+            const before = await automatic.isChecked();
+            const bounds = (await panel.boundingBox())!;
+
+            //when
+            for (const selector of [
+                ".visualization-color",
+                ".visualization-auto",
+            ]) {
+                const label = panel.locator(selector);
+                const box = (await label.boundingBox())!;
+                const x = bounds.x + bounds.width - 22;
+                const y = box.y + box.height / 2;
+
+                expect(box.x + box.width).toBeLessThan(x);
+                expect(
+                    await label.evaluate(
+                        (node) => getComputedStyle(node).cursor,
+                    ),
+                ).toBe("pointer");
+                expect(
+                    await page.evaluate(
+                        ({ x, y }) =>
+                            document
+                                .elementFromPoint(x, y)
+                                ?.closest("label, input") === null,
+                        { x, y },
+                    ),
+                ).toBe(true);
+                await page.mouse.click(x, y);
+            }
+
+            //then
+            expect(await panel.isVisible()).toBe(true);
+            expect(await automatic.isChecked()).toBe(before);
+            await panel.locator(".visualization-auto").click();
+            expect(await automatic.isChecked()).toBe(!before);
+            await automatic.setChecked(before);
+        }, 25000);
+
+        it("should_mark_the_open_palette_and_return_focus_only_on_escape", async () => {
+            //given
+            const page = await openVisual();
+            const trigger = page.getByRole("button", {
+                name: "Цвет визуализации",
+                exact: true,
+            });
+            const automatic = page.getByLabel("Плавная смена цвета", {
+                exact: true,
+            });
+            const field = page.locator(".playlist-preview input[type=url]");
+
+            //when
+            await trigger.click();
+            await automatic.focus();
+
+            //then
+            expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+            expect(
+                await trigger.evaluate(
+                    (node) => getComputedStyle(node).boxShadow,
+                ),
+            ).not.toBe("none");
+            await page.keyboard.press("Escape");
+            await automatic.waitFor({ state: "hidden" });
+            expect(
+                await trigger.evaluate(
+                    (node) => node === document.activeElement,
+                ),
+            ).toBe(true);
+            await trigger.click();
+            await field.click();
+            await automatic.waitFor({ state: "hidden" });
+            expect(
+                await field.evaluate((node) => node === document.activeElement),
+            ).toBe(true);
+            await trigger.click();
+            await page.locator(".visualization-stage").click({
+                position: { x: 10, y: 12 },
+            });
+            await automatic.waitFor({ state: "hidden" });
+            expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+        }, 25000);
 
         it("should_remeasure_and_dismiss_tooltip_when_focus_hover_scroll_and_resize_change", async () => {
             //given
@@ -6178,7 +6310,7 @@ describe("production web page through the actual HTTP adapter", () => {
             .waitFor();
         await page.close();
     }, 20_000);
-    it("should_cancel_keyboard_preview_when_another_tab_changes_queue_version", async () => {
+    it("should_cancel_keyboard_preview_when_another_tab_removes_a_track", async () => {
         //given
         const first = await openQueue();
 
@@ -6199,7 +6331,10 @@ describe("production web page through the actual HTTP adapter", () => {
         await grip.press("Space");
         await grip.press("ArrowDown");
         //when
-        await addItems(second, 1);
+        await second
+            .getByRole("button", { name: /^Удалить трек/ })
+            .last()
+            .click();
         //then
         await first
             .getByText(
@@ -6246,9 +6381,8 @@ describe("production web page through the actual HTTP adapter", () => {
                 .evaluate((element) => (element as HTMLDetailsElement).open),
         ).toBe(true);
         expect(await first.locator(".queue-title").textContent()).toBe(title);
-        expect(await first.locator(".queue-artist").getAttribute("title")).toBe(
-            artist,
-        );
+        await first.locator(".queue-artist").hover();
+        await page.getByRole("tooltip").filter({ hasText: artist }).waitFor();
         expect(await first.locator("details p").textContent()).toBe(
             sessionTrack.attribution,
         );
@@ -8453,6 +8587,459 @@ describe("production web page through the actual HTTP adapter", () => {
                     .map((item) => item.itemId),
             );
         }, 25000);
+        it("should_cancel_a_move_outside_the_queue_only_after_the_top_layer_closes", async () => {
+            //given
+            const page = await openVisual();
+
+            await addItems(page, 4);
+            const handle = page.locator(".queue-scroll .queue-grip").first();
+            const controls = page.locator(".queue-move");
+            const history = page.locator(".history-button button");
+            const dialog = page.locator(".queue-history-dialog");
+            const palette = page.locator(".visualization-settings");
+            const link = page.locator(".playlist-preview input[type=url]");
+            const version = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .queueVersion;
+            const before = version();
+
+            //when
+            await handle.hover();
+            await page
+                .getByRole("tooltip")
+                .filter({ hasText: "нажмите пробел" })
+                .waitFor();
+            await handle.press("Space");
+            await page.keyboard.press("ArrowDown");
+            await controls.getByText("Esc", { exact: true }).waitFor();
+            await history.click();
+            await dialog.locator("h3:focus").waitFor();
+
+            //then
+            expect(await dialog.getByRole("tooltip").count()).toBe(0);
+            await page.keyboard.press("Tab");
+            await dialog
+                .getByRole("tooltip", { name: "Закрыть историю" })
+                .waitFor();
+            await page.keyboard.press("Escape");
+            await dialog.waitFor({ state: "hidden" });
+            expect(await controls.isVisible()).toBe(true);
+            expect(
+                await history.evaluate(
+                    (node) => node === document.activeElement,
+                ),
+            ).toBe(true);
+            expect(await history.getAttribute("aria-describedby")).toBeNull();
+            await history.click();
+            await dialog
+                .getByRole("button", { name: "Закрыть историю" })
+                .click();
+            await dialog.waitFor({ state: "hidden" });
+            expect(await history.getAttribute("aria-describedby")).toBeNull();
+            expect(
+                await history.evaluate(
+                    (node) => getComputedStyle(node).outlineStyle,
+                ),
+            ).toBe("none");
+            await history.hover();
+            await page
+                .getByRole("tooltip", { name: "История и отчёт добавления" })
+                .waitFor();
+            await page
+                .getByRole("button", { name: "Цвет визуализации", exact: true })
+                .click();
+            await palette.waitFor();
+            await page.keyboard.press("Escape");
+            await palette.waitFor({ state: "hidden" });
+            expect(await controls.isVisible()).toBe(true);
+            await link.fill("ab");
+            await page.keyboard.press("ArrowLeft");
+            await page.keyboard.press("Space");
+            expect(await link.inputValue()).toBe("a b");
+            await page.keyboard.press("Escape");
+            await controls.waitFor({ state: "hidden" });
+            expect(
+                await link.evaluate((node) => node === document.activeElement),
+            ).toBe(true);
+            expect(version()).toBe(before);
+        }, 25000);
+
+        it("should_keep_an_edited_position_when_imports_append_more_occurrences", async () => {
+            //given
+            const page = await openVisual();
+            const ids = () =>
+                auth!.playback.sessions
+                    .read(sessionRequest.guildId)!
+                    .upcoming.map((item) => item.itemId);
+
+            await addItems(page, 3);
+            const [first, second, third] = ids();
+            const edit = page.locator(`[data-item-id="${first}"] .queue-edit`);
+            const bar = page.locator(".queue-move");
+
+            //when
+            await edit.click();
+            await bar.locator(".move-last").click();
+            await bar.getByText("Позиция 3 из 3").waitFor();
+            await addItems(page, 1);
+            await bar.getByText("Позиция 3 из 4").waitFor();
+            await addItems(page, 2);
+            const appended = ids().slice(3);
+
+            //then
+            await bar.getByText("Позиция 3 из 6").waitFor();
+            expect(ids()[0]).toBe(first);
+            await bar.locator(".move-confirm").click();
+            await vi.waitFor(
+                () =>
+                    expect(ids()).toEqual([second, third, first, ...appended]),
+                { timeout: 5000 },
+            );
+            await page.locator(".queue-edit:focus").waitFor();
+            expect(
+                await edit.evaluate((node) => node === document.activeElement),
+            ).toBe(true);
+        }, 25000);
+
+        it("should_keep_space_from_scrolling_while_a_card_activation_is_pending", async () => {
+            //given
+            const page = await openVisual();
+            const gate = deferred<void>();
+            const list = page.locator(".queue-scroll");
+            const title = list.locator(".queue-title").first();
+            let calls = 0;
+
+            await addItems(page, 20);
+            await page.route("**/playback/*/activate", async (route) => {
+                calls++;
+                await gate.promise;
+                await route.continue();
+            });
+
+            //when
+            try {
+                await title.click();
+                await page.locator(".queue-scroll:focus").waitFor();
+                await vi.waitFor(() => expect(calls).toBe(1));
+                await page.keyboard.press("Space");
+                await list.evaluate((node) => (node as HTMLElement).blur());
+                await page.keyboard.press("Space");
+
+                //then
+                expect(
+                    await page.evaluate(() => {
+                        const event = new KeyboardEvent("keydown", {
+                            key: " ",
+                            bubbles: true,
+                            cancelable: true,
+                        });
+
+                        document.body.dispatchEvent(event);
+
+                        return event.defaultPrevented;
+                    }),
+                ).toBe(true);
+                expect(await list.evaluate((node) => node.scrollTop)).toBe(0);
+                expect(calls).toBe(1);
+            } finally {
+                gate.resolve();
+            }
+
+            await list.locator(".queue-title:focus").waitFor();
+        }, 25000);
+
+        it("should_not_page_through_the_queue_with_space_on_the_list", async () => {
+            //given
+            const page = await openVisual();
+
+            await addItems(page, 20);
+            const list = page.locator(".queue-scroll");
+            const grip = list.locator(".queue-grip").first();
+            const pressSpace = async () => {
+                await list.focus();
+
+                return list.evaluate((node) => {
+                    const event = new KeyboardEvent("keydown", {
+                        key: " ",
+                        code: "Space",
+                        bubbles: true,
+                        cancelable: true,
+                    });
+
+                    node.dispatchEvent(event);
+
+                    return event.defaultPrevented;
+                });
+            };
+
+            //when
+            expect(await pressSpace()).toBe(true);
+            await page.keyboard.press("Space");
+            await grip.press("Space");
+            await page.locator(".queue-move").waitFor();
+
+            //then
+            expect(await pressSpace()).toBe(true);
+            await page.keyboard.press("Space");
+            await page.keyboard.press("Escape");
+            await page.locator(".queue-move").waitFor({ state: "hidden" });
+            expect(await list.evaluate((node) => node.scrollTop)).toBe(0);
+        }, 25000);
+
+        it("should_keep_the_keyboard_move_visible_and_return_to_the_same_occurrence", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            await addItems(page, 35);
+            const queue = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming;
+            const id = queue()[0]!.itemId;
+            const handle = page.locator(`[data-move-id="${id}"]`);
+            const position = () =>
+                handle.evaluate((node) => {
+                    const item = node.closest<HTMLElement>(".queue-row")!;
+                    const row = item.getBoundingClientRect();
+                    const list = item
+                        .closest(".queue-scroll")!
+                        .getBoundingClientRect();
+
+                    return node === document.activeElement &&
+                        row.top >= list.top - 1 &&
+                        row.bottom <= list.bottom + 1
+                        ? Number(item.style.order)
+                        : null;
+                });
+
+            //when
+            await handle.focus();
+            await page.keyboard.press("Space");
+            await page.keyboard.press("End");
+
+            //then
+            await vi.waitFor(async () => expect(await position()).toBe(34));
+            expect(queue()[0]!.itemId).toBe(id);
+            await page.keyboard.press("ArrowUp");
+            expect(await position()).toBe(33);
+            await page.keyboard.press("Home");
+            expect(await position()).toBe(0);
+            await page.keyboard.press("End");
+            await page.keyboard.press("Escape");
+            await page.locator(".queue-move").waitFor({ state: "hidden" });
+            expect(await position()).toBe(0);
+            expect(queue()[0]!.itemId).toBe(id);
+            await page.keyboard.press("Enter");
+            await page.keyboard.press("End");
+            await page.keyboard.press("Enter");
+            await vi.waitFor(
+                async () => {
+                    expect(queue().at(-1)!.itemId).toBe(id);
+                    expect(await handle.getAttribute("aria-pressed")).toBe(
+                        "false",
+                    );
+                    expect(await position()).toBe(34);
+                },
+                { timeout: 5000 },
+            );
+        }, 25000);
+
+        it("should_leave_focus_on_the_list_when_clicking_cancel_in_the_position_editor", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            await addItems(page, 19);
+            const list = page.locator(".queue-scroll");
+            const edit = list.locator(".queue-edit").first();
+            const bar = page.locator(".queue-move");
+            const version = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!
+                    .queueVersion;
+            const before = version();
+
+            //when
+            await edit.click();
+            await bar.locator(".move-cancel").click();
+            await bar.waitFor({ state: "hidden" });
+
+            //then
+            expect(
+                await list.evaluate((node) => node === document.activeElement),
+            ).toBe(true);
+            expect(await edit.getAttribute("aria-describedby")).toBeNull();
+            expect(
+                await edit.evaluate(
+                    (node) => getComputedStyle(node).outlineStyle,
+                ),
+            ).toBe("none");
+            await page.keyboard.press("Space");
+            expect(await bar.isVisible()).toBe(false);
+            expect(await list.evaluate((node) => node.scrollTop)).toBe(0);
+            await edit.hover();
+            await page
+                .getByRole("tooltip")
+                .filter({ hasText: "Изменить позицию в очереди" })
+                .waitFor();
+            await edit.click();
+            await page.keyboard.press("End");
+            await bar.getByText("Позиция 19 из 19").waitFor();
+            await bar.locator(".move-cancel").click();
+            await bar.waitFor({ state: "hidden" });
+            expect(
+                await list.evaluate(
+                    (node) =>
+                        node.scrollTop > 0 &&
+                        node.scrollTop + node.clientHeight >=
+                            node.scrollHeight - 1,
+                ),
+            ).toBe(true);
+            expect(
+                await list
+                    .locator(".queue-row-actions button[aria-describedby]")
+                    .count(),
+            ).toBe(0);
+            await edit.click();
+            await page.keyboard.press("Escape");
+            await bar.waitFor({ state: "hidden" });
+            expect(
+                await edit.evaluate((node) => node === document.activeElement),
+            ).toBe(true);
+            expect(version()).toBe(before);
+        }, 25000);
+
+        it("should_preview_and_confirm_moves_using_compact_controls_with_shortcuts", async () => {
+            //given
+            const page = await openVisual();
+
+            await page.setViewportSize({ width: 320, height: 800 });
+            await addItems(page, 4);
+            const read = () =>
+                auth!.playback.sessions.read(sessionRequest.guildId)!.upcoming;
+            const id = read()[0]!.itemId;
+            const handle = page.locator(`[data-move-id="${id}"]`);
+            const bar = page.getByRole("group", { name: "Перемещение трека" });
+            const button = (name: string) =>
+                bar.getByRole("button", { name, exact: true });
+            const last = button("В конец очереди");
+
+            //when
+            await handle.press("Enter");
+            await last.focus();
+
+            //then
+            expect(
+                await bar.locator("button[aria-keyshortcuts] svg").count(),
+            ).toBe(6);
+            expect(
+                await bar.evaluate(
+                    (element) => element.scrollWidth <= element.clientWidth,
+                ),
+            ).toBe(true);
+            expect(
+                await bar
+                    .locator("button")
+                    .evaluateAll(
+                        (buttons) =>
+                            new Set(
+                                buttons.map(
+                                    (button) =>
+                                        button.getBoundingClientRect().top,
+                                ),
+                            ).size,
+                    ),
+            ).toBe(1);
+            await page
+                .getByRole("tooltip")
+                .filter({ hasText: "В конец очереди" })
+                .waitFor();
+            expect(await page.locator('[role="tooltip"] kbd').innerText()).toBe(
+                "End",
+            );
+            await page.keyboard.press("Enter");
+            await bar.getByText("Позиция 4 из 4").waitFor();
+            expect(await last.getAttribute("aria-disabled")).toBe("true");
+            await button("На позицию выше").click();
+            await bar.getByText("Позиция 3 из 4").waitFor();
+            expect(read()[0]!.itemId).toBe(id);
+            await button("Отменить перемещение").press("Enter");
+            await bar.waitFor({ state: "hidden" });
+            expect(
+                await handle.evaluate(
+                    (node) => node === document.activeElement,
+                ),
+            ).toBe(true);
+            await page.keyboard.press("Space");
+            await button("На позицию ниже").click();
+            await button("Подтвердить перемещение").click();
+            await vi.waitFor(() => expect(read()[1]!.itemId).toBe(id), {
+                timeout: 5000,
+            });
+        }, 25000);
+
+        it("should_focus_the_neighbour_or_empty_queue_after_playing_a_card", async () => {
+            //given
+            const page = await openVisual();
+
+            await addItems(page, 3);
+            const list = page.locator(".queue-scroll");
+            const items = list.locator(".queue-row");
+            const first = await items.first().getAttribute("data-item-id");
+            const last = await items.last().getAttribute("data-item-id");
+            const focused = () =>
+                page.evaluate(() => {
+                    const node = document.activeElement!;
+
+                    return [
+                        node
+                            .closest(".queue-row")
+                            ?.getAttribute("data-item-id") ?? null,
+                        node.matches(
+                            ".queue-title, .queue-play, .queue-scroll",
+                        ),
+                    ];
+                });
+
+            //when
+            await items.nth(1).locator(".queue-title").focus();
+            await page.keyboard.press("Enter");
+
+            //then
+            await vi.waitFor(
+                async () => {
+                    expect(await items.count()).toBe(2);
+                    expect(await focused()).toEqual([last, true]);
+                },
+                { timeout: 5000 },
+            );
+            await items.last().locator(".queue-play").focus();
+            await page.keyboard.press("Enter");
+            await vi.waitFor(
+                async () => {
+                    expect(await items.count()).toBe(1);
+                    expect(await focused()).toEqual([first, true]);
+                    expect(
+                        await list.locator(".queue-play:focus").count(),
+                    ).toBe(1);
+                },
+                { timeout: 5000 },
+            );
+            await page.keyboard.press("Enter");
+            await vi.waitFor(
+                async () => {
+                    expect(await items.count()).toBe(0);
+                    expect(await list.locator(".queue-empty").isVisible()).toBe(
+                        true,
+                    );
+                    expect(
+                        await list.evaluate(
+                            (node) => node === document.activeElement,
+                        ),
+                    ).toBe(true);
+                },
+                { timeout: 5000 },
+            );
+        }, 25000);
+
         it("should_scroll_the_queue_gradually_when_dragging_near_an_edge_or_using_the_wheel", async () => {
             //given
             const page = await openVisual();
@@ -8470,13 +9057,16 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //when
             const samples = await viewport.evaluate(async (element) => {
-                element.dispatchEvent(
-                    new WheelEvent("wheel", {
-                        deltaY: 450,
-                        bubbles: true,
-                        cancelable: true,
-                    }),
-                );
+                for (let index = 0; index < 5; index++) {
+                    element.dispatchEvent(
+                        new WheelEvent("wheel", {
+                            deltaY: 120,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    );
+                }
+
                 const positions = [element.scrollTop];
 
                 for (let index = 0; index < 8; index++) {
@@ -8490,16 +9080,47 @@ describe("production web page through the actual HTTP adapter", () => {
             //then
             expect(samples[0]).toBe(0);
             expect(new Set(samples).size).toBeGreaterThan(2);
-            expect(samples.at(-1)).toBeLessThan(450);
-            await vi.waitFor(async () => expect(await scroll()).toBe(450), {
+            expect(Math.max(...samples)).toBeLessThanOrEqual(88);
+            await vi.waitFor(async () => expect(await scroll()).toBe(88), {
                 timeout: 4000,
             });
+            const reverse = await viewport.evaluate(async (element) => {
+                const wheel = (deltaY: number) =>
+                    element.dispatchEvent(
+                        new WheelEvent("wheel", {
+                            deltaY,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    );
+
+                wheel(600);
+
+                for (let index = 0; index < 3; index++) {
+                    await new Promise(requestAnimationFrame);
+                }
+
+                const before = element.scrollTop;
+
+                wheel(-120);
+                await new Promise(requestAnimationFrame);
+
+                return { before, after: element.scrollTop };
+            });
+
+            expect(reverse.before).toBeGreaterThan(88);
+            expect(reverse.after).toBeLessThan(reverse.before);
+            await vi.waitFor(async () =>
+                expect(await scroll()).toBe(reverse.before - 88),
+            );
+            const starting = await scroll();
+
             await page.mouse.move(
                 box.x + box.width / 2,
                 box.y + box.height - 10,
             );
             await vi.waitFor(async () =>
-                expect(await scroll()).toBeGreaterThan(470),
+                expect(await scroll()).toBeGreaterThan(starting + 20),
             );
             const lower = await scroll();
 
@@ -8507,7 +9128,6 @@ describe("production web page through the actual HTTP adapter", () => {
             await vi.waitFor(async () =>
                 expect(await scroll()).toBeLessThan(lower),
             );
-            expect(await scroll()).toBeGreaterThan(0);
             expect(
                 await page.locator("main").evaluate((node) => node.scrollTop),
             ).toBe(0);

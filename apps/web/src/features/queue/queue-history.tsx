@@ -4,7 +4,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
-import ActionButton from "@discordmusic/web/ui/action-button";
+import ActionButton, { ActionIcon } from "@discordmusic/web/ui/action-button";
+import TooltipButton, {
+    OverflowText,
+} from "@discordmusic/web/ui/tooltip-button";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
 import { TrackArtist } from "@discordmusic/web/features/player/track-source";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
@@ -50,9 +53,12 @@ export default function QueueHistory({
 
     const dialog = useRef<HTMLDialogElement | null>(null);
 
+    const heading = useRef<HTMLHeadingElement | null>(null);
+
     useEffect(() => {
         if (open && dialog.current && !dialog.current.open) {
             dialog.current.showModal();
+            heading.current?.focus({ preventScroll: true });
         } else if (!open && dialog.current?.open) {
             dialog.current.close();
         }
@@ -71,6 +77,7 @@ export default function QueueHistory({
                 <ActionButton
                     label={t.report}
                     kind="history"
+                    aria-haspopup="dialog"
                     aria-expanded={open}
                     onClick={() => setOpen(true)}
                 />
@@ -91,7 +98,9 @@ export default function QueueHistory({
                 onCancel={() => setOpen(false)}
             >
                 <div className="section-heading">
-                    <h3>{t.history}</h3>
+                    <h3 ref={heading} tabIndex={-1}>
+                        {t.history}
+                    </h3>
                     <ActionButton
                         label={t.close}
                         kind="clear"
@@ -99,20 +108,22 @@ export default function QueueHistory({
                     />
                 </div>
                 <div className="history-tabs" role="group" aria-label={t.tabs}>
-                    <button
-                        type="button"
+                    <TooltipButton
+                        label={`${t.played} (${visibleHistory.length}/20)`}
                         aria-pressed={tab === "played"}
                         onClick={() => setTab("played")}
                     >
-                        {t.played} ({visibleHistory.length}/20)
-                    </button>
-                    <button
-                        type="button"
+                        <ActionIcon kind="history" />
+                        {visibleHistory.length}/20
+                    </TooltipButton>
+                    <TooltipButton
+                        label={`${t.excluded} (${report?.excluded.length ?? 0})`}
                         aria-pressed={tab === "excluded"}
                         onClick={() => setTab("excluded")}
                     >
-                        {t.excluded} ({report?.excluded.length ?? 0})
-                    </button>
+                        <ActionIcon kind="excluded" />
+                        {report?.excluded.length ?? 0}
+                    </TooltipButton>
                 </div>
                 <div className="history-content" key={tab}>
                     {empty ? (
@@ -159,12 +170,9 @@ export default function QueueHistory({
                                         className="queue-row queue-history"
                                     >
                                         <div className="queue-metadata">
-                                            <p
-                                                className="queue-title"
-                                                title={track.title}
-                                            >
+                                            <OverflowText className="queue-title">
                                                 {track.title}
-                                            </p>
+                                            </OverflowText>
                                             <TrackArtist
                                                 track={track}
                                                 className="queue-artist"

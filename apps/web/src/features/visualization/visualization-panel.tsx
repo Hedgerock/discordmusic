@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { visualMessages } from "@discordmusic/web/i18n/visual-messages";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
+import { usePalette } from "@discordmusic/web/features/visualization/hooks/use-palette";
 import type { VisualizationFeed } from "@discordmusic/web/features/visualization/visualization";
 import { VisualizationLoop } from "@discordmusic/web/features/visualization/visualization-loop";
 import type { VisualNotice } from "@discordmusic/web/features/visualization/visualization-loop";
@@ -157,15 +158,13 @@ export default function VisualizationPanel({
 
     const [settings, setSettings] = useState(defaultVisualSettings);
 
-    const [expanded, setExpanded] = useState(false);
+    const { expanded, settingsId, panel, toggle } = usePalette();
 
     const [failed, setFailed] = useState<"tunnel" | "all" | null>(null);
 
     const [attempt, setAttempt] = useState(0);
 
     const [notice, setNotice] = useState<VisualNotice>("offline");
-
-    const settingsId = useId();
 
     useEffect(() => {
         try {
@@ -231,13 +230,14 @@ export default function VisualizationPanel({
                         label={t.color}
                         aria-expanded={expanded}
                         aria-controls={settingsId}
-                        onClick={() => setExpanded(!expanded)}
+                        onClick={(event) => toggle(event.currentTarget)}
                     >
                         <ViewIcon kind="color" />
                     </TooltipButton>
                 </div>
             </div>
             <fieldset
+                ref={panel}
                 className="visualization-settings"
                 id={settingsId}
                 hidden={!expanded}

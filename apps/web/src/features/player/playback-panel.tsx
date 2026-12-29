@@ -24,6 +24,7 @@ import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
 import QueuePanel from "@discordmusic/web/features/queue/queue-panel";
 import { WorkspaceOpening } from "@discordmusic/web/ui/workspace-opening";
+import { OverflowText } from "@discordmusic/web/ui/tooltip-button";
 import PlaylistPreviewPanel from "@discordmusic/web/features/playlist/playlist-preview-panel";
 import VisualizationPanel from "@discordmusic/web/features/visualization/visualization-panel";
 import type {
@@ -113,12 +114,9 @@ export default function PlaybackPanel({
                                 {selected && (
                                     <>
                                         <div className="track-info">
-                                            <p
-                                                className="track-title"
-                                                title={selected.title}
-                                            >
+                                            <OverflowText className="track-title">
                                                 {selected.title}
-                                            </p>
+                                            </OverflowText>
                                             <TrackArtist
                                                 className="track-artist"
                                                 track={selected}

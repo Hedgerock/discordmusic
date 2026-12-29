@@ -1,5 +1,7 @@
 "use client";
 
+import { useId } from "react";
+
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { queueMessages } from "@discordmusic/web/i18n/queue-messages";
 import { useQueueReorder } from "@discordmusic/web/features/queue/hooks/use-queue-reorder";
@@ -10,6 +12,7 @@ import {
     TrackSource,
 } from "@discordmusic/web/features/player/track-source";
 import QueueContributor from "@discordmusic/web/features/queue/queue-contributor";
+import QueueMoveControls from "@discordmusic/web/features/queue/queue-move-controls";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 import { ActionIcon } from "@discordmusic/web/ui/action-button";
@@ -35,7 +38,7 @@ function QueueRow({
     readonly track: BrowserPlayback["tracks"][number];
     readonly index: number;
     readonly position: number;
-    readonly moving: boolean;
+    readonly moving: "pointer" | "keyboard" | null;
     readonly locked: boolean;
     readonly canMove: boolean;
     readonly canPlay: boolean;
@@ -46,7 +49,8 @@ function QueueRow({
 
     const t = queueMessages[locale];
     const isVideo = track.trackReference.startsWith("youtube:");
-    const { pointerStart, begin, handleKey } = grip;
+    const { pointerStart, begin, handleKey, commit } = grip;
+    const editing = moving === "keyboard";
     const activate = () => {
         void onCommand({ action: "activate", itemId: item.itemId });
     };
@@ -55,7 +59,13 @@ function QueueRow({
         <li
             data-item-id={item.itemId}
             data-queue-motion-id={`upcoming:${item.itemId}`}
-            className={`queue-row${moving ? " queue-drag-slot" : ""}`}
+            className={
+                moving === "keyboard"
+                    ? "queue-row queue-keyboard-slot"
+                    : moving
+                      ? "queue-row queue-drag-slot"
+                      : "queue-row"
+            }
 
             style={{ order: position }}
         >
@@ -94,11 +104,16 @@ function QueueRow({
                 {isVideo && <TrackSource track={track} preferLeft />}
                 <TooltipButton
                     label={t.move(index + 1, track.title)}
+                    tooltipContent={
+                        moving === "keyboard" ? t.moveKeys : t.moveHint
+                    }
                     className="queue-button queue-grip"
+                    waitForMouseMove
                     data-move-id={item.itemId}
 
                     disabled={!canMove}
-                    aria-pressed={moving}
+                    aria-keyshortcuts="Space Enter"
+                    aria-pressed={Boolean(moving)}
                     onPointerDown={(event) => pointerStart(event, item.itemId)}
                     onClick={(event) => {
                         if (event.detail === 0) {
@@ -119,8 +134,31 @@ function QueueRow({
                     </svg>
                 </TooltipButton>
                 <TooltipButton
+                    label={
+                        editing
+                            ? t.applyPosition(position + 1)
+                            : t.edit(index + 1, track.title)
+                    }
+                    tooltipContent={editing ? t.moveKeys : t.editHint}
+                    className="queue-button queue-edit"
+                    waitForMouseMove
+                    disabled={!canMove || moving === "pointer"}
+                    aria-keyshortcuts="Space Enter"
+                    onClick={() => {
+                        if (editing) {
+                            void commit();
+                        } else {
+                            begin(item.itemId, true);
+                        }
+                    }}
+                    onKeyDown={(event) => handleKey(event, item.itemId)}
+                >
+                    <ActionIcon kind={editing ? "confirm" : "edit"} />
+                </TooltipButton>
+                <TooltipButton
                     label={t.remove(index + 1, track.title)}
                     className="queue-button"
+                    waitForMouseMove
                     disabled={locked}
                     onClick={() => {
                         void onCommand({
@@ -139,9 +177,11 @@ export default function QueuePanel(options: QueueOptions) {
     const { locale } = useLocale();
 
     const t = queueMessages[locale];
-    const { snapshot, disabled, online, onCommand } = options;
+    const { snapshot, disabled, online } = options;
 
-    const { motion, heading, notice, draft, positions, commit, cancel, grip } =
+    const headingId = useId();
+
+    const { motion, runRowCommand, notice, draft, positions, moveByKey, grip } =
         useQueueReorder(options);
 
     const tracks = new Map(
@@ -156,10 +196,26 @@ export default function QueuePanel(options: QueueOptions) {
 
     return (
         <div className="queue-panel" ref={motion}>
-            <h4 className="sr-only" ref={heading} tabIndex={-1}>
+            <h4 className="sr-only" id={headingId}>
                 {t.upcoming}
             </h4>
-            <div className="queue-scroll">
+            <div
+                className="queue-scroll"
+                role="group"
+                aria-labelledby={headingId}
+                tabIndex={-1}
+                onKeyDown={(event) => {
+                    if (
+                        event.key === " " &&
+                        event.target instanceof Element &&
+                        !event.target.closest(
+                            "button, input, select, textarea, summary, [contenteditable]",
+                        )
+                    ) {
+                        event.preventDefault();
+                    }
+                }}
+            >
                 {!snapshot.upcoming.length ? (
                     <div className="queue-empty">
                         {online && snapshot.state !== "idle" && (
@@ -184,36 +240,34 @@ export default function QueuePanel(options: QueueOptions) {
                                 track={tracks.get(item.trackReference)!}
                                 index={index}
                                 position={positions.get(item.itemId) ?? index}
-                                moving={draft?.itemId === item.itemId}
+                                moving={
+                                    draft?.itemId === item.itemId
+                                        ? draft.keyboard
+                                            ? "keyboard"
+                                            : "pointer"
+                                        : null
+                                }
                                 locked={locked}
                                 canMove={
-                                    editable && snapshot.upcoming.length >= 2
+                                    editable &&
+                                    snapshot.upcoming.length >= 2 &&
+                                    (!draft || draft.itemId === item.itemId)
                                 }
                                 canPlay={canPlay}
                                 grip={grip}
-                                onCommand={onCommand}
+                                onCommand={runRowCommand}
                             />
                         ))}
                     </ol>
                 )}
             </div>
             {draft?.keyboard && (
-                <div className="queue-move" aria-label={t.moving}>
-                    <p aria-live="polite">
-                        {t.position(draft.index + 1, snapshot.upcoming.length)}
-                    </p>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            void commit();
-                        }}
-                    >
-                        {t.confirm}
-                    </button>
-                    <button type="button" onClick={cancel}>
-                        {t.cancel}
-                    </button>
-                </div>
+                <QueueMoveControls
+                    index={draft.index}
+                    count={snapshot.upcoming.length}
+                    move={moveByKey}
+                    onKeyDown={grip.handleKey}
+                />
             )}
             <div
                 className="queue-feedback sr-only"
