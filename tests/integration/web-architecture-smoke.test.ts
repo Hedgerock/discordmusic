@@ -485,6 +485,23 @@ describe("production web page through the actual HTTP adapter", () => {
 
         return page;
     }
+    async function checkBothLanguages(
+        page: import("playwright").Page,
+        check: () => Promise<void>,
+    ) {
+        try {
+            for (const language of ["Русский", "English"]) {
+                await page
+                    .getByRole("button", { name: language, exact: true })
+                    .click();
+                await check();
+            }
+        } finally {
+            await page.evaluate(() =>
+                localStorage.removeItem("discord-music:locale:v1"),
+            );
+        }
+    }
     async function expectNoticeFits(notice: import("playwright").Locator) {
         expect(
             await notice.evaluate((element) => {
@@ -7114,6 +7131,7 @@ describe("production web page through the actual HTTP adapter", () => {
         it.each([
             [1097, 539],
             [960, 472],
+            [960, 421],
         ])(
             "should_keep_the_selected_channel_visible_at_zoomed_desktop_size_%ix%i",
             async (width, height) => {
@@ -7168,10 +7186,59 @@ describe("production web page through the actual HTTP adapter", () => {
                             );
                         }),
                     ).toBe(true);
+                    await page.locator(".player-queue").waitFor();
+                    expect(
+                        await page.locator("main").evaluate((main) => {
+                            const panel = main.querySelector(".room-panel")!;
+                            const bounds = main.getBoundingClientRect();
+                            const end = main.scrollHeight - main.clientHeight;
+
+                            main.scrollTop = 0;
+                            const start = panel.getBoundingClientRect().top;
+
+                            return (
+                                end > 0 &&
+                                [0.5, 1].every((fraction) => {
+                                    main.scrollTop = end * fraction;
+                                    const box = panel.getBoundingClientRect();
+
+                                    return (
+                                        Math.abs(box.top - start) <= 1 &&
+                                        box.top >= bounds.top &&
+                                        box.bottom <= bounds.bottom
+                                    );
+                                })
+                            );
+                        }),
+                    ).toBe(true);
                 }
             },
             25_000,
         );
+        it("should_show_the_whole_selected_channel_when_text_doubles_on_a_short_screen", async () => {
+            //given
+            const page = await openRoom();
+
+            await page.setViewportSize({ width: 320, height: 600 });
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await expandRoomFixture(page);
+            await page
+                .getByRole("link", { name: "Войти через Discord" })
+                .click();
+            await page.locator('.room-tree [aria-pressed="true"]').waitFor();
+
+            //when
+            await page.evaluate(() => {
+                document.documentElement.style.fontSize = "200%";
+            });
+
+            //then
+            await checkBothLanguages(page, async () => {
+                await expect
+                    .poll(() => selectedChannelVisible(page))
+                    .toBe(true);
+            });
+        });
         it("should_keep_long_names_and_focus_inside_the_room_tree_with_or_without_overflow", async () => {
             //given
             const page = await openRoom();
@@ -8471,6 +8538,36 @@ describe("production web page through the actual HTTP adapter", () => {
                 }
             }
         }, 25_000);
+        it("should_keep_the_queue_still_on_a_playlist_link_error_with_double_text", async () => {
+            //given
+            const page = await openVisual({ noCanvas: true });
+            const feedback = page.locator(".playlist-feedback");
+            const link = page.locator(".playlist-preview input[type=url]");
+
+            await page.setViewportSize({ width: 320, height: 800 });
+            await page.evaluate(() => {
+                document.documentElement.style.fontSize = "200%";
+            });
+            await page.route("**/playlist-preview", (route) =>
+                route.fulfill({
+                    status: 400,
+                    json: { error: { code: "INVALID_PLAYLIST_URL" } },
+                }),
+            );
+            await page.locator(".playlist-auto-add input").uncheck();
+            await link.fill(playlistUrl);
+            const before = (await feedback.boundingBox())!.height;
+
+            //when
+            await link.press("Enter");
+            await feedback.getByText(/YouTube/).waitFor();
+
+            //then
+            await checkBothLanguages(page, async () => {
+                await expectNoticeFits(feedback);
+                expect((await feedback.boundingBox())!.height).toBe(before);
+            });
+        });
         it("should_animate_pointer_slot_cancel_with_escape_and_activate_selected_card_from_pause", async () => {
             //given
             const plan = youtubePlan("playlist", ids.slice(0, 4));
@@ -8695,6 +8792,9 @@ describe("production web page through the actual HTTP adapter", () => {
                     expect(ids()).toEqual([second, third, first, ...appended]),
                 { timeout: 5000 },
             );
+            await page
+                .locator(`[data-item-id="${first}"][data-recent-move]`)
+                .waitFor();
             await page.locator(".queue-edit:focus").waitFor();
             expect(
                 await edit.evaluate((node) => node === document.activeElement),
@@ -8851,6 +8951,11 @@ describe("production web page through the actual HTTP adapter", () => {
             await addItems(page, 19);
             const list = page.locator(".queue-scroll");
             const edit = list.locator(".queue-edit").first();
+            const highlighted = list.locator("[data-recent-move]");
+            const first = await list
+                .locator("[data-item-id]")
+                .first()
+                .getAttribute("data-item-id");
             const bar = page.locator(".queue-move");
             const version = () =>
                 auth!.playback.sessions.read(sessionRequest.guildId)!
@@ -8863,6 +8968,8 @@ describe("production web page through the actual HTTP adapter", () => {
             await bar.waitFor({ state: "hidden" });
 
             //then
+            await highlighted.waitFor();
+            expect(await highlighted.getAttribute("data-item-id")).toBe(first);
             expect(
                 await list.evaluate((node) => node === document.activeElement),
             ).toBe(true);
@@ -8881,6 +8988,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 .filter({ hasText: "Изменить позицию в очереди" })
                 .waitFor();
             await edit.click();
+            expect(await highlighted.count()).toBe(0);
             await page.keyboard.press("End");
             await bar.getByText("Позиция 19 из 19").waitFor();
             await bar.locator(".move-cancel").click();
@@ -8901,9 +9009,11 @@ describe("production web page through the actual HTTP adapter", () => {
             await edit.click();
             await page.keyboard.press("Escape");
             await bar.waitFor({ state: "hidden" });
+            await highlighted.waitFor();
             expect(
                 await edit.evaluate((node) => node === document.activeElement),
             ).toBe(true);
+            await highlighted.waitFor({ state: "detached" });
             expect(version()).toBe(before);
         }, 25000);
 

@@ -1811,7 +1811,7 @@ main,
     }
     .room-tree {
         flex: 0 1 auto;
-        max-height: max(220px, 40dvh);
+        max-height: max(220px, 13.75rem, 40dvh);
     }
     .account-feedback {
         height: auto;

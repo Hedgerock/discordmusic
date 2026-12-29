@@ -3,6 +3,70 @@
 import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 
+import type { MoveNotice } from "@discordmusic/web/i18n/queue-messages";
+
+export function useQueueHighlight(
+    container: RefObject<HTMLDivElement | null>,
+    identity: string,
+    itemId: string | undefined,
+    notice: MoveNotice,
+) {
+    const pending = useRef<{ identity: string; itemId: string } | null>(null);
+
+    useLayoutEffect(() => {
+        if (itemId) {
+            pending.current = { identity, itemId };
+
+            return;
+        }
+
+        if (notice === "waiting") {
+            return;
+        }
+
+        const last = pending.current;
+
+        pending.current = null;
+
+        if (
+            last?.identity !== identity ||
+            notice === "changed" ||
+            notice === "unconfirmed"
+        ) {
+            return;
+        }
+
+        const row = container.current?.querySelector<HTMLElement>(
+            `[data-item-id="${last.itemId}"]`,
+        );
+
+        if (!row) {
+            return;
+        }
+
+        // Cancelling a long move can put the original row outside the viewport.
+        // Wait for it to come into view without moving focus or scrolling.
+        let timer: number | undefined;
+        const clear = () => row.removeAttribute("data-recent-move");
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry?.isIntersecting) {
+                observer.disconnect();
+                row.dataset.recentMove = "true";
+                timer = window.setTimeout(clear, 2500);
+            }
+        });
+
+        observer.observe(row);
+
+        return () => {
+            observer.disconnect();
+            observer.takeRecords();
+            window.clearTimeout(timer);
+            clear();
+        };
+    }, [container, identity, itemId, notice]);
+}
+
 interface Row {
     readonly node: HTMLElement;
     readonly rect: DOMRect;

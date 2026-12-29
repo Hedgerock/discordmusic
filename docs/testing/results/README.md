@@ -34,5 +34,7 @@
 [shared-room]: 2026-12-13-shared-room-implementation.md
 
 - [Читаемость панели и движение в очереди и тоннеле][audit]
+- [Повторная проверка панели в Chrome и Edge][recheck]
 
 [audit]: 2026-12-28-web-readability-audit.md
+[recheck]: 2026-12-29-web-readability-recheck.md

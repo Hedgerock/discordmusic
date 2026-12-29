@@ -29,8 +29,7 @@ const ru = {
         SOURCE_TIMEOUT: "YouTube не ответил вовремя. Повторите запрос.",
         INVALID_RADIO_QUEUE: "Не удалось получить очередь радиомикса.",
         RADIO_SEED_MISMATCH: "Радиомикс изменился. Повторите запрос.",
-        INVALID_PLAYLIST_URL:
-            "Нужна обычная ссылка на плейлист YouTube. Другие сервисы пока не поддерживаются.",
+        INVALID_PLAYLIST_URL: "Вставьте ссылку на плейлист YouTube.",
         YOUTUBE_RADIO_NOT_SUPPORTED:
             "Откройте такую ссылку в режиме «Радио» или «Трек».",
         PLAYLIST_PREVIEW_UNAVAILABLE:
@@ -95,8 +94,7 @@ const en: typeof ru = {
         SOURCE_TIMEOUT: "YouTube took too long to respond. Try again.",
         INVALID_RADIO_QUEUE: "Could not load the YouTube Mix queue.",
         RADIO_SEED_MISMATCH: "The mix changed. Try again.",
-        INVALID_PLAYLIST_URL:
-            "Enter a YouTube playlist link. Other services are not supported yet.",
+        INVALID_PLAYLIST_URL: "Enter a YouTube playlist link.",
         YOUTUBE_RADIO_NOT_SUPPORTED: "Open this link in Radio or Track mode.",
         PLAYLIST_PREVIEW_UNAVAILABLE:
             "Playlist previews are temporarily unavailable.",

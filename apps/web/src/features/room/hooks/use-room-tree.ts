@@ -40,7 +40,8 @@ function fitChannels(tree: HTMLElement, channels: HTMLElement) {
         tree.clientHeight + height - servers.getBoundingClientRect().height;
     const inBranch =
         tree.clientHeight + height - branch.getBoundingClientRect().height;
-    const minimum = 64;
+    const selected = channels.querySelector('[aria-pressed="true"]');
+    const minimum = Math.max(64, selected?.parentElement?.offsetHeight ?? 0);
     const limit = available >= minimum ? available : Math.min(240, inBranch);
 
     channels.style.maxHeight = `${Math.max(minimum, Math.floor(limit))}px`;
@@ -168,6 +169,7 @@ export function useRoomTree({
         // The initial playback snapshot can keep the whole sidebar hidden.
         let width = 0;
         let height = 0;
+        let voiceHeight: number | undefined;
         let frame = 0;
 
         const layout = () => {
@@ -183,9 +185,10 @@ export function useRoomTree({
                 restore();
             } else if (
                 width !== panel.clientWidth ||
-                height !== panel.clientHeight
+                height !== panel.clientHeight ||
+                voiceHeight !== channels?.clientHeight
             ) {
-                // Zoom can invalidate both scroll offsets.
+                // Translated labels can resize only the inner list.
                 // Let a different focused node keep its place during keyboard browsing.
                 const focused = document.activeElement;
 
@@ -201,6 +204,7 @@ export function useRoomTree({
 
             width = panel.clientWidth;
             height = panel.clientHeight;
+            voiceHeight = channels?.clientHeight;
         };
 
         layout();

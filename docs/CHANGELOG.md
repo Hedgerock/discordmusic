@@ -97,6 +97,11 @@ revisions are tracked through checksum history.
 
 ### Changed
 
+- When the queue sits below the player in a second column, the room panel stays
+  visible as the page scrolls. On short screens, account controls share a row
+  with the profile.
+- Confirming or cancelling a move briefly highlights the affected queue entry
+  when it comes into view, even if the same track appears more than once.
 - A pencil on each queued track opens the position controls. Space on the handle
   still works. New tracks appended during editing preserve the chosen position.
   A removal, reorder or session change cancels the pending move. Clicking Cancel
@@ -192,6 +197,10 @@ revisions are tracked through checksum history.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- At double text size, the room picker reserves enough space for the selected
+  voice channel. A shorter playlist link error keeps the queue in place on
+  narrow screens in both Russian and English.
 
 - The backend loads SQLite when opening the guild settings database. A missing
   `DISCORD_TOKEN` now triggers the configuration error before Node.js can emit a

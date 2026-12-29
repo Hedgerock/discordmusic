@@ -330,6 +330,7 @@
 }
 @media (forced-colors: none) {
     :is(
+        .room-panel,
         .room-tree,
         .voice-channels,
         .queue-scroll,
@@ -340,6 +341,7 @@
         scrollbar-color: #52745a transparent;
     }
     :is(
+        .room-panel,
         .room-tree,
         .voice-channels,
         .queue-scroll,
@@ -642,6 +644,17 @@
 .queue-keyboard-slot .queue-edit {
     color: #142119;
     background: #bce8af;
+}
+.queue-scroll .queue-row[data-recent-move] {
+    background-color: #1c3022;
+    box-shadow: inset 4px 0 #bce8af;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .queue-scroll .queue-row:not(.queue-keyboard-slot, .queue-drag-slot) {
+        transition:
+            background-color 240ms ease-out,
+            box-shadow 240ms ease-out;
+    }
 }
 .queue-move {
     display: flex;
@@ -950,6 +963,78 @@ dialog::backdrop {
         width: 36px;
         height: 36px;
         flex-basis: 36px;
+    }
+}
+/* The grid follows both stacked cards. The room panel fits the main scrollport. */
+@media (min-width: 901px) and (max-width: 1250px) {
+    main:has(.workspace > .playback-card) {
+        container: player-area / size;
+    }
+    .workspace:has(> .playback-card) {
+        height: auto;
+        min-height: 100%;
+    }
+    .workspace > .playback-card {
+        height: auto;
+    }
+    .workspace:has(> .playback-card) > .room-panel {
+        position: sticky;
+        top: 0;
+        align-self: start;
+        height: 100cqh;
+        overflow-y: auto;
+    }
+    .workspace:has(> .playback-card) .room-access {
+        flex: 1 0 auto;
+    }
+    .workspace:has(> .playback-card) .room-tree {
+        flex: 1 0 max(204px, calc(15rem - 36px));
+    }
+    .workspace:has(> .playback-card) .account-feedback:empty {
+        display: none;
+    }
+}
+@container player-area (height < 27rem) {
+    .room-panel-heading {
+        display: none;
+    }
+    .room-panel {
+        gap: 4px;
+        padding: 6px 8px;
+    }
+    .room-access {
+        gap: 4px;
+    }
+    .account-controls {
+        padding-top: 4px;
+    }
+}
+@container player-area (height < 22rem) {
+    .room-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto 1fr;
+    }
+    .room-access,
+    .account-feedback {
+        grid-column: 1 / -1;
+        min-height: min-content;
+    }
+    .account-profile {
+        height: 36px;
+        gap: 4px;
+    }
+    .account-controls {
+        order: 1;
+        gap: 4px;
+        border: 0;
+        padding: 0;
+    }
+}
+@container player-area (height < 18rem) {
+    /* At very large text sizes the tree can exceed the panel itself. */
+    .room-tree {
+        overscroll-behavior-y: auto;
     }
 }
 @media (max-width: 1250px) {

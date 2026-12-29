@@ -6,7 +6,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { MoveNotice } from "@discordmusic/web/i18n/queue-messages";
 import { hasActiveQueue } from "@discordmusic/web/features/queue/active-queue";
 import { useQueueFocus } from "@discordmusic/web/features/queue/hooks/use-queue-focus";
-import { useQueueMotion } from "@discordmusic/web/features/queue/hooks/use-queue-motion";
+import {
+    useQueueHighlight,
+    useQueueMotion,
+} from "@discordmusic/web/features/queue/hooks/use-queue-motion";
 import { usePointerQueue } from "@discordmusic/web/features/queue/hooks/use-pointer-queue";
 import type {
     BrowserPlayback,
@@ -57,6 +60,8 @@ export function useQueueReorder({
     };
     const active = hasActiveQueue(snapshot);
     const identity = `${snapshot.runtimeId}:${snapshot.sessionId}:${snapshot.currentItemId}`;
+
+    useQueueHighlight(motion, identity, draft?.itemId, notice);
 
     useLayoutEffect(() => {
         if (!draft) {
