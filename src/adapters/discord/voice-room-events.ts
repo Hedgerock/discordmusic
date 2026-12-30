@@ -17,6 +17,7 @@ export function watchVoiceRooms(
     changed: (actorId?: string) => void,
     discover = false,
     binding?: (guildId: string) => string | undefined,
+    peersChanged?: (channelId: string) => void,
 ) {
     const moved = (before: VoiceState, after: VoiceState) => {
         if (
@@ -26,6 +27,14 @@ export function watchVoiceRooms(
             after.id !== client.user?.id
         ) {
             changed(after.id);
+
+            if (before.channelId) {
+                peersChanged?.(before.channelId);
+            }
+
+            if (after.channelId) {
+                peersChanged?.(after.channelId);
+            }
         }
     };
     const recovered = () => changed();

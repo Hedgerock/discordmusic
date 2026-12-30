@@ -20,9 +20,9 @@ Spotify.
 adapter. Two Discord accounts successfully shared playback control in Chrome and
 Edge. [Acceptance results][shared-room-testing]
 
-![Discord Music web player with tunnel visualization, YouTube import, and queue][player-preview]
+![Discord Music with listeners, the tunnel and a shared queue][player-preview]
 
-_The current web player, shown in Russian with sample tracks._
+_A sample room and queue in Russian. Select EN in the header for English._
 
 ## What you can do
 
@@ -40,6 +40,8 @@ _The current web player, shown in Russian with sample tracks._
 - **Follow your room.** The player detects your Discord voice channel and
   follows room changes. Each server supports one active playback room. Long
   voice channel lists scroll independently, keeping the server name visible.
+- **See who's listening.** Your avatar appears first, followed by up to three
+  other listeners. A count shows how many more are in the room.
 - **Keep listening.** Once the queue and any pending import finish, the bot
   waits up to two minutes for another track while listeners remain.
 - **Choose where track information appears.** With server discovery enabled,

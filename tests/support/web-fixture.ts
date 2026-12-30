@@ -70,7 +70,9 @@ async function copySource(source: string, target: string): Promise<void> {
 
         if (entry.isDirectory()) {
             await copySource(from, to);
-        } else if ([".ts", ".tsx", ".css"].includes(extname(entry.name))) {
+        } else if (
+            [".ts", ".tsx", ".css", ".svg"].includes(extname(entry.name))
+        ) {
             await writeFile(to, await readFile(from));
         }
     }

@@ -11,6 +11,17 @@ export interface AvailableVoiceChannel extends Pick<
 > {
     readonly isCurrent: boolean;
 }
+export interface VoiceRoom {
+    readonly guildId: string;
+    readonly channelId: string;
+}
+export interface VoicePeers {
+    readonly total: number;
+    readonly preview: readonly {
+        readonly displayName: string;
+        readonly avatarUrl?: string;
+    }[];
+}
 export interface DirectoryRejection {
     readonly status: "rejected";
     readonly code:

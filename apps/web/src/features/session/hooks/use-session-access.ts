@@ -47,7 +47,7 @@ export function useSessionAccess() {
 
     const directory = useRoomDirectory(refresh, requestRefresh);
 
-    useVoiceRoom(
+    const peers = useVoiceRoom(
         view.kind === "authenticated" ? view.session.voiceRevision : undefined,
         () => {
             if (!ending.current && confirmedSession.current) {
@@ -222,5 +222,5 @@ export function useSessionAccess() {
         }
     };
 
-    return { view, message, requestRefresh, directory, leave };
+    return { view, message, requestRefresh, directory, leave, peers };
 }

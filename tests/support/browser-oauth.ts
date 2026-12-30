@@ -7,6 +7,7 @@ import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
 import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playback-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import type { OAuthProvider } from "@discordmusic/adapters/auth/auth-types.js";
+import type { VoicePeers } from "@discordmusic/core/model/user-directory.js";
 import { sessionRequest as request, sessionTrack } from "./session-fixture.js";
 import { createWebPlayback } from "./web-playback.js";
 
@@ -103,7 +104,11 @@ export async function createBrowserOAuth(publicOrigin: string) {
             playlistPreview?: WebPlaybackOptions["playlistPreview"];
             youtube?: WebPlaybackOptions["youtube"];
             playbackNow?: () => number;
-            watchVoice?: (changed: (actorId?: string) => void) => () => void;
+            watchVoice?: (
+                changed: (actorId?: string) => void,
+                peersChanged: (channelId: string) => void,
+            ) => () => void;
+            voicePeers?: () => VoicePeers | undefined;
         } = {},
     ) => {
         clearInterval(visualClock);
@@ -207,6 +212,9 @@ export async function createBrowserOAuth(publicOrigin: string) {
                 now: () => Date.now() + controls.clockOffset,
             }),
             directory: () => ({
+                ...(options.voicePeers
+                    ? { voicePeers: options.voicePeers }
+                    : {}),
                 listGuilds: async () => {
                     if (controls.failDirectory) {
                         throw new Error("private-directory-error");

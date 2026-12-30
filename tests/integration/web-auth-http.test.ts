@@ -54,6 +54,10 @@ async function setup(
             .mockResolvedValue([request.guildId]),
     };
     const directory = {
+        voicePeers: vi.fn().mockReturnValue({
+            total: 1,
+            preview: [{ displayName: "Ivy", private: "not-public" }],
+        }),
         listGuilds: vi.fn().mockResolvedValue({
             status: "available",
             guilds: [
@@ -81,11 +85,14 @@ async function setup(
                   directory: () => directory,
                   ...(options.voice
                       ? {
-                            watchVoice: (changed) =>
+                            watchVoice: (changed, peersChanged) =>
                                 watchVoiceRooms(
                                     options.voice as unknown as Client,
                                     [request.guildId],
                                     changed,
+                                    false,
+                                    undefined,
+                                    peersChanged,
                                 ),
                         }
                       : {}),
@@ -180,6 +187,84 @@ describe("HTTP OAuth and web sessions", () => {
             );
             await closed;
         }
+    });
+    it("should_update_a_confirmed_room_preview_without_refreshing_the_directory", async () => {
+        //given
+        const voice = new EventEmitter();
+        const context = await setup({ voice });
+        const { cookie, profile } = await context.login();
+        const url = context.origin + "/api/session/voice";
+        const read = (cursor: string, wait = false) =>
+            fetch(url, {
+                headers: {
+                    Cookie: cookie,
+                    "X-Voice-Peers": cursor,
+                    ...(wait
+                        ? { "X-Voice-Revision": profile.voiceRevision! }
+                        : {}),
+                },
+            });
+        const move = (id: string, from: string | null, to: string | null) =>
+            voice.emit(
+                Events.VoiceStateUpdate,
+                { channelId: from },
+                { guild: { id: request.guildId }, id, channelId: to },
+            );
+        const channelId = request.voiceChannelId;
+        const other = "123456789012345679";
+
+        expect((await read(channelId)).status).toBe(400);
+        expect(await (await read("-")).json()).toEqual({
+            voiceRevision: profile.voiceRevision,
+        });
+        expect(context.directory.voicePeers).not.toHaveBeenCalled();
+        await context.get(
+            `/api/guilds/${request.guildId}/voice-channels`,
+            cookie,
+        );
+        const first = (await (await read("-", true)).json()) as {
+            peersRevision: string;
+        };
+
+        expect(first).toEqual({
+            voiceRevision: profile.voiceRevision,
+            peersRevision: expect.any(String),
+            peers: { channelId, total: 1, preview: [{ displayName: "Ivy" }] },
+        });
+        expect(context.directory.voicePeers).toHaveBeenCalledWith(
+            request.actorId,
+            expect.objectContaining({ guildId: request.guildId, channelId }),
+        );
+        move(other, null, "999");
+        move(other, channelId, channelId);
+        expect(await (await read("-")).json()).toEqual(first);
+
+        //when
+        const received = once(context.server, "request");
+        const pending = read(first.peersRevision, true);
+
+        await received;
+        context.directory.voicePeers.mockReturnValue({ total: 0, preview: [] });
+        move(other, channelId, null);
+        const reply = await pending;
+        const second = (await reply.json()) as { peersRevision: string };
+
+        //then
+        expect(reply.headers.get("cache-control")).toBe("no-store");
+        expect(second).toEqual({
+            voiceRevision: profile.voiceRevision,
+            peersRevision: expect.any(String),
+            peers: { channelId, total: 0, preview: [] },
+        });
+        expect(second.peersRevision).not.toBe(first.peersRevision);
+        expect(await (await read(first.peersRevision, true)).json()).toEqual(
+            second,
+        );
+        expect(context.provider.guildIds).toHaveBeenCalledOnce();
+        move(request.actorId, channelId, null);
+        expect(await (await read(second.peersRevision, true)).json()).toEqual({
+            voiceRevision: expect.any(String),
+        });
     });
     it("should_notify_only_the_moving_listener_without_revealing_voice_metadata", async () => {
         //given

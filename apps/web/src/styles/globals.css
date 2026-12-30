@@ -1,8 +1,16 @@
 :root {
+    --mint: #85faca;
+    --sky: #8cc4ff;
+    --selected: #223d49;
+    --muted: #b1ccc3;
+    --edge: #28403c;
+    --glow: 0 0 19px #85faca2b;
+    --dialog: linear-gradient(150deg, #162f36, #10201d 55%);
+    --progress: linear-gradient(90deg, #4f98f6, var(--sky), var(--mint));
     color-scheme: dark;
     font-family: "Segoe UI", system-ui, sans-serif;
-    color: #edf3ed;
-    background: #0b100e;
+    color: #edf8f5;
+    background: #081210;
 }
 * {
     box-sizing: border-box;
@@ -15,34 +23,37 @@ body {
 }
 body {
     background:
-        radial-gradient(ellipse at 12% 0, #344b3226, transparent 42%), #0b100e;
+        radial-gradient(ellipse at 17% 0, #10252c, transparent 51%), #081210;
 }
 a {
     color: inherit;
     text-decoration: none;
 }
 button {
-    background: #1b2d21;
-    border: 1px solid #ffffff1c;
+    background: #192f2a;
+    border: 1px solid #314740;
     font: inherit;
     color: inherit;
     cursor: pointer;
 }
 button:disabled {
-    opacity: 0.4;
+    opacity: 0.46;
     cursor: not-allowed;
+}
+button:enabled:not([aria-disabled="true"]):active {
+    filter: brightness(0.82);
 }
 button:focus,
 button:focus-visible,
 a:focus-visible,
 summary:focus-visible {
-    outline: 2px solid #bce8af;
+    outline: 2px solid var(--sky);
     outline-offset: 3px;
 }
-button:hover:not(:disabled),
+button:hover:not(:disabled, [aria-disabled="true"]),
 .account-link:hover {
-    border-color: #bce8af65;
-    background-color: #294431;
+    border-color: #589b87;
+    background-color: #22433d;
 }
 .sr-only,
 .card-topline,
@@ -74,7 +85,7 @@ button:hover:not(:disabled),
     padding: 4px 24px;
     gap: 16px;
     border-bottom: 1px solid #ffffff10;
-    background: #0d1510;
+    background: #0a1716;
     min-height: 56px;
 }
 .brand {
@@ -89,17 +100,13 @@ button:hover:not(:disabled),
 .brand-mark {
     width: max(32px, 1.25em);
     height: max(32px, 1.25em);
-    display: grid;
-    place-items: center;
-    border-radius: 10px;
-    background: #bce8af;
-    color: #17271a;
+    background: url("/icon.svg") center / contain no-repeat;
+    filter: drop-shadow(0 0 7px #6bbdff30);
     font-size: 1.4375rem;
-    line-height: 1;
 }
 .brand-light {
-    color: #a4b0a8;
-    font-weight: 400;
+    color: var(--mint);
+    font-weight: 500;
 }
 .shell[data-locale-ready="false"] :is(.connection-card, .app-footer) {
     visibility: hidden;
@@ -109,9 +116,9 @@ button:hover:not(:disabled),
     display: flex;
     gap: 2px;
     padding: 2px;
-    border: 1px solid #ffffff1c;
+    border: 1px solid #314740;
     border-radius: 10px;
-    background: #14241a;
+    background: #0a1917;
     min-height: 36px;
 }
 .locale-switch button {
@@ -124,8 +131,8 @@ button:hover:not(:disabled),
     font-weight: 600;
 }
 .locale-switch button[aria-pressed="true"] {
-    background-color: #bce8af;
-    color: #14241a;
+    background-color: var(--mint);
+    color: #0a1917;
 }
 .locale-switch button:focus-visible {
     outline-color: currentColor;
@@ -170,7 +177,8 @@ button:hover:not(:disabled),
     background: #8a9a8e;
 }
 .status-dot.ready {
-    background: #bce8af;
+    box-shadow: 0 0 9px #71f7ce61;
+    background: var(--mint);
 }
 .status-dot.failed {
     background: #f2ac99;
@@ -203,9 +211,9 @@ main {
     padding: 4px 24px;
     gap: 0 12px;
     font-size: 0.875rem;
-    color: #8b9c90;
+    color: #a6bfb6;
     border-top: 1px solid #ffffff0d;
-    background: #0d1510;
+    background: #0a1716;
 
     overflow-wrap: anywhere;
     flex-wrap: wrap;
@@ -219,9 +227,8 @@ main {
     display: inline-grid;
     place-items: center;
     margin: 0;
-    background: #19291e;
-    border: 1px solid #ffffff15;
-    border-radius: 9px;
+    color: #c1dcd4;
+    border-radius: 10px;
 }
 .icon-button svg {
     width: 20px;
@@ -234,12 +241,12 @@ main {
     max-width: min(240px, calc(100vw - 16px));
     width: max-content;
     pointer-events: none;
-    background: #19251d;
-    border: 1px solid #bce8af55;
+    background: #142a2b;
+    border: 1px solid #416974;
     box-shadow: 0 6px 20px #0008;
-    color: #edf3ed;
+    color: #edf8f5;
     font:
-        12px/1.5 "Segoe UI",
+        0.875rem/1.4 "Segoe UI",
         system-ui,
         sans-serif;
     padding: 7px 10px;
@@ -293,12 +300,12 @@ main {
     padding: 12px;
     border: 1px solid #ffffff30;
     border-radius: 8px;
-    background: #14241a;
+    background: #0a1917;
     color: inherit;
     font: inherit;
 }
 .playlist-preview input:focus-visible {
-    outline: 2px solid #b9f2b7;
+    outline: 2px solid var(--sky);
     outline-offset: 3px;
 }
 .playlist-preview-actions {
@@ -337,7 +344,7 @@ main {
 .playlist-preview-choice input {
     flex: 0 0 auto;
     margin-top: 3px;
-    accent-color: #b9f2b7;
+    accent-color: var(--mint);
 }
 .visualization {
     min-width: 0;
@@ -374,11 +381,6 @@ main {
     width: 22px;
     height: 22px;
     flex-shrink: 0;
-}
-.visualization-tools .player-button[aria-pressed="true"] {
-    color: #c6f4bf;
-    border-color: #b8efb3;
-    box-shadow: inset 0 -3px #b8efb3;
 }
 .visualization-stage {
     position: relative;
@@ -459,8 +461,8 @@ main {
     border-radius: 6px;
 }
 .visualization-settings label:is(:hover, :focus-within) {
-    color: #bce8af;
-    background: #bce8af12;
+    color: var(--mint);
+    background: #85faca12;
 }
 .visualization-color input {
     width: 48px;
@@ -474,11 +476,11 @@ main {
     cursor: pointer;
     width: 18px;
     height: 18px;
-    accent-color: #b8efb3;
+    accent-color: var(--mint);
     flex-shrink: 0;
 }
 .visualization-settings input:focus-visible {
-    outline: 2px solid #b8efb3;
+    outline: 2px solid var(--sky);
     outline-offset: 4px;
 }
 .auth-card .visualization-settings p {
@@ -497,7 +499,7 @@ main {
 }
 .auth-card p {
     font-size: 14px;
-    color: #a4afa7;
+    color: var(--muted);
     line-height: 1.7;
     overflow-wrap: anywhere;
 }
@@ -538,7 +540,7 @@ main {
     padding: 12px;
 }
 .auth-card select:focus-visible {
-    outline: 2px solid #b8efb3;
+    outline: 2px solid var(--sky);
     outline-offset: 4px;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -558,7 +560,7 @@ main {
 
 .playback-card {
     margin-top: 1.5rem;
-    border-top: 1px solid #34413a;
+    border-top: 1px solid #28413a;
     padding-top: 1.5rem;
 }
 .playback-card h3 {
@@ -606,15 +608,7 @@ main {
     border-radius: 50%;
     transition:
         background-color 150ms ease,
-        border-color 150ms ease,
-        transform 150ms ease;
-}
-.player-button:hover:not(:disabled) {
-    border-color: #b8efb380;
-    transform: translateY(-2px);
-}
-.player-button:active:not(:disabled) {
-    transform: translateY(0);
+        border-color 150ms ease;
 }
 .playback-card,
 main,
@@ -626,7 +620,7 @@ main,
     overflow-wrap: anywhere;
 }
 .track-attribution summary:focus-visible {
-    outline: 2px solid #b8efb3;
+    outline: 2px solid var(--sky);
     outline-offset: 4px;
 }
 .playback-progress {
@@ -639,20 +633,22 @@ main,
     border: 0;
     border-radius: 8px;
     overflow: hidden;
-    background: #34413a;
-    accent-color: #b8efb3;
+    background: #28413a;
+    accent-color: var(--mint);
 }
 .playback-progress progress::-webkit-progress-bar {
-    background: #34413a;
+    background: #28413a;
 }
 .playback-progress progress::-webkit-progress-value {
-    background: #b8efb3;
+    background: var(--progress);
+    border-radius: inherit;
 }
 .playback-progress[data-moving="true"] progress::-webkit-progress-value {
     transition: width 900ms linear;
 }
 .playback-progress progress::-moz-progress-bar {
-    background: #b8efb3;
+    background: var(--progress);
+    border-radius: inherit;
 }
 .playback-time {
     display: flex;
@@ -663,15 +659,12 @@ main,
 .playback-card .clock-note {
     font-size: 0.75rem;
     margin-top: 0;
-    color: #a4afa7;
+    color: var(--muted);
 }
 @media (prefers-reduced-motion: reduce) {
     .playback-actions .player-button,
     .playback-progress[data-moving="true"] progress::-webkit-progress-value {
         transition: none;
-    }
-    .player-button:hover:not(:disabled) {
-        transform: none;
     }
 }
 
@@ -686,7 +679,7 @@ main,
 .queue-panel h4 span,
 .queue-duration,
 .queue-number {
-    color: #a4afa7;
+    color: var(--muted);
     font-size: 0.75rem;
 }
 .queue-list {
@@ -731,10 +724,10 @@ main,
 }
 .queue-metadata summary {
     cursor: pointer;
-    color: #b8efb3;
+    color: var(--mint);
 }
 .queue-metadata summary:focus-visible {
-    outline: 2px solid #b8efb3;
+    outline: 2px solid var(--sky);
     outline-offset: 3px;
 }
 .queue-metadata details p {
@@ -765,16 +758,16 @@ main,
 }
 .queue-move {
     padding: 0.75rem;
-    border: 1px solid #b8efb360;
+    border: 1px solid #476963;
     border-radius: 10px;
     margin-top: 0.75rem;
 }
 .drop-before {
-    border-top: 3px solid #b8efb3;
+    border-top: 3px solid var(--mint);
 }
 .queue-drop-end {
     padding: 0.75rem;
-    border: 1px dashed #b8efb3;
+    border: 1px dashed var(--mint);
     margin-top: 0.5rem;
     border-radius: 8px;
     font-size: 0.8rem;
@@ -821,13 +814,19 @@ main,
 .player-queue,
 .playlist-preview,
 .workspace-welcome {
-    border: 1px solid #ffffff12;
-    border-radius: 16px;
-    background: #111b14;
+    border: 1px solid var(--edge);
+    border-radius: 18px;
+    background: linear-gradient(150deg, #122624, #101f1b 52%, #0f1d1a);
+    box-shadow:
+        inset 0 1px 0 #d4f7ff06,
+        0 8px 20px #020a0817;
     min-width: 0;
     min-height: 0;
 }
 .room-panel {
+    background:
+        radial-gradient(ellipse 135% 24% at 92% 0, #172f38, transparent),
+        #10201c;
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -841,13 +840,37 @@ main,
     color: #96aa9b;
 }
 .room-panel-heading {
+    container: room-heading / inline-size;
+    position: relative;
+    align-content: center;
     flex: 0 0 auto;
     min-height: 44px;
     overflow-wrap: anywhere;
 }
 .room-panel-heading h2 {
-    font-size: 1.0625rem;
-    margin: 5px 0 0;
+    font-size: 1.125rem;
+    letter-spacing: -0.02em;
+    margin: 0;
+}
+.room-panel-heading .music-mascot {
+    display: none;
+}
+@container room-heading (min-width: 11.5em) {
+    .workspace:has(.playback-card):not(
+            :has(.empty-player, .queue-empty, .playlist-no-items)
+        )
+        .room-panel-heading
+        .music-mascot {
+        display: block;
+        position: absolute;
+        width: 57px;
+        height: 53px;
+        top: 50%;
+        right: -5px;
+        transform: translateY(-50%);
+        pointer-events: none;
+        filter: drop-shadow(0 3px 6px #040d1866);
+    }
 }
 .account-profile {
     display: flex;
@@ -866,8 +889,11 @@ main,
     flex: 0 0 48px;
     border-radius: 50%;
     overflow: hidden;
-    color: #d7edcf;
-    background: #294a32;
+    color: #d4edff;
+    background: linear-gradient(130deg, #255885, #1e3348);
+    box-shadow:
+        inset 0 0 0 1px #90cbff61,
+        0 0 0 3px #122d31;
     font-weight: 600;
 }
 .account-avatar img {
@@ -905,7 +931,7 @@ main,
 }
 .room-access .section-heading h3 {
     font-size: 0.875rem;
-    color: #a8bdad;
+    color: #c2dcd5;
 }
 .room-access .icon-button {
     width: 28px;
@@ -982,7 +1008,7 @@ main,
     color: #bdc9bf;
 }
 .guild-setup a {
-    color: #bce8af;
+    color: var(--mint);
     text-underline-offset: 3px;
 }
 .room-node svg {
@@ -1004,17 +1030,23 @@ main,
 .guild-setup .room-node-name {
     white-space: normal;
 }
-.room-node-label small {
-    display: block;
-    font-size: 9px;
-    color: #b8dcb3;
-    margin-top: 2px;
+.room-node[aria-current="true"] {
+    background: var(--selected);
+    border-color: #396281;
+    color: #e4f4ff;
 }
-.room-node[aria-current="true"],
+.room-node[aria-current="true"] .guild-icon {
+    color: #d3eeff;
+    background: #285689;
+}
 .room-node[aria-pressed="true"] {
-    background: #253f2c;
-    border-color: #bce8af20;
-    color: #d6f2cc;
+    color: #dcfff2;
+    background: #173b31;
+    box-shadow: inset 3px 0 var(--mint);
+    border-color: #286049;
+}
+.room-node[aria-pressed="true"] svg {
+    color: var(--mint);
 }
 .room-chevron {
     display: flex;
@@ -1030,7 +1062,7 @@ main,
 }
 .room-children {
     --indent: 12px;
-    --branch-line: 1px solid #a6c8ac40;
+    --branch-line: 1px solid #638f907d;
     margin-left: 14px;
 }
 .room-children > :is(.text-channel-action, p, [role="status"]),
@@ -1107,7 +1139,7 @@ main,
     justify-content: space-between;
     align-items: center;
     font-size: 0.8125rem;
-    color: #a8bdad;
+    color: #c2dcd5;
     gap: 6px;
 }
 .auth-card .room-access-hint {
@@ -1133,9 +1165,9 @@ main,
     align-items: center;
     justify-content: space-between;
     padding: 10px;
-    border: 1px solid #bce8af30;
+    border: 1px solid #85faca30;
     border-radius: 9px;
-    background: #253c2b;
+    background: #163a31;
     font-size: 12px;
 }
 .workspace > .playback-card {
@@ -1173,7 +1205,7 @@ main,
     display: flex;
     flex-direction: column;
     padding: 12px;
-    border-left: 1px solid #ffffff12;
+    border-left: 1px solid var(--edge);
 }
 .visualization {
     position: relative;
@@ -1200,7 +1232,6 @@ main,
     height: 32px;
     padding: 5px;
     border-radius: 8px;
-    background: #1b2b20;
 }
 .visualization-tools svg {
     width: 20px;
@@ -1221,7 +1252,8 @@ main,
     width: min(300px, 100%);
     max-height: calc(100% - 40px);
     overflow: auto;
-    background: #142119;
+    background: #152c29;
+    border-color: #476963;
     box-shadow: 0 10px 30px #0008;
     margin: 0;
 }
@@ -1253,7 +1285,7 @@ main,
 }
 .player-deck .track-artist {
     margin: 0;
-    color: #b2c9b8;
+    color: var(--muted);
     font-size: 12px;
     line-height: 18px;
     white-space: nowrap;
@@ -1374,7 +1406,7 @@ main,
 .queue-row {
     padding: 8px;
     border-color: #ffffff12;
-    background: #0d1710;
+    background: #0c1b18;
 }
 .queue-panel .queue-title {
     font-size: 11px;
@@ -1486,7 +1518,7 @@ main,
     padding: 8px;
     border: 1px solid #ffffff20;
     border-radius: 8px;
-    color: #edf3ed;
+    color: #edf8f5;
     background: #0b140e;
     font:
         11px "Segoe UI",
@@ -1540,7 +1572,7 @@ main,
 }
 .playlist-preview-items li {
     padding: 8px;
-    background: #0d1710;
+    background: #0c1b18;
     border-color: #ffffff12;
 }
 .playlist-preview-title {
@@ -1552,7 +1584,7 @@ main,
 }
 .playlist-import-help {
     font-size: 0.875rem;
-    color: #9db4a4;
+    color: var(--muted);
     margin: 5px 0;
 }
 .playlist-import-status {
@@ -1653,13 +1685,13 @@ main,
     width: 46px;
     height: 46px;
     border-radius: 50%;
-    background: #bce8af;
+    background: var(--mint);
 }
 .welcome-record::before,
 [data-busy="true"]::before {
     content: "";
-    border: 2px solid #bce8af30;
-    border-top-color: #bce8af;
+    border: 2px solid #85faca30;
+    border-top-color: var(--mint);
     border-radius: 50%;
     pointer-events: none;
 }
@@ -1921,7 +1953,7 @@ main,
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #9db4a4;
+    color: var(--muted);
     font-size: 10px;
     line-height: 16px;
 }
@@ -1941,7 +1973,7 @@ main,
     cursor: pointer;
 }
 .playlist-auto-add input {
-    accent-color: #b9e9ac;
+    accent-color: var(--mint);
     margin: 0;
 }
 .playlist-capacity-report {
@@ -1982,10 +2014,12 @@ main,
 .room-access-hint {
     order: 3;
 }
-.playback-actions .player-button[data-primary="true"]:not(:disabled) {
-    background: #bce8af;
-    color: #152c1b;
-    border-color: #bce8af;
+.playback-actions .player-button[data-primary="true"]:not(:disabled),
+.playlist-input-row .icon-button:enabled {
+    box-shadow: var(--glow);
+    background: var(--mint);
+    color: #09251c;
+    border-color: var(--mint);
 }
 
 .guild-icon {
@@ -1998,8 +2032,8 @@ main,
     flex: 0 0 28px;
     border-radius: 8px;
     overflow: hidden;
-    background: #294b32;
-    color: #e0f4df;
+    background: #23443d;
+    color: #d0fcec;
     font-size: 10px;
     font-weight: 600;
 }
@@ -2015,31 +2049,20 @@ main,
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     width: 100%;
-    border: 1px solid #bce8af20;
-    border-radius: 8px;
+    border: 1px solid #304941;
+    background: #0a1917;
+    border-radius: 11px;
     overflow: hidden;
     min-height: 36px;
 }
 .source-mode-switch button {
     border: 0;
-    border-right: 1px solid #bce8af20;
-    border-radius: 0;
+    border-radius: 9px;
     background: transparent;
     font-size: 1rem;
     padding: 4px;
-    color: #a9bcb0;
+    color: #a1bfb5;
     overflow-wrap: anywhere;
-}
-.source-mode-switch button:last-child {
-    border-right: 0;
-}
-.source-mode-switch button[aria-pressed="true"] {
-    background: #31513a;
-    color: #e1f4da;
-    box-shadow: inset 0 -3px #b8efb3;
-}
-.source-mode-switch button:hover:not(:disabled) {
-    background: #bce8af18;
 }
 .source-mode-switch button:focus {
     outline-offset: -3px;

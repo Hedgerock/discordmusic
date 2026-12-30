@@ -41,7 +41,7 @@ function LanguageSwitch() {
 }
 
 export default function HomePage() {
-    const { messages, ready } = useLocale();
+    const { messages, ready, locale } = useLocale();
 
     const [connection, setConnection] = useState<ConnectionState>("loading");
 
@@ -83,11 +83,21 @@ export default function HomePage() {
         <div className="shell" data-locale-ready={ready}>
             <title>{messages.title}</title>
             <meta name="description" content={messages.description} />
+            <link rel="canonical" href="/" />
+            <meta property="og:type" content="website" />
+            <meta property="og:site_name" content="Discord Music" />
+            <meta property="og:title" content={messages.title} />
+            <meta property="og:description" content={messages.description} />
+            <meta
+                property="og:locale"
+                content={locale === "ru" ? "ru_RU" : "en_US"}
+            />
+            <meta name="twitter:card" content="summary" />
+            <meta name="twitter:title" content={messages.title} />
+            <meta name="twitter:description" content={messages.description} />
             <header className="topbar">
                 <a className="brand" href="/" aria-label={messages.home}>
-                    <span className="brand-mark" aria-hidden="true">
-                        ♫
-                    </span>
+                    <span className="brand-mark" aria-hidden="true" />
                     <span className="brand-name">
                         discord<span className="brand-light">music</span>
                     </span>

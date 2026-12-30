@@ -75,6 +75,60 @@ function setup() {
     };
 }
 describe("fresh Discord web directory", () => {
+    it("should_show_only_the_first_three_human_peers_in_the_confirmed_room", () => {
+        //given
+        const { guild, directory, permissions, ready } = setup();
+        const room = { guildId: guild.id, channelId: request.voiceChannelId };
+        const add = (
+            id: string,
+            displayName: string,
+            avatar: string | null = null,
+            bot = false,
+            channelId = room.channelId,
+        ) =>
+            guild.voiceStates.cache.set(id, {
+                id,
+                channelId,
+                member: { displayName, user: { bot, avatar } },
+            } as unknown as VoiceState);
+
+        add(request.actorId, "А");
+        add("30", "Alice 10");
+        add("29", "Alice 2");
+        add("28", "Zoë");
+        add("27", "Яна", "../private");
+        add("26", "Борис", "a".repeat(32));
+        add("25", "Алиса", null, true);
+        add("24", "Алекс", null, false, "999");
+        guild.voiceStates.cache.set("23", {
+            channelId: room.channelId,
+        } as VoiceState);
+
+        //when
+        const result = directory.voicePeers(request.actorId, room);
+
+        //then
+        expect(result).toEqual({
+            total: 5,
+            preview: [
+                {
+                    displayName: "Борис",
+                    avatarUrl: `https://cdn.discordapp.com/avatars/26/${"a".repeat(32)}.png?size=64`,
+                },
+                { displayName: "Яна" },
+                { displayName: "Alice 2" },
+            ],
+        });
+        expect(directory.voicePeers("24", room)).toBeUndefined();
+        permissions.has.mockReturnValue(false);
+        expect(directory.voicePeers(request.actorId, room)).toBeUndefined();
+        permissions.has.mockReturnValue(true);
+        ready.mockReturnValue(false);
+        expect(directory.voicePeers(request.actorId, room)).toBeUndefined();
+        expect(guild.members.fetch).not.toHaveBeenCalled();
+        expect(guild.channels.fetch).not.toHaveBeenCalled();
+    });
+
     it("should_share_only_the_pending_channel_list_while_filtering_each_listener_separately", async () => {
         //given
         const { client, ready, guild, reads, directory } = setup();

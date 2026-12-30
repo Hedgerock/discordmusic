@@ -14,11 +14,16 @@ import {
     TextChannelDialog,
 } from "@discordmusic/web/features/room/text-channel-dialog";
 import GuildIcon from "@discordmusic/web/features/room/guild-icon";
+import VoiceChannel, {
+    type VoicePeople,
+} from "@discordmusic/web/features/room/voice-channel";
 import ActionButton, { ActionIcon } from "@discordmusic/web/ui/action-button";
 import { playableGuild } from "@discordmusic/web/api/auth";
 import type { BrowserChannel, BrowserGuild } from "@discordmusic/web/api/auth";
 
 function VoiceChannels({
+    peers,
+    user,
     channels,
     channelId,
     channelsState,
@@ -27,7 +32,7 @@ function VoiceChannels({
     retryDisabled,
     onChannel,
     onRetry,
-}: {
+}: VoicePeople & {
     readonly channels: readonly BrowserChannel[];
     readonly channelId: string;
     readonly channelsState: "idle" | "loading" | "ready" | "failed";
@@ -80,26 +85,14 @@ function VoiceChannels({
                         <ul className="voice-channels">
                             {channels.map((channel) => (
                                 <li key={channel.id}>
-                                    <TooltipButton
-                                        className="room-node channel-node"
-                                        data-channel-id={channel.id}
-                                        label={`${t.voice}: ${channel.name}`}
-                                        tooltipContent={channel.name}
-                                        overflowSelector=".room-node-name"
-                                        aria-pressed={channelId === channel.id}
+                                    <VoiceChannel
+                                        channel={channel}
+                                        selected={channelId === channel.id}
+                                        user={user}
+                                        peers={peers}
                                         disabled={disabled}
-                                        onClick={() => onChannel(channel.id)}
-                                    >
-                                        <ActionIcon kind="voice" />
-                                        <span className="room-node-label">
-                                            <span className="room-node-name">
-                                                {channel.name}
-                                            </span>
-                                            {channel.isCurrent && (
-                                                <small>{t.here}</small>
-                                            )}
-                                        </span>
-                                    </TooltipButton>
+                                        onChannel={onChannel}
+                                    />
                                 </li>
                             ))}
                         </ul>
@@ -109,6 +102,8 @@ function VoiceChannels({
     );
 }
 export default function RoomPicker({
+    peers,
+    user,
     csrfToken,
     watching,
     onRefresh,
@@ -125,7 +120,7 @@ export default function RoomPicker({
     onGuild,
     onChannel,
     onRetry,
-}: {
+}: VoicePeople & {
     readonly csrfToken: string;
     readonly watching: boolean;
     readonly onRefresh: () => void;
@@ -258,6 +253,8 @@ export default function RoomPicker({
                                     <ChannelAction guild={guild} open={open} />
                                     {guild.id === guildId && (
                                         <VoiceChannels
+                                            user={user}
+                                            peers={peers}
                                             channels={channels}
                                             channelId={channelId}
                                             channelsState={channelsState}

@@ -24,6 +24,14 @@ export interface BrowserGuild {
 export interface BrowserChannel extends Pick<BrowserGuild, "id" | "name"> {
     readonly isCurrent: boolean;
 }
+export interface BrowserVoicePeers {
+    readonly channelId: string;
+    readonly total: number;
+    readonly preview: readonly Pick<
+        BrowserSession["user"],
+        "displayName" | "avatarUrl"
+    >[];
+}
 export class ApiFailure extends Error {
     constructor(
         readonly status: number,
@@ -162,21 +170,70 @@ function isVoiceRevision(value: unknown): value is string {
     );
 }
 
+function parsePeers(value: unknown): BrowserVoicePeers | undefined {
+    if (
+        !object(value) ||
+        !id(value.channelId) ||
+        typeof value.total !== "number" ||
+        !Number.isSafeInteger(value.total) ||
+        value.total < 0 ||
+        !Array.isArray(value.preview) ||
+        value.preview.length !== Math.min(value.total, 3)
+    ) {
+        return;
+    }
+
+    const preview = [];
+
+    for (const person of value.preview) {
+        if (
+            !object(person) ||
+            typeof person.displayName !== "string" ||
+            !person.displayName.trim() ||
+            person.displayName.length > 100
+        ) {
+            return;
+        }
+
+        const { displayName, avatarUrl } = person;
+
+        preview.push({
+            displayName,
+            ...(typeof avatarUrl === "string" &&
+            /^https:\/\/cdn\.discordapp\.com\/avatars\/[1-9][0-9]{0,19}\/(?:a_)?[a-f0-9]{32}\.png\?size=64$/.test(
+                avatarUrl,
+            )
+                ? { avatarUrl }
+                : {}),
+        });
+    }
+
+    return { channelId: value.channelId, total: value.total, preview };
+}
+
 export async function waitForVoiceRoom(
     revision: string | undefined,
     signal: AbortSignal,
+    peersRevision?: string,
 ) {
-    const value = await json(
-        "/api/session/voice",
-        signal,
-        revision ? { "X-Voice-Revision": revision } : undefined,
-    );
+    const value = await json("/api/session/voice", signal, {
+        ...(revision ? { "X-Voice-Revision": revision } : {}),
+        "X-Voice-Peers": peersRevision ?? "-",
+    });
 
     if (!object(value) || !isVoiceRevision(value.voiceRevision)) {
         throw new ApiFailure(503, "INVALID_RESPONSE");
     }
 
-    return value.voiceRevision;
+    const cursor = isVoiceRevision(value.peersRevision)
+        ? value.peersRevision
+        : undefined;
+
+    return {
+        voiceRevision: value.voiceRevision,
+        peersRevision: cursor,
+        peers: cursor ? parsePeers(value.peers) : undefined,
+    };
 }
 
 export async function readSession(

@@ -6,6 +6,7 @@ import { useSessionAccess } from "@discordmusic/web/features/session/hooks/use-s
 import ActionButton from "@discordmusic/web/ui/action-button";
 import ParticipantName from "@discordmusic/web/ui/participant-name";
 import AccountAvatar from "@discordmusic/web/ui/account-avatar";
+import MusicMascot from "@discordmusic/web/ui/music-mascot";
 import RoomPicker from "@discordmusic/web/features/room/room-picker";
 import PlaybackPanel from "@discordmusic/web/features/player/playback-panel";
 import { WorkspaceOpening } from "@discordmusic/web/ui/workspace-opening";
@@ -18,7 +19,7 @@ export default function AuthPanel({
 }) {
     const { messages, locale } = useLocale();
 
-    const { view, message, requestRefresh, directory, leave } =
+    const { view, message, requestRefresh, directory, leave, peers } =
         useSessionAccess();
 
     const {
@@ -51,6 +52,7 @@ export default function AuthPanel({
                 <div className="room-panel-heading">
                     <span className="section-kicker">{account.listening}</span>
                     <h2 id="account-heading">{account.heading}</h2>
+                    <MusicMascot mood="listening" />
                 </div>
                 {(view.kind === "authenticated" || view.kind === "ending") && (
                     <div className="account-profile">
@@ -91,6 +93,8 @@ export default function AuthPanel({
                 </div>
                 {view.kind === "authenticated" || view.kind === "ending" ? (
                     <RoomPicker
+                        user={view.session.user}
+                        peers={peers}
                         csrfToken={view.session.csrfToken}
                         onRefresh={requestRefresh}
                         watching={Boolean(view.session.voiceRevision)}

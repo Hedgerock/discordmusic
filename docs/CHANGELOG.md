@@ -11,6 +11,11 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The current voice channel shows the signed-in listener first, followed by up
+  to three other listeners and a count of those hidden. Membership changes
+  update the avatar row without interrupting playback or refreshing the server
+  list.
+
 - The header now offers Russian and English before and after sign-in. The
   browser's language preferences set the default until a manual selection. The
   header, footer, welcome screens, account actions, room selection, message
@@ -96,6 +101,11 @@ revisions are tracked through checksum history.
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- The player uses blue and mint accents on dark green. The header and browser
+  tab share a headphone mascot. The page title, description and social preview
+  text follow the interface language and contain only public product details.
+  The README now shows the updated player, voice channel avatars and queue.
 
 - When the queue sits below the player in a second column, the room panel stays
   visible as the page scrolls. On short screens, account controls share a row

@@ -11,9 +11,11 @@ import type {
     AvailableGuild,
     GuildDirectoryResult,
     VoiceDirectoryResult,
+    VoiceRoom,
 } from "@discordmusic/core/model/user-directory.js";
 import type { UserDirectoryPort } from "@discordmusic/core/port/user-directory-port.js";
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
+import { voicePeers } from "@discordmusic/adapters/discord/voice-peers.js";
 
 const unknownMember = (cause: unknown) =>
     cause !== null &&
@@ -95,6 +97,26 @@ export class DiscordWebDirectory implements UserDirectoryPort {
     ) {}
     private ready() {
         return !this.signal.aborted && this.isReady();
+    }
+    voicePeers(actorId: string, { guildId, channelId }: VoiceRoom) {
+        const guild = this.client.guilds.cache.get(guildId);
+
+        if (!this.ready() || !guild?.available) {
+            return;
+        }
+
+        const state = guild.voiceStates.cache.get(actorId);
+        const channel = guild.channels.cache.get(channelId);
+
+        if (
+            state?.channelId !== channelId ||
+            !state.member ||
+            !accessibleVoice(channel, guildId, state.member)
+        ) {
+            return;
+        }
+
+        return voicePeers(guild.voiceStates.cache.values(), actorId, channelId);
     }
     async listGuilds(
         actorId: string,

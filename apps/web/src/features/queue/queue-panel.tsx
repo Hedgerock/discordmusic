@@ -157,7 +157,7 @@ function QueueRow({
                 </TooltipButton>
                 <TooltipButton
                     label={t.remove(index + 1, track.title)}
-                    className="queue-button"
+                    className="queue-button queue-remove"
                     waitForMouseMove
                     disabled={locked}
                     onClick={() => {

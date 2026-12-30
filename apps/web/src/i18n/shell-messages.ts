@@ -1,8 +1,9 @@
 import type { Locale } from "@discordmusic/web/i18n/locale";
 
 const ru = {
-    title: "Discord Music — слушайте вместе",
-    description: "Панель совместного прослушивания музыки в Discord.",
+    title: "Discord Music — музыкальный бот с общей очередью",
+    description:
+        "Слушайте музыку вместе в голосовом канале Discord. Добавляйте треки, плейлисты и радиомиксы YouTube по ссылке и управляйте общей очередью.",
     home: "Discord Music — главная",
     heading: "Discord Music — музыка для вашей комнаты",
     connection: "Подключение к сервису",
@@ -80,8 +81,9 @@ const ru = {
 };
 
 const en: typeof ru = {
-    title: "Discord Music — Listen together",
-    description: "Play music together in a Discord voice channel.",
+    title: "Discord Music — Music bot with a shared queue",
+    description:
+        "Listen together in a Discord voice channel. Add YouTube tracks, playlists and mixes by link and manage a shared queue with friends.",
     home: "Discord Music — Home",
     heading: "Discord Music — Music for your room",
     connection: "Service connection",

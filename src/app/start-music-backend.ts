@@ -367,13 +367,14 @@ export async function startMusicBackend(
                             },
                         }
                       : {}),
-                  watchVoice: (changed) =>
+                  watchVoice: (changed, peersChanged) =>
                       watchVoiceRooms(
                           client,
                           configuredGuildIds,
                           changed,
                           config.discoverGuilds,
                           (id) => guilds.get(id)?.textChannelId,
+                          peersChanged,
                       ),
                   directory:
                       dependencies.webAuth?.directory ??

@@ -211,13 +211,67 @@ describe("production web page through the actual HTTP adapter", () => {
             return page;
         }
 
+        it("should_serve_public_metadata_and_the_brand_icon_without_javascript", async () => {
+            //given
+            const page = await browser.newPage({ javaScriptEnabled: false });
+
+            onTestFinished(() => page.close());
+
+            //when
+            await page.goto(origin + "/?auth=denied");
+            const head = page.locator("head");
+            const icon = await head
+                .locator('link[rel="icon"]')
+                .getAttribute("href");
+            const url = new URL(icon ?? "/", origin);
+
+            expect(url.origin).toBe(origin);
+            expect(url.pathname).toBe("/icon.svg");
+            const image = await page.request.get(url.href);
+
+            //then
+            expect(image.status()).toBe(200);
+            expect(image.headers()["content-type"]).toContain("image/svg+xml");
+            expect(
+                await page
+                    .locator(".brand-mark")
+                    .evaluate((mark) => getComputedStyle(mark).backgroundImage),
+            ).toContain(url.pathname);
+            expect(
+                await head
+                    .locator('link[rel="canonical"]')
+                    .getAttribute("href"),
+            ).toBe("/");
+            expect(
+                await head
+                    .locator('meta[property="og:locale"]')
+                    .getAttribute("content"),
+            ).toBe("ru_RU");
+            expect(
+                await head
+                    .locator('meta[name="description"]')
+                    .getAttribute("content"),
+            ).toContain("YouTube");
+        });
+
         it("should_prefer_explicit_locale_over_browser_language_after_reload", async () => {
             //given
             const page = await openEnglishPage();
             const russian = page.getByRole("button", { name: "Русский" });
+            const socialTitle = page.locator('head meta[property="og:title"]');
 
             expect(await page.locator("html").getAttribute("lang")).toBe("en");
-            expect(await page.title()).toBe("Discord Music — Listen together");
+            expect(await page.title()).toBe(
+                "Discord Music — Music bot with a shared queue",
+            );
+            expect(await socialTitle.getAttribute("content")).toBe(
+                await page.title(),
+            );
+            expect(
+                await page
+                    .locator('head meta[property="og:locale"]')
+                    .getAttribute("content"),
+            ).toBe("en_US");
             expect(
                 await page
                     .getByRole("button", { name: "English" })
@@ -234,6 +288,9 @@ describe("production web page through the actual HTTP adapter", () => {
             await page
                 .getByText("Вход отменён. Его можно начать снова.")
                 .waitFor();
+            expect(await socialTitle.getAttribute("content")).toBe(
+                "Discord Music — музыкальный бот с общей очередью",
+            );
             await page.reload();
 
             //then
@@ -241,7 +298,9 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByRole("link", { name: "Войти через Discord" })
                 .waitFor();
             expect(await page.locator("html").getAttribute("lang")).toBe("ru");
-            expect(await page.title()).toBe("Discord Music — слушайте вместе");
+            expect(await page.title()).toBe(
+                "Discord Music — музыкальный бот с общей очередью",
+            );
             expect(await russian.getAttribute("aria-pressed")).toBe("true");
             expect(
                 await page
@@ -4099,23 +4158,32 @@ describe("production web page through the actual HTTP adapter", () => {
                 const before = await page
                     .locator(".account-profile")
                     .boundingBox();
+                const faces = page.locator(".voice-faces");
+
+                await faces.locator("img").waitFor();
+                const beforeFaces = await faces.boundingBox();
 
                 //when
                 await vi.waitFor(() => expect(requests).toEqual([avatarUrl]));
                 image.resolve();
 
                 if (status === 200) {
-                    await vi.waitFor(async () =>
-                        expect(
-                            await page
-                                .locator(".account-avatar img")
-                                .evaluate(
-                                    (element) =>
-                                        (element as HTMLImageElement)
-                                            .naturalWidth,
-                                ),
-                        ).toBeGreaterThan(0),
-                    );
+                    for (const area of [
+                        page.locator(".account-profile"),
+                        faces,
+                    ]) {
+                        await vi.waitFor(async () =>
+                            expect(
+                                await area
+                                    .locator(".account-avatar img")
+                                    .evaluate(
+                                        (element) =>
+                                            (element as HTMLImageElement)
+                                                .naturalWidth,
+                                    ),
+                            ).toBeGreaterThan(0),
+                        );
+                    }
                 } else {
                     await vi.waitFor(async () =>
                         expect(
@@ -4125,6 +4193,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 }
 
                 //then
+                expect(await faces.boundingBox()).toEqual(beforeFaces);
                 expect(
                     await page.locator(".account-profile").boundingBox(),
                 ).toEqual(before);
@@ -7054,6 +7123,84 @@ describe("production web page through the actual HTTP adapter", () => {
             };
         }
 
+        it("should_show_the_listener_and_live_bounded_peers_without_reloading_the_room", async () => {
+            //given
+            let changed: (channelId: string) => void;
+            const preview = [
+                { displayName: "Анна" },
+                { displayName: "Вова" },
+                {
+                    displayName: "Alex",
+                    avatarUrl: "https://example.invalid/avatar",
+                },
+            ];
+            let total = 17;
+
+            auth!.reset(sessionTrack, {
+                watchVoice: (_, notify) => {
+                    changed = notify;
+
+                    return () => {};
+                },
+                voicePeers: () => ({ total, preview: total ? preview : [] }),
+            });
+            const page = await context.newPage();
+
+            onTestFinished(() => page.close());
+            await page.setViewportSize({ width: 1920, height: 1080 });
+            const reads: string[] = [];
+
+            page.on("request", (request) => {
+                const path = new URL(request.url()).pathname;
+
+                if (
+                    path === "/api/guilds" ||
+                    path.endsWith("/voice-channels") ||
+                    path === "/avatar"
+                ) {
+                    reads.push(path);
+                }
+            });
+            await page.goto(origin + "/auth/discord");
+            const row = page.locator(`[data-channel-id="${channel}"]`);
+            const faces = row.locator(".voice-faces .account-avatar");
+            const badge = row.locator(".voice-more");
+
+            await badge.waitFor();
+            await page.locator('[data-playback-state="idle"]').waitFor();
+            const player = await page.locator(".player-deck").elementHandle();
+            const count = await faces.count();
+
+            expect(count).toBeGreaterThan(1);
+            expect(count).toBeLessThanOrEqual(4);
+            expect(await badge.innerText()).toBe(`+${18 - count}`);
+            expect(await row.getAttribute("aria-description")).toContain(
+                "Анна",
+            );
+            expect(await row.innerText()).not.toContain("Вы здесь");
+            expect(
+                await row.evaluate(
+                    (item) => item.scrollWidth <= item.clientWidth,
+                ),
+            ).toBe(true);
+
+            //when
+            total = 0;
+            changed!(channel);
+            await badge.waitFor({ state: "detached" });
+
+            //then
+            expect(await faces.count()).toBe(1);
+            expect(await row.getAttribute("aria-description")).not.toContain(
+                "Анна",
+            );
+            expect(reads).toEqual(["/api/guilds"]);
+            expect(await player.evaluate((node) => node.isConnected)).toBe(
+                true,
+            );
+            expect(auth!.playback.controls.starts).toBe(0);
+        }, 25_000);
+
         it("should_restore_a_browsed_channel_after_refresh_and_reveal_only_the_changed_voice_room", async () => {
             //given
             const move = liveRoom();
@@ -7863,7 +8010,12 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(await opening.count()).toBe(0);
             expect(await page.locator(".track-title").innerText()).toBe(title);
             expect(await page.locator(".queue-row").count()).toBe(1);
-            expect(await page.locator(".music-mascot").count()).toBe(0);
+            expect(
+                await page.locator(".room-panel-heading .music-mascot").count(),
+            ).toBe(1);
+            expect(
+                await page.locator(".playback-card .music-mascot").count(),
+            ).toBe(0);
             expect(auth!.playback.controls.starts).toBe(starts);
         }, 25_000);
         it("should_reveal_access_and_retry_after_the_first_playback_read_fails", async () => {
@@ -7972,7 +8124,13 @@ describe("production web page through the actual HTTP adapter", () => {
 
                 //then
                 await selected.waitFor();
-                await current.getByText("Вы здесь", { exact: true }).waitFor();
+                await current
+                    .locator(".voice-faces .account-avatar")
+                    .first()
+                    .waitFor();
+                expect(
+                    await current.getAttribute("aria-description"),
+                ).toContain("Вы здесь");
                 await page.locator('[data-playback-state="idle"]').waitFor();
                 const path = `/api/guilds/${guild}/voice-channels`;
 
@@ -8045,6 +8203,7 @@ describe("production web page through the actual HTTP adapter", () => {
 
             expect(await node.getAttribute("aria-pressed")).toBe("false");
             expect(await node.innerText()).not.toContain("Вы здесь");
+            expect(await node.locator(".voice-faces").count()).toBe(0);
             expect(auth!.playback.controls.starts).toBe(0);
         }, 25_000);
     });

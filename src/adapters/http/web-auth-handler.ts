@@ -43,7 +43,10 @@ export interface WebAuthOptions {
         readonly installed: (id: string) => boolean;
     };
     readonly directory: (signal: AbortSignal) => UserDirectoryPort;
-    readonly watchVoice?: (changed: (actorId?: string) => void) => () => void;
+    readonly watchVoice?: (
+        changed: (actorId?: string) => void,
+        peersChanged: (channelId: string) => void,
+    ) => () => void;
     readonly store?: WebSessions;
     readonly maxInFlight?: number;
     readonly playback?: WebPlaybackOptions;
@@ -224,6 +227,18 @@ function publicGuild(
     return info;
 }
 
+function validRevision(
+    value: string | string[] | undefined,
+): value is string | undefined {
+    return (
+        value === undefined ||
+        (typeof value === "string" &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+                value,
+            ))
+    );
+}
+
 function publicChannels(channels: readonly AvailableVoiceChannel[]) {
     return channels.map(({ id, name, isCurrent }) => ({ id, name, isCurrent }));
 }
@@ -248,7 +263,10 @@ export class WebAuthRoutes {
         this.playback = new WebPlaybackRoutes(options?.playback);
 
         if (options?.watchVoice) {
-            this.stopVoice = options.watchVoice((id) => this.voice.changed(id));
+            this.stopVoice = options.watchVoice(
+                (id) => this.voice.changed(id),
+                (channelId) => this.voice.peersChanged(channelId),
+            );
         }
 
         this.stopObserving = this.store.onInvalidated((key) => {
@@ -574,15 +592,13 @@ export class WebAuthRoutes {
 
         if (path === "/api/session/voice") {
             const revision = request.headers["x-voice-revision"];
+            const peersRevision = request.headers["x-voice-peers"];
 
             if (
                 !this.stopVoice ||
                 url.search ||
-                (revision !== undefined &&
-                    (typeof revision !== "string" ||
-                        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-                            revision,
-                        )))
+                !validRevision(revision) ||
+                (peersRevision !== "-" && !validRevision(peersRevision))
             ) {
                 throw new AuthFailure("INVALID_REQUEST", 400);
             }
@@ -591,6 +607,7 @@ export class WebAuthRoutes {
                 session,
                 revision,
                 signal,
+                peersRevision,
             );
 
             checkAbort(signal);
@@ -602,11 +619,39 @@ export class WebAuthRoutes {
                 return;
             }
 
+            const room = peersRevision ? this.voice.room(session) : undefined;
+            const peers =
+                room && this.options!.configuredGuildIds.includes(room.guildId)
+                    ? this.options!.directory(signal).voicePeers?.(
+                          session.user.id,
+                          room,
+                      )
+                    : undefined;
+
             response
                 .writeHead(200, {
                     "Content-Type": "application/json; charset=utf-8",
                 })
-                .end(JSON.stringify({ voiceRevision }));
+                .end(
+                    JSON.stringify({
+                        voiceRevision,
+                        ...(room ? { peersRevision: room.revision } : {}),
+                        ...(peers && room
+                            ? {
+                                  peers: {
+                                      channelId: room.channelId,
+                                      total: peers.total,
+                                      preview: peers.preview.map(
+                                          ({ displayName, avatarUrl }) => ({
+                                              displayName,
+                                              avatarUrl,
+                                          }),
+                                      ),
+                                  },
+                              }
+                            : {}),
+                    }),
+                );
 
             return;
         }
@@ -749,10 +794,33 @@ export class WebAuthRoutes {
                     ? await voice.execute(session.user.id, selected.id, ids)
                     : undefined;
 
-                return { ...list, current, configured, invitations };
+                return {
+                    ...list,
+                    current,
+                    currentGuildId: selected?.id,
+                    configured,
+                    invitations,
+                };
             }, signal);
 
             this.assertCurrent(session);
+
+            if (this.stopVoice) {
+                const list = "guilds" in result ? result.current : result;
+                const server =
+                    "guilds" in result ? result.currentGuildId : guildId;
+                const channel =
+                    list?.status === "available"
+                        ? list.channels.find((entry) => entry.isCurrent)
+                        : undefined;
+
+                this.voice.observe(
+                    session,
+                    server && channel
+                        ? { guildId: server, channelId: channel.id }
+                        : undefined,
+                );
+            }
 
             if (result.status === "rejected") {
                 const status =
