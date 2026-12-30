@@ -74,9 +74,16 @@ export default function PlaybackStatus({
                     </>
                 )}
             </p>
-            {snapshot?.error && (
-                <p>{playbackError(snapshot.error.code, locale)}</p>
-            )}
+            {snapshot?.error &&
+                snapshot.error.code !== "CLEANUP_INCOMPLETE" && (
+                    <p>{playbackError(snapshot.error.code, locale)}</p>
+                )}
+            {confirmed &&
+                !roomHint &&
+                snapshot?.cleanupComplete === true &&
+                snapshot.error?.code === "CLEANUP_INCOMPLETE" && (
+                    <p>{t.recovered}</p>
+                )}
             {snapshot?.cleanupComplete === false && <p>{t.cleanup}</p>}
         </div>
     );

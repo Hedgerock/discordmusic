@@ -22,6 +22,7 @@ import { createRequestPlayback } from "@discordmusic/app/create-request-playback
 import { musicLimits } from "@discordmusic/adapters/music/pilot-control.js";
 import { validateTrack } from "@discordmusic/adapters/audius/audius-source.js";
 import { approvedMetadata } from "../support/approved-audius-metadata.js";
+import { deferred } from "../support/session-fixture.js";
 
 vi.mock("@discordjs/voice", async (original) => ({
     ...(await original<typeof import("@discordjs/voice")>()),
@@ -330,6 +331,45 @@ describe("one complete music playback through the core boundary", () => {
             expect(result).toEqual({ status: "failed", cause });
             expect(joinVoiceChannel).not.toHaveBeenCalled();
             expect(transcodeMp3).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(["deleted", "unknown", "delete_failed"])(
+        "should_require_proof_of_late_publication_cleanup_when_%s",
+        async (outcome) => {
+            //given
+            vi.useFakeTimers();
+            const context = setup();
+            const send = deferred<typeof context.message>();
+
+            context.announce.mockReturnValueOnce(send.promise);
+            const result = context.execute();
+
+            await vi.advanceTimersByTimeAsync(
+                musicLimits.message + musicLimits.cleanup + 1,
+            );
+            expect(await result).toMatchObject({ status: "failed" });
+            const confirmed = context.port.confirmCleanup();
+
+            //when
+            if (outcome === "unknown") {
+                send.reject(new Error("no response"));
+            } else {
+                if (outcome === "delete_failed") {
+                    context.message.close.mockRejectedValueOnce(
+                        new Error("delete failed"),
+                    );
+                }
+
+                send.resolve(context.message);
+            }
+
+            //then
+            expect(await confirmed).toBe(outcome === "deleted");
+            expect(context.message.close).toHaveBeenCalledTimes(
+                outcome === "unknown" ? 0 : 1,
+            );
+            expect(joinVoiceChannel).not.toHaveBeenCalled();
         },
     );
 

@@ -41,6 +41,7 @@ import {
 import { prepareSessionChannels } from "@discordmusic/adapters/discord/session-channels.js";
 import { publishAttribution } from "@discordmusic/adapters/discord/music-attribution.js";
 import { MusicPilotFailure } from "@discordmusic/adapters/music/pilot-control.js";
+import { PendingCleanup } from "@discordmusic/adapters/music/cleanup-confirmation.js";
 import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
 import { QueueSessions } from "@discordmusic/adapters/session/queue-sessions.js";
 import { validateTrack } from "@discordmusic/adapters/audius/audius-source.js";
@@ -1341,6 +1342,45 @@ describe("one voice connection across queue item lifecycles", () => {
         expect(app.client.eventNames()).toEqual([]);
         expect(app.inputs.every((x) => x.destroyed)).toBe(true);
     });
+    it("should_keep_voice_and_order_when_discord_loses_the_delete_response_at_natural_end", async () => {
+        //given
+        const app = setup();
+        const { publishAttribution: publish } = await vi.importActual<
+            typeof import("@discordmusic/adapters/discord/music-attribution.js")
+        >("@discordmusic/adapters/discord/music-attribution.js");
+        const recovered = deferred<void>();
+        const remove = vi
+            .fn()
+            .mockRejectedValueOnce({ code: "UND_ERR_SOCKET" })
+            .mockReturnValueOnce(recovered.promise);
+
+        Object.assign(app.client, {
+            rest: {
+                post: vi.fn().mockResolvedValue({ id: "123" }),
+                delete: remove,
+            },
+        });
+        vi.mocked(publishAttribution).mockImplementationOnce(publish);
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.resources[0]!.playbackDuration = 188_000;
+        app.player.move(AudioPlayerStatus.Idle);
+        await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+        //then
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(app.connection.destroy).not.toHaveBeenCalled();
+        recovered.reject({ code: 10008 });
+        await app.ready(1);
+        expect(joinVoiceChannel).toHaveBeenCalledOnce();
+        app.finish(1);
+        expect(await result).toMatchObject({
+            state: "completed",
+            cleanupComplete: true,
+            history: [{ outcome: "completed" }],
+        });
+    });
     it("should_wait_for_previous_cleanup_before_opening_successor_when_message_delete_is_pending", async () => {
         //given
         const app = setup();
@@ -1386,8 +1426,31 @@ describe("one voice connection across queue item lifecycles", () => {
             error: { code: "CLEANUP_INCOMPLETE" },
             positionMs: 0,
         });
+        expect(app.event).toHaveBeenCalledExactlyOnceWith(
+            "cleanup.attribution_failed",
+        );
         expect(source.open).toHaveBeenCalledOnce();
         expect(app.connection.destroy).toHaveBeenCalledOnce();
+    });
+    it("should_report_each_failed_resource_without_exposing_remote_details", async () => {
+        //given
+        const app = setup();
+        const cause = { status: 403, message: "secret" };
+
+        app.messages[0]!.close.mockRejectedValueOnce(cause);
+        app.processes[0]!.close.mockRejectedValueOnce(new Error("secret"));
+        const result = app.execute();
+
+        await app.ready(0);
+        //when
+        app.finish(0);
+        //then
+        expect(await result).toMatchObject({ cleanupComplete: false });
+        expect(app.event.mock.calls).toEqual([
+            ["cleanup.decoder_failed"],
+            ["cleanup.attribution_denied"],
+        ]);
+        expect(source.open).toHaveBeenCalledOnce();
     });
     it("should_keep_unplayed_successor_position_zero_when_fresh_text_check_denies_it", async () => {
         //given
@@ -1855,8 +1918,157 @@ describe("persistent voice room", () => {
             expect(read().state).toBe("waiting");
         };
 
-        return { app, sessions, read, leave, finish };
+        return { app, sessions, read, leave, finish, currentApp: () => app };
     }
+
+    it("should_allow_a_fresh_start_only_after_late_cleanup_is_confirmed", async () => {
+        //given
+        const { app, sessions, read, currentApp } = await room();
+        const message = deferred<void>();
+        const observed = vi.fn();
+
+        sessions.subscribe(request.guildId, observed);
+        app.messages[0]!.close.mockReturnValueOnce(message.promise);
+        app.finish(0);
+        await vi.advanceTimersByTimeAsync(10_001);
+        const failed = read();
+
+        expect(failed).toMatchObject({
+            state: "failed",
+            cleanupComplete: false,
+            error: { code: "CLEANUP_INCOMPLETE" },
+        });
+        expect(app.connection.destroy).toHaveBeenCalledOnce();
+        expect(
+            sessions.start({ ...request, requestId: "early" }),
+        ).toMatchObject({
+            status: "rejected",
+            code: "CLEANUP_INCOMPLETE",
+        });
+        observed.mockClear();
+        //when
+        message.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        //then
+        expect(read()).toMatchObject({
+            sessionId: failed.sessionId,
+            revision: failed.revision + 1,
+            state: "failed",
+            cleanupComplete: true,
+            error: failed.error,
+        });
+        expect(observed).toHaveBeenCalledOnce();
+        expect(app.player.play).toHaveBeenCalledOnce();
+        expect(app.messages[0]!.close).toHaveBeenCalledOnce();
+        vi.clearAllMocks();
+        expect(sessions.start({ ...request, requestId: "fresh" }).status).toBe(
+            "accepted",
+        );
+        await currentApp().ready(0);
+        expect(read().sessionId).not.toBe(failed.sessionId);
+        expect(read().state).toBe("playing");
+    });
+    it.each(["voice", "decoder", "delete", "shutdown"])(
+        "should_keep_the_room_blocked_when_late_cleanup_cannot_prove_release_due_to_%s",
+        async (fault) => {
+            //given
+            const { app, sessions, read } = await room();
+            const message = deferred<void>();
+
+            app.messages[0]!.close.mockReturnValueOnce(message.promise);
+
+            if (fault === "voice") {
+                app.connection.destroy.mockImplementationOnce(() => {
+                    throw new Error("unconfirmed");
+                });
+            }
+
+            if (fault === "decoder") {
+                app.processes[0]!.close.mockRejectedValueOnce(
+                    new Error("unconfirmed"),
+                );
+            }
+
+            app.finish(0);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(read().cleanupComplete).toBe(false);
+
+            //when
+            if (fault === "shutdown") {
+                expect(await sessions.close()).toBe(false);
+            }
+
+            if (fault === "delete") {
+                message.reject(new Error("unconfirmed"));
+            } else {
+                message.resolve();
+            }
+
+            await vi.advanceTimersByTimeAsync(0);
+            //then
+            expect(read().cleanupComplete).toBe(false);
+            expect(
+                sessions.start({ ...request, requestId: "fresh" }).status,
+            ).toBe("rejected");
+        },
+    );
+    it("should_wait_for_both_confirmations_and_keep_the_original_source_error", async () => {
+        //given
+        const { app, read } = await room();
+        const message = deferred<void>();
+        const decoder = deferred<void>();
+
+        app.processes[0]!.close.mockRejectedValueOnce(
+            new PendingCleanup("FFmpeg cleanup (timeout)", decoder.promise),
+        );
+        app.messages[0]!.close.mockReturnValueOnce(message.promise);
+        app.resources[0]!.playStream.emit(
+            "error",
+            new MusicPilotFailure("audio open YouTube idle"),
+        );
+        await vi.advanceTimersByTimeAsync(10_001);
+        //when
+        message.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(read().cleanupComplete).toBe(false);
+        decoder.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        //then
+        expect(read()).toMatchObject({
+            state: "failed",
+            error: { code: "SOURCE_UNAVAILABLE" },
+            cleanupComplete: true,
+        });
+    });
+    it.each(["timeout", "unexpected"])(
+        "should_start_another_session_after_a_cleanly_released_%s_failure",
+        async (fault) => {
+            //given
+            const { app, sessions, read, currentApp } = await room();
+
+            app.resources[0]!.playStream.emit(
+                "error",
+                fault === "timeout"
+                    ? new MusicPilotFailure(
+                          "audio open YouTube first byte (timeout)",
+                      )
+                    : new Error("unexpected"),
+            );
+            await vi.advanceTimersByTimeAsync(0);
+            expect(read()).toMatchObject({
+                state: "failed",
+                cleanupComplete: true,
+            });
+            //when
+            vi.clearAllMocks();
+            const next = sessions.start({ ...request, requestId: "fresh" });
+
+            //then
+            expect(next.status).toBe("accepted");
+            await currentApp().ready(0);
+            expect(read().state).toBe("playing");
+        },
+    );
 
     it("should_release_the_item_and_reuse_the_connection_on_add_then_close_at_expiry", async () => {
         //given

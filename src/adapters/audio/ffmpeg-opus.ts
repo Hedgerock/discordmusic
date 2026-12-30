@@ -10,6 +10,7 @@ import {
     MusicPilotFailure,
 } from "@discordmusic/adapters/music/pilot-control.js";
 import type { PcmObserver } from "@discordmusic/adapters/audio/audio-analysis.js";
+import { PendingCleanup } from "@discordmusic/adapters/music/cleanup-confirmation.js";
 
 export const ffmpegSha256 =
     "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
@@ -207,12 +208,25 @@ export function transcodeAudio(
             release ??= (async () => {
                 signal.removeEventListener("abort", cancel);
                 cancel();
-                await bounded(ended, musicLimits.exit, "FFmpeg cleanup");
-                await bounded(
-                    completed.catch(() => {}),
-                    musicLimits.exit,
-                    "FFmpeg input cleanup",
-                );
+                const drained = input.catch(() => {});
+
+                try {
+                    await bounded(ended, musicLimits.exit, "FFmpeg cleanup");
+                    await bounded(
+                        drained,
+                        musicLimits.exit,
+                        "FFmpeg input cleanup",
+                    );
+                } catch (cause: unknown) {
+                    if (cause instanceof MusicPilotFailure) {
+                        throw new PendingCleanup(
+                            cause.phase,
+                            Promise.all([ended, drained]),
+                        );
+                    }
+
+                    throw cause;
+                }
             })();
 
             return release;

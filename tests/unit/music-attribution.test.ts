@@ -71,6 +71,86 @@ describe("session attribution", () => {
         await context.client.destroy();
     });
 
+    it.each([401, 403, 429, 503])(
+        "should_leave_http_%i_to_the_sdk_when_deletion_fails",
+        async (status) => {
+            //given
+            const context = setup();
+            const error = { status, code: "ECONNRESET" };
+            const message = await publishAttribution(
+                context.client,
+                "123",
+                new AbortController().signal,
+            );
+
+            context.remove.mockRejectedValueOnce(error);
+            //when & then
+            await expect(message.close()).rejects.toBe(error);
+            expect(context.remove).toHaveBeenCalledOnce();
+            await context.client.destroy();
+        },
+    );
+
+    it("should_retry_the_same_message_once_when_both_delete_attempts_lose_connection", async () => {
+        //given
+        const context = setup();
+        const error = { code: "ECONNRESET" };
+        const message = await publishAttribution(
+            context.client,
+            "123",
+            new AbortController().signal,
+        );
+
+        context.remove.mockRejectedValue(error);
+        //when
+        const release = message.close();
+
+        //then
+        expect(message.close()).toBe(release);
+        await expect(release).rejects.toBe(error);
+        expect(context.remove).toHaveBeenCalledTimes(2);
+        expect(context.remove.mock.calls.map(([route]) => route)).toEqual([
+            "/channels/123/messages/456789012345678901",
+            "/channels/123/messages/456789012345678901",
+        ]);
+        await context.client.destroy();
+    });
+
+    it("should_share_the_original_deadline_when_the_first_delete_times_out", async () => {
+        //given
+        const context = setup();
+        const message = await publishAttribution(
+            context.client,
+            "123",
+            new AbortController().signal,
+        );
+        const deadline = new AbortController();
+        const first = new AbortController();
+        const timeout = vi
+            .spyOn(AbortSignal, "timeout")
+            .mockReturnValueOnce(deadline.signal)
+            .mockReturnValueOnce(first.signal);
+
+        try {
+            context.remove.mockImplementationOnce(async () => {
+                first.abort();
+
+                throw first.signal.reason;
+            });
+            //when
+            await message.close();
+            //then
+            expect(context.remove).toHaveBeenCalledTimes(2);
+            expect(context.remove.mock.calls[1]?.[1]?.signal).toBe(
+                deadline.signal,
+            );
+            expect(deadline.signal.aborted).toBe(false);
+        } finally {
+            timeout.mockRestore();
+            await context.client.destroy();
+        }
+    });
+
     it("should_propagate_delete_failure_when_remote_cleanup_fails", async () => {
         //given
         const context = setup();

@@ -19,6 +19,10 @@ import type {
 } from "@discordjs/voice";
 
 import type {
+    BackendEvent,
+    BackendLog,
+} from "@discordmusic/adapters/diagnostics/backend-log.js";
+import type {
     DiagnosticPhase,
     DiagnosticTrace,
     FinishDiagnostic,
@@ -32,6 +36,10 @@ import type { PlaybackPort } from "@discordmusic/core/port/playback-port.js";
 import type { PlaybackRequest } from "@discordmusic/core/model/playback-request.js";
 import type { MusicSource } from "@discordmusic/adapters/audio/music-source.js";
 import { waitForPlaybackEnd } from "@discordmusic/adapters/music/playback-wait.js";
+import {
+    cleanupWithin,
+    PendingCleanup,
+} from "@discordmusic/adapters/music/cleanup-confirmation.js";
 import {
     transcodeAudio,
     transcodeMp3,
@@ -49,10 +57,34 @@ import {
     MusicPilotFailure,
 } from "@discordmusic/adapters/music/pilot-control.js";
 
+function attributionFailure(cause: unknown) {
+    if (
+        cause &&
+        typeof cause === "object" &&
+        "status" in cause &&
+        (cause.status === 401 || cause.status === 403)
+    ) {
+        return "cleanup.attribution_denied";
+    }
+
+    if (
+        cause instanceof Error &&
+        (cause.name === "AbortError" ||
+            cause.name === "TimeoutError" ||
+            (cause instanceof MusicPilotFailure &&
+                cause.phase === "attribution cleanup (timeout)"))
+    ) {
+        return "cleanup.attribution_timeout";
+    }
+
+    return "cleanup.attribution_failed";
+}
+
 export interface SessionAttribution {
     close(): Promise<void>;
 }
 export interface MusicPlaybackOptions {
+    readonly log?: Pick<BackendLog, "emit">;
     readonly guildId: string;
     readonly voiceChannelId: string;
     readonly trackId: string;
@@ -147,9 +179,31 @@ export class MusicPlayback implements PlaybackPort {
         return this.lastPosition;
     }
     private releaseFailed = false;
+    private readonly pendingReleases: Promise<boolean>[] = [];
+    private recordCleanupFailure(cause: unknown) {
+        if (cause instanceof PendingCleanup) {
+            this.pendingReleases.push(cause.confirmed);
+        } else {
+            this.releaseFailed = true;
+        }
+    }
+    async confirmCleanup(): Promise<boolean> {
+        if (this.releaseFailed || !this.pendingReleases.length) {
+            return false;
+        }
+
+        // A late publication can itself need a bounded message deletion.
+        for (const confirmed of this.pendingReleases) {
+            if (!(await confirmed)) {
+                return false;
+            }
+        }
+
+        return !this.releaseFailed;
+    }
     private playbackFailed = false;
     get cleanupIncomplete(): boolean {
-        return this.releaseFailed;
+        return this.releaseFailed || this.pendingReleases.length > 0;
     }
     get failureBeforeCleanup(): boolean {
         return this.playbackFailed;
@@ -284,18 +338,16 @@ export class MusicPlayback implements PlaybackPort {
                 .then(async (created) => {
                     if (closing || signal.aborted) {
                         try {
-                            await bounded(
+                            await cleanupWithin(
                                 created.close(),
                                 musicLimits.cleanup,
                                 "late attribution cleanup",
                             );
                         } catch (cause: unknown) {
-                            this.releaseFailed = true;
+                            this.recordCleanupFailure(cause);
 
                             throw cause;
                         }
-
-                        signal.throwIfAborted();
                     } else {
                         message = created;
                     }
@@ -305,8 +357,8 @@ export class MusicPlayback implements PlaybackPort {
                 musicLimits.message,
                 "attribution publication",
             );
-            attribution?.("ok");
             signal.throwIfAborted();
+            attribution?.("ok");
 
             if (this.options.voiceSession) {
                 player = await observe("voice_ready", () =>
@@ -503,13 +555,19 @@ export class MusicPlayback implements PlaybackPort {
             notify("stopping");
             controller.abort();
             const release = async (
+                event: Extract<BackendEvent, `cleanup.${string}`>,
                 operation: () => unknown | Promise<unknown>,
             ) => {
                 try {
                     await operation();
                 } catch (cause: unknown) {
-                    this.releaseFailed = true;
+                    this.recordCleanupFailure(cause);
                     failure ??= { cause };
+                    this.options.log?.emit(
+                        event === "cleanup.attribution_failed"
+                            ? attributionFailure(cause)
+                            : event,
+                    );
                 }
             };
 
@@ -517,38 +575,30 @@ export class MusicPlayback implements PlaybackPort {
                 this.options.voiceSession?.releaseResource(resource);
             }
 
-            await release(() => {
+            await release("cleanup.player_failed", () => {
                 if (!this.options.voiceSession || ownsResource) {
                     player?.stop(true);
                 }
             });
-            await release(() => {
+            await release("cleanup.player_failed", () => {
                 resource?.playStream.destroy();
             });
-            await release(() => {
+            await release("cleanup.source_failed", () => {
                 source?.destroy();
             });
-            await release(async () => {
-                const releases = await Promise.allSettled([
-                    Promise.resolve().then(() => opus?.close()),
-                    Promise.resolve().then(() =>
-                        this.options.source.close
-                            ? bounded(
-                                  this.options.source.close(),
-                                  8_000,
-                                  "track source cleanup",
-                              )
-                            : undefined,
-                    ),
-                ]);
-
-                for (const result of releases) {
-                    if (result.status === "rejected") {
-                        throw result.reason;
-                    }
-                }
-            });
-            await release(() => {
+            await Promise.all([
+                release("cleanup.decoder_failed", () => opus?.close()),
+                release("cleanup.source_failed", () =>
+                    this.options.source.close
+                        ? cleanupWithin(
+                              this.options.source.close(),
+                              8_000,
+                              "track source cleanup",
+                          )
+                        : undefined,
+                ),
+            ]);
+            await release("cleanup.voice_failed", () => {
                 if (
                     connection &&
                     connection.state.status !== VoiceConnectionStatus.Destroyed
@@ -559,8 +609,8 @@ export class MusicPlayback implements PlaybackPort {
             connection?.off("stateChange", connectionChanged);
 
             if (openingSource) {
-                await release(() =>
-                    bounded(
+                await release("cleanup.source_failed", () =>
+                    cleanupWithin(
                         openingSource!.then(
                             () => {},
                             () => {},
@@ -572,18 +622,21 @@ export class MusicPlayback implements PlaybackPort {
             }
 
             if (publication) {
-                await release(() =>
-                    bounded(
+                // Drain a failed send without masking the original error. After
+                // a timeout, only a successful late send and delete prove release.
+                await release("cleanup.publication_failed", () =>
+                    cleanupWithin(
                         publication!.catch(() => {}),
                         musicLimits.cleanup,
                         "pending attribution cleanup",
+                        publication,
                     ),
                 );
             }
 
             if (message) {
-                await release(() =>
-                    bounded(
+                await release("cleanup.attribution_failed", () =>
+                    cleanupWithin(
                         message!.close(),
                         musicLimits.cleanup,
                         "attribution cleanup",
@@ -592,7 +645,7 @@ export class MusicPlayback implements PlaybackPort {
             }
 
             unlink();
-            cleanup?.(this.releaseFailed ? "failed" : "ok");
+            cleanup?.(this.cleanupIncomplete ? "failed" : "ok");
         }
 
         if (failure) {

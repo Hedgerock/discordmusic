@@ -21,8 +21,17 @@ const levels = Object.freeze({
     "source.skipped": "warn",
     "source.failed": "error",
     "playback.failed": "error",
+    "cleanup.player_failed": "error",
+    "cleanup.source_failed": "error",
+    "cleanup.decoder_failed": "error",
+    "cleanup.voice_failed": "error",
+    "cleanup.publication_failed": "error",
+    "cleanup.attribution_failed": "error",
+    "cleanup.attribution_denied": "error",
+    "cleanup.attribution_timeout": "error",
     "session.cleaned": "info",
     "session.cleanup_failed": "error",
+    "session.cleanup_recovered": "info",
 } as const);
 
 export type BackendEvent = keyof typeof levels;

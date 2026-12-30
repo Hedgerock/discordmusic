@@ -57,6 +57,7 @@ const ru = {
     sync: "Получаем состояние…",
     cleanup:
         "Предыдущий сеанс не удалось завершить. Новый запуск временно недоступен.",
+    recovered: "Теперь можно снова включить этот трек или выбрать другой.",
     participant: "Участник Discord",
     by: "Добавил:",
     unknown: "Участник не указан",
@@ -116,6 +117,7 @@ const en: typeof ru = {
     sync: "Loading playback status…",
     cleanup:
         "The previous session couldn’t be closed. Starting a new session is temporarily unavailable.",
+    recovered: "You can now play this track again or choose another one.",
     participant: "Discord member",
     by: "Added by",
     unknown: "Contributor unknown",

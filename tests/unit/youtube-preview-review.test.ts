@@ -469,7 +469,14 @@ describe("pre-import verification of frozen YouTube entries", () => {
         gate.resolve(undefined);
         await Promise.all([first, second]);
     });
-    it.each(["public", "needs_auth", "unavailable", "unknown", "mismatch"])(
+    it.each([
+        "public",
+        "needs_auth",
+        "unavailable",
+        "unknown",
+        "mismatch",
+        "age",
+    ])(
         "should_keep_specific_preflight_reason_when_source_reports_%s",
         async (mode) => {
             //given
@@ -479,6 +486,10 @@ describe("pre-import verification of frozen YouTube entries", () => {
             });
 
             vi.spyOn(extractor, "metadata").mockImplementation(async () => {
+                if (mode === "age") {
+                    throw new YoutubeProbeFailure("YOUTUBE_AGE_RESTRICTED");
+                }
+
                 if (mode === "unavailable" || mode === "unknown") {
                     throw new YoutubeProbeFailure(
                         mode === "unavailable"
@@ -504,11 +515,13 @@ describe("pre-import verification of frozen YouTube entries", () => {
             expect(result).toBe(
                 mode === "public"
                     ? undefined
-                    : mode === "needs_auth"
-                      ? "YOUTUBE_AUTH_REQUIRED"
-                      : mode === "unavailable"
-                        ? "YOUTUBE_VIDEO_UNAVAILABLE"
-                        : "YOUTUBE_CHECK_FAILED",
+                    : mode === "age"
+                      ? "YOUTUBE_AGE_RESTRICTED"
+                      : mode === "needs_auth"
+                        ? "YOUTUBE_AUTH_REQUIRED"
+                        : mode === "unavailable"
+                          ? "YOUTUBE_VIDEO_UNAVAILABLE"
+                          : "YOUTUBE_CHECK_FAILED",
             );
         },
     );

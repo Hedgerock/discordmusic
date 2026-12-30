@@ -316,12 +316,22 @@
     line-height: 1.25;
 }
 .playback-status:not(.sr-only) {
-    height: max(50px, 3.125em);
+    height: max-content;
+    min-height: max(50px, 3.125em);
     padding-block: 4px;
     align-content: safe center;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-gutter: stable;
+    overflow: visible;
+}
+/* Let a wrapped error borrow height from the visualizer above the controls. */
+@media (min-width: 1251px) {
+    .player-deck:has([data-playback-state="failed"]) {
+        grid-template-rows:
+            minmax(220px, max-content) minmax(max(140px, 8.75em), 1fr)
+            max-content max(44px, 2.75em) auto;
+    }
+    .player-deck:has([data-playback-state="failed"]) .visualization-stage {
+        flex-shrink: 1;
+    }
 }
 .auth-card .playback-status p {
     font-size: 1rem;

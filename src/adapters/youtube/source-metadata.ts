@@ -11,6 +11,7 @@ import {
 import {
     normalizeYoutubeProbe,
     parseYoutubeProbeLink,
+    YoutubeCleanupPending,
     youtubeProbeArguments,
     YoutubeProbeFailure,
 } from "@discordmusic/adapters/youtube/probe-input.js";
@@ -165,6 +166,10 @@ export class YoutubeExtractor {
             incomplete =
                 cause instanceof YoutubeProbeFailure &&
                 cause.code === "SOURCE_CLEANUP_FAILED";
+
+            if (cause instanceof YoutubeCleanupPending) {
+                void cause.closed.then(release, () => {});
+            }
 
             throw cause;
         } finally {

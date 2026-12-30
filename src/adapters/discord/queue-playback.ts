@@ -54,6 +54,10 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
     private used = false;
     private queue: PlaybackQueue | undefined;
     private active: MusicPlayback | undefined;
+    private pendingCleanup: Promise<boolean> | undefined;
+    get cleanupConfirmation() {
+        return this.pendingCleanup;
+    }
     private activeItemId: string | undefined;
     private itemCancellation: AbortController | undefined;
     private rootCancellation: AbortController | undefined;
@@ -464,6 +468,7 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
                         this.itemCancellation.signal,
                     ]),
                     externalPauseLimit: true,
+                    ...(this.options.log ? { log: this.options.log } : {}),
                     ...(trace ? { trace } : {}),
                     ...(this.options.analysis
                         ? { analysis: { itemId, pool: this.options.analysis } }
@@ -639,7 +644,14 @@ export class DiscordQueuePlayback implements QueuePlaybackPort {
             this.activeItemId = undefined;
             // Do not let our own final abort replace the actual result.
             controller.signal.removeEventListener("abort", aborted);
-            complete = (this.voice?.close() ?? true) && complete;
+
+            if (this.voice?.close() === false) {
+                complete = false;
+                this.options.log?.emit("cleanup.voice_failed");
+            } else if (!complete && playback?.cleanupIncomplete) {
+                this.pendingCleanup = playback.confirmCleanup();
+            }
+
             unwatch();
             stopWatchingListeners();
             controller.abort();

@@ -797,6 +797,18 @@ export class PlaybackQueue {
             clearUpcoming && this.value.upcoming.length > 0,
         );
     }
+    confirmCleanup(): boolean {
+        if (
+            this.value.state !== "failed" ||
+            this.value.cleanupComplete !== false
+        ) {
+            return false;
+        }
+
+        this.update({ cleanupComplete: true });
+
+        return true;
+    }
     finish(
         state: "completed" | "stopped" | "failed",
         cleanupComplete: boolean,

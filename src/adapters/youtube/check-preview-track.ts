@@ -35,6 +35,13 @@ export function checkYoutubePreviewTrack(
 
             if (cause instanceof MusicPilotFailure) {
                 if (cause.phase === "track YouTube authentication required") {
+                    if (
+                        cause.cause instanceof YoutubeProbeFailure &&
+                        cause.cause.code === "YOUTUBE_AGE_RESTRICTED"
+                    ) {
+                        return "YOUTUBE_AGE_RESTRICTED";
+                    }
+
                     return "YOUTUBE_AUTH_REQUIRED";
                 }
 

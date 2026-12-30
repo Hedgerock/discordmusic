@@ -26,7 +26,8 @@ Get-Content -LiteralPath ".\logs\backend\$day.jsonl" -Tail 20
 - `info` отмечает начало запуска (`backend.starting`), готовность
   (`backend.ready`), начало и завершение остановки (`backend.stopping` и
   `backend.stopped`), восстановление связи (`discord.recovered`) и подтверждение
-  очистки сеанса (`session.cleaned`).
+  очистки сеанса (`session.cleaned`). Позднее подтверждение после тайм-аута
+  отмечается `session.cleanup_recovered` и разрешает новый запуск.
 - `warn` отмечает потерю связи (`discord.disconnected`) и пропуск недоступной
   записи с переходом к следующей (`source.skipped`). При потере связи на
   нескольких сегментах Discord восстановление отмечается после возврата всех
@@ -35,6 +36,11 @@ Get-Content -LiteralPath ".\logs\backend\$day.jsonl" -Tail 20
   ошибки воспроизведения (`playback.failed`) и недействительную сессию Discord
   (`discord.invalidated`). События `session.cleanup_failed` и
   `backend.cleanup_failed` указывают, где не подтверждена очистка ресурсов.
+- Перед `session.cleanup_failed` проверьте этап в событиях `cleanup.*`. Возможны
+  сбои плеера, декодера, источника, голосового соединения и ожидания публикации.
+  При удалении сообщения различаются отказ в доступе (`attribution_denied`),
+  тайм-аут (`attribution_timeout`) и прочие ошибки (`attribution_failed`).
+  Счётчик учитывает один сбой на сеанс.
 
 Отказы запуска имеют уровень `error`. Событие `startup.youtube_timeout`
 означает, что проверка YouTube превысила 20 секунд. Остальные отказы этой

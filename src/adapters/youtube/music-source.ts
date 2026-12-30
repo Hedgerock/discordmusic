@@ -3,6 +3,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import { youtubeMetadataFields } from "@discordmusic/adapters/youtube/metadata-diagnostics.js";
+import { PendingCleanup } from "@discordmusic/adapters/music/cleanup-confirmation.js";
 import { diagnosticOutcome } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type {
     DiagnosticFields,
@@ -26,6 +27,7 @@ import {
 import {
     normalizeYoutubeProbe,
     parseYoutubeProbeLink,
+    YoutubeCleanupPending,
     YoutubeProbeFailure,
 } from "@discordmusic/adapters/youtube/probe-input.js";
 import {
@@ -48,7 +50,7 @@ export class YoutubeMusicSource implements MusicSource {
     private readonly lifetime = new AbortController();
     private resolving: Promise<ResolvedYoutubeTrack> | undefined;
     private verified = false;
-    private metadataCleanupFailed = false;
+    private metadataCleanupFailure: YoutubeProbeFailure | undefined;
     private process: ReturnType<typeof startYoutubeProcess> | undefined;
     private stream: Transform | undefined;
     private piping: Promise<void> | undefined;
@@ -165,6 +167,14 @@ export class YoutubeMusicSource implements MusicSource {
                     reason = "UNAVAILABLE";
                 }
 
+                const ageRestricted =
+                    cause instanceof YoutubeProbeFailure &&
+                    cause.code === "YOUTUBE_AGE_RESTRICTED";
+
+                if (ageRestricted) {
+                    reason = "AUTH_REQUIRED";
+                }
+
                 this.trace?.emit("source.metadata", {
                     ...details,
                     metadataReason: reason,
@@ -173,9 +183,11 @@ export class YoutubeMusicSource implements MusicSource {
                         ? { errorCode: cause.code }
                         : {}),
                 });
-                this.metadataCleanupFailed =
+                this.metadataCleanupFailure =
                     cause instanceof YoutubeProbeFailure &&
-                    cause.code === "SOURCE_CLEANUP_FAILED";
+                    cause.code === "SOURCE_CLEANUP_FAILED"
+                        ? cause
+                        : undefined;
                 signal.throwIfAborted();
 
                 if (
@@ -189,9 +201,11 @@ export class YoutubeMusicSource implements MusicSource {
                 }
 
                 throw new MusicPilotFailure(
-                    unavailable
-                        ? "track YouTube unavailable"
-                        : "track YouTube metadata",
+                    ageRestricted
+                        ? "track YouTube authentication required"
+                        : unavailable
+                          ? "track YouTube unavailable"
+                          : "track YouTube metadata",
                     { cause },
                 );
             }
@@ -426,22 +440,42 @@ export class YoutubeMusicSource implements MusicSource {
             this.process?.child.stdout.destroy();
 
             if (this.process) {
-                await stopYoutubeProcess(
-                    this.process.child,
-                    this.process.closed,
-                );
+                try {
+                    await stopYoutubeProcess(
+                        this.process.child,
+                        this.process.closed,
+                    );
+                } catch (cause: unknown) {
+                    if (cause instanceof YoutubeCleanupPending) {
+                        throw new PendingCleanup(
+                            "track source cleanup (timeout)",
+                            cause.closed.then(() => this.finishClose()),
+                        );
+                    }
+
+                    throw cause;
+                }
             }
 
-            await this.resolving?.catch(() => {});
-
-            if (this.metadataCleanupFailed) {
-                throw new MusicPilotFailure("track source metadata cleanup");
-            }
-
-            await this.piping?.catch(() => {});
-            await this.completion?.catch(() => {});
+            await this.finishClose();
         })();
 
         return this.closing;
+    }
+    private async finishClose() {
+        await this.resolving?.catch(() => {});
+        await this.piping?.catch(() => {});
+        await this.completion?.catch(() => {});
+
+        if (this.metadataCleanupFailure instanceof YoutubeCleanupPending) {
+            throw new PendingCleanup(
+                "track source metadata cleanup",
+                this.metadataCleanupFailure.closed,
+            );
+        }
+
+        if (this.metadataCleanupFailure) {
+            throw new MusicPilotFailure("track source metadata cleanup");
+        }
     }
 }

@@ -1,7 +1,13 @@
 import type { Locale } from "@discordmusic/web/i18n/locale";
 
+const ageRu =
+    "YouTube требует подтверждения возраста. Бот не может добавить эту запись.";
+const ageEn =
+    "YouTube requires age verification. The bot can’t add this track.";
+
 const ru = {
     reasons: {
+        YOUTUBE_AGE_RESTRICTED: ageRu,
         YOUTUBE_VIDEO_UNAVAILABLE: "Видео недоступно в YouTube",
         YOUTUBE_AUTH_REQUIRED: "Запись требует авторизации в YouTube",
         YOUTUBE_CHECK_FAILED:
@@ -13,6 +19,7 @@ const ru = {
             "Длительность записи отличается. Требуется проверка",
     },
     preview: {
+        YOUTUBE_AGE_RESTRICTED: ageRu,
         SOURCE_PREVIEW_EXPIRED: "Предпросмотр устарел. Покажите записи заново.",
         SOURCE_PREVIEW_MISMATCH: "Источник изменился. Покажите записи заново.",
         SOURCE_BUSY: "Источник занят. Повторите чуть позже.",
@@ -45,6 +52,7 @@ const ru = {
         FORBIDDEN: "Доступ к серверу не подтверждён. Обновите доступ.",
     },
     background: {
+        YOUTUBE_AGE_RESTRICTED: ageRu,
         IMPORT_BUSY:
             "Предыдущее добавление ещё выполняется. Дождитесь завершения или остановите его.",
         IMPORT_CAPACITY:
@@ -71,6 +79,7 @@ const en: typeof ru = {
     reasons: {
         YOUTUBE_VIDEO_UNAVAILABLE: "Video unavailable on YouTube",
         YOUTUBE_AUTH_REQUIRED: "This track requires signing in to YouTube",
+        YOUTUBE_AGE_RESTRICTED: ageEn,
         YOUTUBE_CHECK_FAILED:
             "Could not verify availability. Try searching again later",
         UNMAPPED_VIDEO: "No verified match in the audio catalog yet",
@@ -80,6 +89,7 @@ const en: typeof ru = {
             "The track duration differs and needs to be checked again",
     },
     preview: {
+        YOUTUBE_AGE_RESTRICTED: ageEn,
         SOURCE_PREVIEW_EXPIRED: "The preview expired. Load the tracks again.",
         SOURCE_PREVIEW_MISMATCH: "The source changed. Load the tracks again.",
         SOURCE_BUSY: "The source is busy. Try again soon.",
@@ -108,6 +118,7 @@ const en: typeof ru = {
         FORBIDDEN: "Server access could not be confirmed. Refresh access.",
     },
     background: {
+        YOUTUBE_AGE_RESTRICTED: ageEn,
         IMPORT_BUSY:
             "An import is already running. Wait for it to finish or stop it.",
         IMPORT_CAPACITY: "The import service is busy. Try again later.",

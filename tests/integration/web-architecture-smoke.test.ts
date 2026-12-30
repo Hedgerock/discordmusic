@@ -6787,6 +6787,9 @@ describe("production web page through the actual HTTP adapter", () => {
         ).toBe(true);
         auth!.playback.controls.sourceFailure = false;
         auth!.playback.controls.cleanupComplete = false;
+        const lateCleanup = deferred<boolean>();
+
+        auth!.playback.controls.cleanupConfirmation = lateCleanup.promise;
         await page
             .getByRole("button", { name: "Включить трек", exact: true })
             .click();
@@ -6804,11 +6807,58 @@ describe("production web page through the actual HTTP adapter", () => {
                 },
             )
             .waitFor();
+        const status = page.locator(".player-deck .playback-status");
+
+        expect(await status.locator("p").count()).toBe(2);
+
+        for (const width of [1920, 1440, 960, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            expect(
+                await status.evaluate(
+                    (element) =>
+                        element.scrollHeight <= element.clientHeight &&
+                        element.scrollWidth <= element.clientWidth &&
+                        element.getBoundingClientRect().bottom <=
+                            element.nextElementSibling!.getBoundingClientRect()
+                                .top,
+                ),
+            ).toBe(true);
+
+            if (width >= 1251) {
+                expect(
+                    await status.evaluate((element) => {
+                        const deck = element.closest(".player-deck")!;
+
+                        return (
+                            deck.getBoundingClientRect().bottom <=
+                            deck.parentElement!.getBoundingClientRect().bottom +
+                                1
+                        );
+                    }),
+                ).toBe(true);
+            }
+        }
+
         expect(
             await page
                 .getByRole("button", { name: "Включить трек", exact: true })
                 .isDisabled(),
         ).toBe(true);
+        const starts = auth!.playback.controls.starts;
+
+        lateCleanup.resolve(true);
+        await status
+            .getByText(
+                "Теперь можно снова включить этот трек или выбрать другой.",
+                { exact: true },
+            )
+            .waitFor();
+        expect(
+            await page
+                .getByRole("button", { name: "Включить трек", exact: true })
+                .isEnabled(),
+        ).toBe(true);
+        expect(auth!.playback.controls.starts).toBe(starts);
         await page.close();
     }, 15_000);
 

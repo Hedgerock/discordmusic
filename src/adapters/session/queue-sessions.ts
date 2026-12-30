@@ -41,6 +41,7 @@ import { visualizationEvent } from "@discordmusic/adapters/audio/visualization-e
 import type { FeatureReading } from "@discordmusic/adapters/audio/audio-features.js";
 
 export interface QueueRuntime {
+    readonly cleanupConfirmation?: Promise<boolean> | undefined;
     requestQueue(request: QueuePlaybackRequest): Promise<QueueSnapshot>;
     setPaused(request: PauseSessionRequest): QueueMutation;
     transition(
@@ -574,21 +575,48 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
                 return runtime.requestQueue(accepted);
             })
-            .then(finish, (cause: unknown) => {
-                if (cause instanceof SessionStop) {
-                    queue.finish("stopped", true);
-                } else {
-                    queue.finish("failed", false, {
-                        code: "PLAYBACK_FAILED",
-                        message: "Queue execution failed.",
-                    });
-                }
+            .then(
+                () => {
+                    finish();
 
-                finish();
-            });
+                    if (queue.snapshot().cleanupComplete === false) {
+                        this.observeCleanup(request.guildId, entry);
+                    }
+                },
+                (cause: unknown) => {
+                    if (cause instanceof SessionStop) {
+                        queue.finish("stopped", true);
+                    } else {
+                        queue.finish("failed", false, {
+                            code: "PLAYBACK_FAILED",
+                            message: "Queue execution failed.",
+                        });
+                    }
+
+                    finish();
+                },
+            );
         this.publish(request.guildId);
 
         return result;
+    }
+    private observeCleanup(guildId: string, entry: Entry) {
+        void entry.runtime.cleanupConfirmation?.then(
+            (confirmed) => {
+                if (
+                    confirmed &&
+                    !this.closing &&
+                    this.entries.get(guildId) === entry &&
+                    entry.queue.confirmCleanup()
+                ) {
+                    this.options.log?.emit("session.cleanup_recovered");
+                    this.publish(guildId);
+                }
+            },
+            () => {
+                // A rejected confirmation leaves this server blocked.
+            },
+        );
     }
     setPaused(request: PauseSessionRequest): PauseSessionResult {
         const entry = this.entries.get(request.guildId);

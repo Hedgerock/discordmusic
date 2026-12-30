@@ -174,6 +174,27 @@ describe("YouTube source probe child process boundaries", () => {
             }
         },
     );
+    it("should_classify_an_age_gate_without_exposing_provider_advice", async () => {
+        //given
+        const extractor = await command(
+            'console.error("ERROR: [youtube] abcdefghijk: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication. See private-advice"); process.exitCode=1',
+        );
+
+        //when
+        const operation = captureYoutubeProbe(
+            extractor,
+            [],
+            new AbortController().signal,
+            {
+                bytes: 4096,
+                timeoutMs: 5000,
+                videoId: "abcdefghijk",
+            },
+        );
+
+        //then
+        await expect(operation).rejects.toThrow(/^YOUTUBE_AGE_RESTRICTED$/);
+    });
     it("should_hide_provider_stderr_when_extractor_exits_with_failure", async () => {
         //given
         const extractor = await command(

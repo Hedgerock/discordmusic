@@ -4,6 +4,12 @@ export class YoutubeProbeFailure extends Error {
     }
 }
 
+export class YoutubeCleanupPending extends YoutubeProbeFailure {
+    constructor(readonly closed: Promise<number | null>) {
+        super("SOURCE_CLEANUP_FAILED");
+    }
+}
+
 export type YoutubeProbeLink = {
     kind: "track" | "radio";
     videoId: string;

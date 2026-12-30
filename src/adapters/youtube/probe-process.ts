@@ -3,9 +3,12 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { youtubeMetadataUnavailable } from "@discordmusic/adapters/youtube/metadata-failure.js";
+import { youtubeMetadataFailure } from "@discordmusic/adapters/youtube/metadata-failure.js";
 
-import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
+import {
+    YoutubeCleanupPending,
+    YoutubeProbeFailure,
+} from "@discordmusic/adapters/youtube/probe-input.js";
 
 export type ProbeCommand = { executable: string; prefix?: readonly string[] };
 
@@ -88,10 +91,7 @@ export async function stopYoutubeProcess(
             closed.catch(() => undefined),
             new Promise<never>((_, reject) => {
                 timer = setTimeout(
-                    () =>
-                        reject(
-                            new YoutubeProbeFailure("SOURCE_CLEANUP_FAILED"),
-                        ),
+                    () => reject(new YoutubeCleanupPending(closed)),
                     6000,
                 );
             }),
@@ -185,14 +185,11 @@ async function capture(
             throw new YoutubeProbeFailure(
                 code === 2
                     ? "SOURCE_ARGUMENTS_FAILED"
-                    : code === 1 &&
-                        !stderrTruncated &&
-                        limits.videoId &&
-                        youtubeMetadataUnavailable(
+                    : code === 1 && !stderrTruncated && limits.videoId
+                      ? youtubeMetadataFailure(
                             stderr.toString("utf8"),
                             limits.videoId,
                         )
-                      ? "SOURCE_VIDEO_UNAVAILABLE"
                       : "SOURCE_PROCESS_FAILED",
             );
         }

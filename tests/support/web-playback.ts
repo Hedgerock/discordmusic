@@ -42,6 +42,7 @@ export function createWebPlayback(
         autoPlaying: false,
         sourceFailure: false,
         cleanupComplete: true,
+        cleanupConfirmation: undefined as Promise<boolean> | undefined,
         positionMs: 0,
         pauses: 0,
         resumes: 0,
@@ -116,6 +117,7 @@ export function createWebPlayback(
 
             return {
                 ...runtime,
+                cleanupConfirmation: controls.cleanupConfirmation,
                 ...(settings.visualization
                     ? { visualization: settings.visualization }
                     : {}),

@@ -8,7 +8,7 @@ import {
     parsePlayback,
     playbackError,
 } from "@discordmusic/web/api/playback.js";
-import { youtubeMetadataUnavailable } from "@discordmusic/adapters/youtube/metadata-failure.js";
+import { youtubeMetadataFailure } from "@discordmusic/adapters/youtube/metadata-failure.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 
 const videoId = "hIkeKUVzjdI";
@@ -142,7 +142,27 @@ describe("confirmed unavailable queue entries", () => {
     );
     it("should_classify_terminal_provider_message_when_matching_video_is_explicitly_unavailable", () => {
         //given / when / then
-        expect(youtubeMetadataUnavailable(terminal + "\n", videoId)).toBe(true);
+        expect(youtubeMetadataFailure(terminal + "\n", videoId)).toBe(
+            "SOURCE_VIDEO_UNAVAILABLE",
+        );
+    });
+    it("should_identify_only_matching_unambiguous_age_restrictions", () => {
+        //given
+        const age = `ERROR: [youtube] ${videoId}: Sign in to confirm your age. This video may be inappropriate for some users.`;
+
+        //when & then
+        expect(youtubeMetadataFailure(age, videoId)).toBe(
+            "YOUTUBE_AGE_RESTRICTED",
+        );
+        expect(youtubeMetadataFailure(age, "abcdefghijk")).toBe(
+            "SOURCE_PROCESS_FAILED",
+        );
+        expect(youtubeMetadataFailure(age + "\n" + terminal, videoId)).toBe(
+            "SOURCE_PROCESS_FAILED",
+        );
+        expect(
+            youtubeMetadataFailure(age + "\nERROR: HTTP Error 429", videoId),
+        ).toBe("SOURCE_PROCESS_FAILED");
     });
     it.each([
         terminal.replace(videoId, "abcdefghijk"),
@@ -157,7 +177,9 @@ describe("confirmed unavailable queue entries", () => {
         "should_keep_unknown_or_conflicting_failure_fatal_when_stderr_is_%s",
         (stderr) => {
             //given / when / then
-            expect(youtubeMetadataUnavailable(stderr, videoId)).toBe(false);
+            expect(youtubeMetadataFailure(stderr, videoId)).toBe(
+                "SOURCE_PROCESS_FAILED",
+            );
         },
     );
     it("should_preserve_pause_intent_when_automatic_preparation_skips_unavailable_entry", () => {

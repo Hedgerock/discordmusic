@@ -208,6 +208,18 @@ revisions are tracked through checksum history.
 
 ### Fixed
 
+- A delayed cleanup can now release the affected server for a new playback
+  request without a backend restart. The player updates as soon as all resources
+  confirm closure. Playback still requires an explicit command. If a resource
+  fails to close, the server stays blocked.
+
+- The queue retries a transient Discord message deletion once. Playback
+  diagnostics identify the cleanup step that failed. Long error messages wrap in
+  the player without a separate scrollbar.
+
+- YouTube imports now report explicit age restrictions separately from sign-in
+  requirements. Playback skips age-restricted videos in the queue.
+
 - At double text size, the room picker reserves enough space for the selected
   voice channel. A shorter playlist link error keeps the queue in place on
   narrow screens in both Russian and English.

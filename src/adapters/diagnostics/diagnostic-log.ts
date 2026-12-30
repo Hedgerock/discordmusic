@@ -212,7 +212,7 @@ export class DiagnosticLog {
                             "ECONNRESET ETIMEDOUT ECONNREFUSED ENOTFOUND EAI_AGAIN EPIPE ABORT_ERR " +
                             Object.values(playbackFailureCodes).join(" ") +
                             " SOURCE_BUSY SOURCE_TIMEOUT SOURCE_PROCESS_FAILED SOURCE_ARGUMENTS_FAILED SOURCE_ABORTED SOURCE_OUTPUT_LIMIT SOURCE_CLEANUP_FAILED SOURCE_VIDEO_UNAVAILABLE INVALID_SOURCE_METADATA UNAVAILABLE_VIDEO" +
-                            " OTHER_PLAYBACK_FAILURE"
+                            " YOUTUBE_AGE_RESTRICTED OTHER_PLAYBACK_FAILURE"
                         ).split(" "),
                     ),
                 ],
