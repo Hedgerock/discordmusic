@@ -4,6 +4,7 @@ import type { SourceMode } from "@discordmusic/web/api/playlist-preview";
 
 export default function MusicLinkField({
     inputId,
+    radioHint,
     inputRef,
     mode,
     url,
@@ -12,6 +13,7 @@ export default function MusicLinkField({
     onChange,
 }: {
     readonly inputId: string;
+    readonly radioHint: string | undefined;
     readonly inputRef: Ref<HTMLInputElement>;
     readonly mode: SourceMode;
     readonly url: string;
@@ -31,7 +33,11 @@ export default function MusicLinkField({
                 maxLength={2048}
                 value={url}
                 disabled={disabled}
-                aria-describedby={caption ? captionId : undefined}
+                aria-describedby={
+                    [caption && captionId, radioHint]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                }
                 placeholder={
                     mode === "playlist"
                         ? "https://www.youtube.com/playlist?list=…"

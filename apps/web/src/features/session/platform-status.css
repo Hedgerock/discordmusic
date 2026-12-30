@@ -1,0 +1,145 @@
+.platforms {
+    order: 1;
+    flex: none;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.platforms > div,
+.platforms dt {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.platforms > div {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 0;
+}
+
+.platforms svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    color: #a9caff;
+}
+
+.platforms dd {
+    margin: 0;
+    color: #bdcfc9;
+}
+
+.platforms > div:first-child dd {
+    color: var(--mint);
+}
+
+.platforms > div:last-child svg {
+    color: #ff969b;
+}
+
+/* Keep the channel tree usable when the account area wraps. */
+@media (min-width: 1251px) {
+    .room-panel:has(.platforms) {
+        overflow-y: auto;
+    }
+
+    .platforms ~ .room-access {
+        min-height: max(210px, 14rem);
+    }
+}
+
+@media (min-width: 1251px) and (max-height: 780px) {
+    .room-panel:has(.platforms) {
+        gap: 6px;
+        padding-block: 10px;
+    }
+}
+
+@container player-area (height < 27rem) {
+    .workspace {
+        grid-template-columns: 212px minmax(0, 1fr);
+    }
+    .platforms {
+        order: 2;
+        grid-column: 1 / -1;
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 2px 6px;
+        font-size: 0.8125rem;
+    }
+    .platforms svg {
+        width: 16px;
+        height: 16px;
+    }
+    .platforms > div {
+        column-gap: 4px;
+    }
+    .platforms dt span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+}
+
+@container player-area (height < 20rem) {
+    .room-panel:has(.platforms) {
+        padding-block: 3px;
+        gap: 2px;
+    }
+    .platforms ~ .room-access {
+        gap: 0;
+    }
+    .platforms ~ .room-access > .section-heading {
+        min-height: 28px;
+    }
+}
+
+@container player-area (height < 18rem) {
+    .room-panel:has(.platforms) {
+        display: flex;
+    }
+    .platforms {
+        order: 3;
+    }
+    .platforms ~ .account-controls {
+        order: 4;
+    }
+}
+
+@media (max-width: 900px) {
+    .room-panel:has(.platforms) {
+        height: auto;
+        grid-template-rows: auto 52px auto minmax(0, 1fr) auto;
+    }
+
+    .platforms {
+        grid-column: 1;
+    }
+
+    .platforms ~ .account-controls {
+        grid-row: 5;
+    }
+
+    .platforms ~ .room-access {
+        contain: size;
+        min-height: max(250px, 16rem);
+        height: auto;
+        align-self: stretch;
+    }
+}
+
+@container shell (max-width: 24em) {
+    .platforms ~ .room-access {
+        contain: none;
+        min-height: 0;
+    }
+}

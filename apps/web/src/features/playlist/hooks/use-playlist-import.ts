@@ -318,6 +318,7 @@ export function usePlaylistImport(
 
     return {
         operation,
+        hasLinkRequest: linkRequestId !== null,
         linkPreview:
             operation?.requestId === linkRequestId ? operation.preview : null,
         clearLinkPreview: () => setLinkRequestId(null),

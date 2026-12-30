@@ -649,6 +649,39 @@ describe("production web page through the actual HTTP adapter", () => {
                 }).status,
             ).toBe("applied");
         }
+        it("should_clear_platform_status_on_logout_and_show_only_the_current_session", async () => {
+            //given
+            auth!.reset();
+            const page = await context.newPage();
+            const statuses = page.locator(".platforms");
+            const login = page.getByRole("link", {
+                name: "Войти через Discord",
+            });
+
+            await page.goto(origin);
+            await login.waitFor();
+            expect(await statuses.count()).toBe(0);
+
+            //when
+            await login.click();
+            await statuses.getByText("Вы вошли").waitFor();
+            await statuses.getByText("Отключён").waitFor();
+            expect(
+                await statuses.locator("button, a, [tabindex]").count(),
+            ).toBe(0);
+            await page
+                .getByRole("button", { name: "Выйти", exact: true })
+                .click();
+            await login.waitFor();
+
+            //then
+            expect(await statuses.count()).toBe(0);
+            auth!.reset(sessionTrack, { playlistPreview: vi.fn() });
+            await login.click();
+            await statuses.getByText("Превью").waitFor();
+            expect(await statuses.getByText("Отключён").count()).toBe(0);
+            await page.close();
+        }, 25_000);
         it("should_preview_a_shared_radio_from_the_playlist_tab_before_adding_in_source_order", async () => {
             //given
             const shared =
@@ -672,6 +705,35 @@ describe("production web page through the actual HTTP adapter", () => {
 
             //when
             expect(await checkbox.isChecked()).toBe(false);
+            const hint = page.locator(".radio-notice");
+            const input = page.locator(".music-link input");
+
+            await page.locator(".platforms").getByText("Без входа").waitFor();
+            expect(await hint.isVisible()).toBe(true);
+            expect(await input.getAttribute("aria-describedby")).toContain(
+                await hint.getAttribute("id"),
+            );
+            await checkbox.check();
+            await page
+                .getByRole("button", { name: "English", exact: true })
+                .click();
+            await page.locator(".platforms").getByText("Signed in").waitFor();
+            expect(
+                await page
+                    .locator(".platforms")
+                    .getByText("No sign-in")
+                    .isVisible(),
+            ).toBe(true);
+            expect(await hint.innerText()).toContain("use a regular playlist");
+            expect(
+                await page.locator(".playlist-auto-add input").isChecked(),
+            ).toBe(true);
+            expect(await input.inputValue()).toBe(shared);
+            expect(read).not.toHaveBeenCalled();
+            await page
+                .getByRole("button", { name: "Русский", exact: true })
+                .click();
+            await checkbox.uncheck();
             await page
                 .getByRole("button", {
                     name: "Показать радиомикс",
@@ -697,7 +759,7 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(
                 await page
                     .getByText(
-                        "Подборка YouTube без учётной записи может отличаться от вашего микса.",
+                        "Публичное радио может отличаться от вашего микса. Для точного порядка выберите обычный плейлист.",
                         { exact: true },
                     )
                     .count(),
@@ -1097,6 +1159,11 @@ describe("production web page through the actual HTTP adapter", () => {
             await page
                 .getByRole("button", { name: "Радио", exact: true })
                 .click();
+            expect(await feedback.locator(".radio-notice").isVisible()).toBe(
+                true,
+            );
+            expect(await feedback.boundingBox()).toEqual(before);
+            expect(await feedback.innerText()).not.toContain(previous);
             await page
                 .getByRole("button", {
                     name: "Показать радиомикс",

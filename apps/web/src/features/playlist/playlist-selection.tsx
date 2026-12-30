@@ -68,15 +68,13 @@ export default function PlaylistSelection({
                     <p>{t.availability(result.items.length, available)}</p>
                     {result.hasMore ? (
                         <p>{t.partial(result.items.length)}</p>
-                    ) : (
+                    ) : result.kind !== "radio" ? (
                         <p>
-                            {result.kind === "radio"
-                                ? t.radioNotice
-                                : result.kind === "track"
-                                  ? t.trackLoaded
-                                  : t.playlistLoaded}
+                            {result.kind === "track"
+                                ? t.trackLoaded
+                                : t.playlistLoaded}
                         </p>
-                    )}
+                    ) : null}
                     {result.hasMore && result.limit < playlistPreviewLimit && (
                         <ActionButton
                             label={t.more}

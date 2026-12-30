@@ -211,6 +211,36 @@ describe("browser authentication response boundary", () => {
         },
     );
 
+    it.each(["public", "preview", "disabled", "connected", null, true])(
+        "should_only_expose_known_youtube_source_modes_when_access_is_%s",
+        async (access) => {
+            //given
+            vi.stubGlobal(
+                "fetch",
+                vi.fn().mockResolvedValue(
+                    response({
+                        user: { id, displayName: "Listener" },
+                        csrfToken: csrf,
+                        expiresAt: 3600000,
+                        youtubeAccess: access,
+                    }),
+                ),
+            );
+
+            //when
+            const session = await readSession(new AbortController().signal);
+
+            //then
+            expect(session?.user.id).toBe(id);
+            expect(session?.youtubeAccess).toBe(
+                access === "public" ||
+                    access === "preview" ||
+                    access === "disabled"
+                    ? access
+                    : undefined,
+            );
+        },
+    );
     it("should_select_public_fields_when_session_response_contains_additional_data", async () => {
         //given
         const request = vi.fn<typeof fetch>().mockResolvedValue(

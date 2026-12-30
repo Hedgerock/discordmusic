@@ -46,7 +46,7 @@ const ru = {
     loading: "Получаем список треков…",
     cancel: "Отменить проверку",
     radioNotice:
-        "Подборка YouTube без учётной записи может отличаться от вашего микса.",
+        "Публичное радио может отличаться от вашего микса. Для точного порядка выберите обычный плейлист.",
     selection: "Выбор треков",
     select: "Выбрать треки",
     close: "Закрыть выбор треков",
@@ -108,7 +108,7 @@ const en: typeof ru = {
     loading: "Loading tracks…",
     cancel: "Cancel check",
     radioNotice:
-        "A YouTube Mix loaded while signed out may differ from your personal mix.",
+        "Public radio may differ from your personal mix. For a fixed order, use a regular playlist.",
     selection: "Track selection",
     select: "Select tracks",
     close: "Close track selection",

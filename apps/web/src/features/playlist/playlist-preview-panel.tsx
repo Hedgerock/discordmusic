@@ -81,6 +81,14 @@ function PlaylistForm({
     } = model;
 
     const { importing, manualOpen, result } = selection;
+    const radioHint =
+        sourceMode === "radio" &&
+        !busy &&
+        !notice &&
+        !serverImport.hasLinkRequest &&
+        !serverImport.error
+            ? `${inputId}-radio`
+            : undefined;
     const action = !autoAdd
         ? "search"
         : selection.canStart || playback?.state === "waiting"
@@ -127,6 +135,7 @@ function PlaylistForm({
                     <MusicLinkField
                         inputRef={context.linkInput}
                         inputId={inputId}
+                        radioHint={radioHint}
                         mode={mode}
                         url={url}
                         caption={model.caption}
@@ -167,7 +176,11 @@ function PlaylistForm({
                 aria-atomic="true"
                 data-busy={busy}
             >
-                {loading ? (
+                {radioHint ? (
+                    <p className="radio-notice" id={radioHint}>
+                        {t.radioNotice}
+                    </p>
+                ) : loading ? (
                     <>
                         <p>{progress ?? t.loading}</p>
                         <ActionButton
@@ -188,8 +201,6 @@ function PlaylistForm({
                     />
                 ) : notice ? (
                     <p>{notice}</p>
-                ) : mode === "radio" && !result ? (
-                    <p>{t.radioNotice}</p>
                 ) : null}
             </div>
             {manualOpen && result && (

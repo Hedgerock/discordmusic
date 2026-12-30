@@ -7,6 +7,7 @@ export interface BrowserSession {
     readonly csrfToken: string;
     readonly expiresAt: number;
     readonly voiceRevision?: string;
+    readonly youtubeAccess?: "public" | "preview" | "disabled";
 }
 export interface BrowserGuild {
     readonly id: string;
@@ -280,6 +281,11 @@ export async function readSession(
         },
         csrfToken: value.csrfToken,
         expiresAt: value.expiresAt,
+        ...(value.youtubeAccess === "public" ||
+        value.youtubeAccess === "preview" ||
+        value.youtubeAccess === "disabled"
+            ? { youtubeAccess: value.youtubeAccess }
+            : {}),
         ...(isVoiceRevision(value.voiceRevision)
             ? { voiceRevision: value.voiceRevision }
             : {}),

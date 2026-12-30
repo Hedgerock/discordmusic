@@ -11,6 +11,11 @@ revisions are tracked through checksum history.
 
 ### Added
 
+- The room panel shows Discord sign-in status and YouTube availability. Before
+  import, the player explains how public radio can differ from a personal mix.
+  This notice also appears when pasting a mix link in Playlist mode with
+  automatic import enabled.
+
 - The current voice channel shows the signed-in listener first, followed by up
   to three other listeners and a count of those hidden. Membership changes
   update the avatar row without interrupting playback or refreshing the server

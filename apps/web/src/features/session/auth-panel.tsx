@@ -11,6 +11,7 @@ import RoomPicker from "@discordmusic/web/features/room/room-picker";
 import PlaybackPanel from "@discordmusic/web/features/player/playback-panel";
 import { WorkspaceOpening } from "@discordmusic/web/ui/workspace-opening";
 import { WorkspaceWelcome } from "@discordmusic/web/features/session/workspace-state";
+import PlatformStatus from "@discordmusic/web/features/session/platform-status";
 
 export default function AuthPanel({
     onCheckService,
@@ -67,6 +68,11 @@ export default function AuthPanel({
                             onlyIfClipped
                         />
                     </div>
+                )}
+                {view.kind === "authenticated" && (
+                    <PlatformStatus
+                        youtubeAccess={view.session.youtubeAccess}
+                    />
                 )}
                 <div
                     className="account-feedback"

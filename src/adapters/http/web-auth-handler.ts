@@ -744,6 +744,11 @@ export class WebAuthRoutes {
                 user: session.user,
                 csrfToken: session.csrfToken,
                 expiresAt: session.expiresAt,
+                youtubeAccess: this.options?.playback?.youtube
+                    ? "public"
+                    : this.options?.playback?.playlistPreview
+                      ? "preview"
+                      : "disabled",
                 ...(this.stopVoice
                     ? { voiceRevision: this.voice.revision(session) }
                     : {}),

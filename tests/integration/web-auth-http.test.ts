@@ -383,10 +383,12 @@ describe("HTTP OAuth and web sessions", () => {
         expect(login.response.headers.get("location")).toBe("/");
         expect(login.response.headers.get("cache-control")).toBe("no-store");
         expect(login.profile.user).toEqual(identity().user);
+        expect(login.profile).toMatchObject({ youtubeAccess: "disabled" });
         expect(Object.keys(login.profile).sort()).toEqual([
             "csrfToken",
             "expiresAt",
             "user",
+            "youtubeAccess",
         ]);
         expect(JSON.stringify(login.profile)).not.toContain("private");
         expect(login.response.headers.getSetCookie()[0]).toMatch(

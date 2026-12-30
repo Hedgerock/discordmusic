@@ -580,6 +580,11 @@
     line-height: 1.25;
     font-variant-numeric: tabular-nums;
 }
+.auth-card .playlist-feedback .radio-notice {
+    color: #c1d9e5;
+    font-size: 0.875rem;
+    line-height: 1.4;
+}
 .playlist-feedback .icon-button {
     flex-shrink: 0;
 }
@@ -1133,11 +1138,11 @@ dialog::backdrop {
         padding-top: 4px;
     }
 }
-@container player-area (height < 22rem) {
+@container player-area (height < 27rem) {
     .room-panel {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: auto 1fr;
+        grid-template-rows: auto auto 1fr;
     }
     .room-access,
     .account-feedback {
