@@ -35,6 +35,10 @@
 
 - [Читаемость панели и движение в очереди и тоннеле][audit]
 - [Повторная проверка панели в Chrome и Edge][recheck]
+- [Потеря связи и повторная отрисовка очереди][reconnect]
+- [Расход квоты YouTube Data API при импорте][quota]
 
 [audit]: 2026-12-28-web-readability-audit.md
 [recheck]: 2026-12-29-web-readability-recheck.md
+[reconnect]: 2026-12-31-playback-reconnect.md
+[quota]: 2026-12-31-youtube-quota.md
