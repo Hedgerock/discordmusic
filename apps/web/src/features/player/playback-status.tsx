@@ -59,21 +59,23 @@ export default function PlaybackStatus({
             aria-live="polite"
             data-playback-state={snapshot?.state ?? "unknown"}
         >
-            <p>
-                {connection === "loading"
-                    ? t.loading
-                    : connection === "offline"
-                      ? t.offline
-                      : snapshot
-                        ? roomHint || t.states[snapshot.state]
-                        : t.sync}
-                {confirmed && snapshot?.waitingUntil !== undefined && (
-                    <>
-                        {" "}
-                        · <WaitingClock deadline={snapshot.waitingUntil} />
-                    </>
-                )}
-            </p>
+            {connection !== "denied" && (
+                <p>
+                    {connection === "loading"
+                        ? t.loading
+                        : connection === "offline"
+                          ? t.offline
+                          : snapshot
+                            ? roomHint || t.states[snapshot.state]
+                            : t.sync}
+                    {confirmed && snapshot?.waitingUntil !== undefined && (
+                        <>
+                            {" "}
+                            · <WaitingClock deadline={snapshot.waitingUntil} />
+                        </>
+                    )}
+                </p>
+            )}
             {snapshot?.error &&
                 snapshot.error.code !== "CLEANUP_INCOMPLETE" && (
                     <p>{playbackError(snapshot.error.code, locale)}</p>

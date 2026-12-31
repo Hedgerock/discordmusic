@@ -213,6 +213,8 @@ revisions are tracked through checksum history.
 
 ### Fixed
 
+- The queue stays in place while the header shows that playback is reconnecting.
+
 - A delayed cleanup can now release the affected server for a new playback
   request without a backend restart. The player updates as soon as all resources
   confirm closure. Playback still requires an explicit command. If a resource

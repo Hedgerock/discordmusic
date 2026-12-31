@@ -14,9 +14,9 @@ import { WorkspaceWelcome } from "@discordmusic/web/features/session/workspace-s
 import PlatformStatus from "@discordmusic/web/features/session/platform-status";
 
 export default function AuthPanel({
-    onCheckService,
+    onInterruption,
 }: {
-    readonly onCheckService: () => void;
+    readonly onInterruption: (lost: boolean) => void;
 }) {
     const { messages, locale } = useLocale();
 
@@ -176,7 +176,7 @@ export default function AuthPanel({
                             : ""
                     }
                     onAuthRequired={requestRefresh}
-                    onCheckService={onCheckService}
+                    onInterruption={onInterruption}
                 />
             ) : opening || view.kind === "ending" ? (
                 <WorkspaceOpening />

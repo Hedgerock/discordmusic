@@ -8,6 +8,7 @@ import type { HealthStatus } from "@discordmusic/web/api/health";
 import ActionButton from "@discordmusic/web/ui/action-button";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 import AuthPanel from "@discordmusic/web/features/session/auth-panel";
+import { BackendOffline } from "@discordmusic/web/features/session/backend-offline";
 
 type ConnectionState = HealthStatus | "loading" | "failed";
 
@@ -45,12 +46,22 @@ export default function HomePage() {
 
     const [connection, setConnection] = useState<ConnectionState>("loading");
 
+    const [interrupted, setInterrupted] = useState(false);
+
     const [attempt, setAttempt] = useState(0);
 
-    const checkService = useCallback(() => {
-        setConnection("loading");
+    const onInterruption = useCallback((lost: boolean) => {
+        setInterrupted(lost);
         setAttempt((value) => value + 1);
     }, []);
+
+    const checkService = () => {
+        if (!interrupted) {
+            setConnection("loading");
+        }
+
+        setAttempt((value) => value + 1);
+    };
 
     useEffect(() => {
         let active = true;
@@ -95,7 +106,7 @@ export default function HomePage() {
             <meta name="twitter:card" content="summary" />
             <meta name="twitter:title" content={messages.title} />
             <meta name="twitter:description" content={messages.description} />
-            <header className="topbar">
+            <header className="topbar" data-interrupted={interrupted}>
                 <a className="brand" href="/" aria-label={messages.home}>
                     <span className="brand-mark" aria-hidden="true" />
                     <span className="brand-name">
@@ -103,6 +114,22 @@ export default function HomePage() {
                     </span>
                 </a>
                 <h1 className="sr-only">{messages.heading}</h1>
+                {interrupted && (
+                    <span className="reconnect-badge" aria-hidden="true">
+                        <svg
+                            width="18"
+                            height="18"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                        >
+                            <path d="M3 3l18 18M2 8a16 16 0 0 1 4-2m4-1a16 16 0 0 1 12 3M5 12a11 11 0 0 1 5-2m5 .4a11 11 0 0 1 4 1.6M8.5 16a6 6 0 0 1 6-1M12 20h.01" />
+                        </svg>
+                        {messages.reconnecting}
+                    </span>
+                )}
                 <section
                     className="connection-card"
                     aria-labelledby="connection-heading"
@@ -124,8 +151,16 @@ export default function HomePage() {
                             aria-hidden="true"
                         />
                         <div>
-                            <strong>{messages.health[connection].label}</strong>
-                            <p>{messages.health[connection].description}</p>
+                            <strong>
+                                {interrupted && connection !== "failed"
+                                    ? messages.lost
+                                    : messages.health[connection].label}
+                            </strong>
+                            <p>
+                                {interrupted
+                                    ? messages.reconnecting
+                                    : messages.health[connection].description}
+                            </p>
                         </div>
                     </div>
                     <ActionButton
@@ -139,7 +174,9 @@ export default function HomePage() {
                 <LanguageSwitch />
             </header>
             <main aria-label={messages.room}>
-                <AuthPanel onCheckService={checkService} />
+                <BackendOffline value={interrupted && connection === "failed"}>
+                    <AuthPanel onInterruption={onInterruption} />
+                </BackendOffline>
             </main>
             <footer className="app-footer">
                 <span>{messages.together}</span>

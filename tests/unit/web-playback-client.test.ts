@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createPlaybackTimeline } from "@discordmusic/web/features/player/playback-clock.js";
+import { createPlaybackRecovery } from "@discordmusic/web/features/player/playback-recovery.js";
 import {
     addPlaylistItems,
     applyPosition,
@@ -55,6 +56,85 @@ const playing = {
 };
 const response = (value: unknown, status = 200) =>
     new Response(JSON.stringify(value), { status });
+
+describe("playback recovery", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+    it("should_bound_retries_and_reset_only_after_a_confirmed_subscription", () => {
+        //given
+        vi.useFakeTimers();
+        const notify = vi.fn();
+        const retry = vi.fn();
+        const recovery = createPlaybackRecovery(notify);
+
+        //when
+        for (const [index, delay] of [
+            2000, 4000, 8000, 15000, 15000,
+        ].entries()) {
+            recovery.retry(retry);
+            vi.advanceTimersByTime(delay - 1);
+            expect(retry).toHaveBeenCalledTimes(index);
+            vi.advanceTimersByTime(1);
+            recovery.expectSnapshot(vi.fn());
+        }
+
+        //then
+        expect(retry).toHaveBeenCalledTimes(5);
+        expect(notify.mock.calls).toEqual([[true]]);
+        recovery.reset();
+        recovery.reset();
+        expect(notify.mock.calls).toEqual([[true], [false]]);
+        expect(vi.getTimerCount()).toBe(0);
+        recovery.retry(retry);
+        vi.advanceTimersByTime(2000);
+        expect(retry).toHaveBeenCalledTimes(6);
+    });
+    it("should_expire_a_silent_subscription_and_cancel_obsolete_deadlines", () => {
+        //given
+        vi.useFakeTimers();
+        const recovery = createPlaybackRecovery(vi.fn());
+        const expired = vi.fn();
+        const obsolete = vi.fn();
+
+        //when
+        recovery.expectSnapshot(obsolete);
+        recovery.expectSnapshot(expired);
+        vi.advanceTimersByTime(7999);
+
+        //then
+        expect(expired).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(expired).toHaveBeenCalledTimes(1);
+        recovery.retry(obsolete);
+        recovery.cancel();
+        vi.advanceTimersByTime(15000);
+        expect(obsolete).not.toHaveBeenCalled();
+    });
+    it("should_restore_the_clock_without_rendering_unchanged_rows_and_forget_revoked_data", () => {
+        //given
+        const render = vi.fn();
+        const player = createPlaybackTimeline(render);
+        const initial = parsePlayback(playing);
+
+        player.reset(initial);
+        //when
+        player.resume({ ...initial, positionMs: 7000 });
+        player.resume({ ...initial, positionMs: 4000 });
+        //then
+        expect(player.clock.read()).toBe(7000);
+        expect(render).toHaveBeenCalledTimes(1);
+        const fresh = parsePlayback({ ...idle, runtimeId: sessionId });
+
+        player.resume(fresh);
+        player.resume({ ...fresh });
+        expect(render).toHaveBeenCalledTimes(2);
+        expect(player.current).toBe(fresh);
+        player.clear();
+        expect(player.current).toBeNull();
+        expect(player.clock.read()).toBe(0);
+    });
+});
 
 describe("player position subscriptions", () => {
     it("should_notify_only_the_progress_subscriber_when_six_frames_arrive", () => {

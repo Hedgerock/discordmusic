@@ -38,14 +38,14 @@ export default function PlaybackPanel({
     channelId,
     channels,
     onAuthRequired,
-    onCheckService,
+    onInterruption,
 }: {
     readonly session: BrowserSession;
     readonly guildId: string;
     readonly channelId: string;
     readonly channels: readonly BrowserChannel[];
     readonly onAuthRequired: () => void;
-    readonly onCheckService: () => void;
+    readonly onInterruption: (lost: boolean) => void;
 }) {
     const { locale } = useLocale();
 
@@ -57,7 +57,7 @@ export default function PlaybackPanel({
             channelId,
             session.csrfToken,
             onAuthRequired,
-            onCheckService,
+            onInterruption,
         );
 
     const t = playerMessages[locale];
@@ -75,7 +75,10 @@ export default function PlaybackPanel({
                 : t.joinBot
             : "";
     const selected = snapshot?.track ?? null;
-    const empty = confirmed && snapshot?.state === "idle" && Boolean(channelId);
+    const empty =
+        connection !== "loading" &&
+        snapshot?.state === "idle" &&
+        Boolean(channelId);
 
     const commands = usePlaybackCommands(control, {
         snapshot,
@@ -107,7 +110,7 @@ export default function PlaybackPanel({
                 <div className="player-deck">
                     <VisualizationPanel feed={features} />
                     {empty ? (
-                        <EmptyPlayer linkInput={linkInput} />
+                        <EmptyPlayer linkInput={linkInput} online={confirmed} />
                     ) : (
                         <>
                             <div className="track-summary">
@@ -180,24 +183,26 @@ export default function PlaybackPanel({
                         lang={locale}
                         aria-label={queueMessages[locale].region}
                     >
-                        <PlaylistPreviewPanel
-                            linkInput={linkInput}
-                            key={`${guildId}:${channelId}:${session.csrfToken}`}
-                            guildId={guildId}
-                            csrfToken={session.csrfToken}
-                            playback={snapshot}
-                            online={canControl && !pending}
-                            channelId={channelId}
-                            onStartResult={reconcilePlaylistStart}
-                            onQueueResult={reconcileBatch}
-                            onAuthRequired={onAuthRequired}
-                            canReplay={canReplay}
-                            onReplay={replay}
-                        />
+                        {connection !== "denied" && (
+                            <PlaylistPreviewPanel
+                                linkInput={linkInput}
+                                key={`${guildId}:${channelId}:${session.csrfToken}`}
+                                guildId={guildId}
+                                csrfToken={session.csrfToken}
+                                playback={snapshot}
+                                online={canControl && !pending}
+                                channelId={channelId}
+                                onStartResult={reconcilePlaylistStart}
+                                onQueueResult={reconcileBatch}
+                                onAuthRequired={onAuthRequired}
+                                canReplay={canReplay}
+                                onReplay={replay}
+                            />
+                        )}
                         {snapshot && (
                             <QueuePanel
                                 snapshot={snapshot}
-                                online={connection !== "offline"}
+                                online={confirmed}
                                 disabled={!canControl || pending}
                                 onCommand={(operation) =>
                                     run("queue", operation)

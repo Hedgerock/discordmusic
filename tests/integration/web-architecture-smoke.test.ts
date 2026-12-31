@@ -4939,6 +4939,74 @@ describe("production web page through the actual HTTP adapter", () => {
             },
             25000,
         );
+        it("should_keep_the_empty_queue_stable_until_the_replacement_stream_confirms_playback", async () => {
+            //given
+            const { page, source } = await confirmedVisualSession();
+            const mascot = await page.waitForSelector(
+                ".queue-empty .music-mascot",
+            );
+            const header = page.locator(".topbar");
+            const before = await header.boundingBox();
+            const gate = deferred<void>();
+            const requested = deferred<void>();
+            const banner = page.locator(".reconnect-badge");
+
+            onTestFinished(() => gate.resolve(undefined));
+            await page.route(
+                "**/playback/events*",
+                async (route) => {
+                    requested.resolve(undefined);
+                    await gate.promise;
+                    await route.continue();
+                },
+                { times: 1 },
+            );
+            //when
+            await source.evaluate((events) =>
+                events?.dispatchEvent(new Event("error")),
+            );
+            await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
+            await requested.promise;
+
+            //then
+            try {
+                expect(await header.boundingBox()).toEqual(before);
+                expect(await header.getAttribute("data-interrupted")).toBe(
+                    "true",
+                );
+                expect(await banner.textContent()).toBe(
+                    "Восстанавливаем связь…",
+                );
+                expect(await mascot.evaluate((node) => node.isConnected)).toBe(
+                    true,
+                );
+                expect(await mascot.getAttribute("data-mood")).toBe("quiet");
+                expect(
+                    await page
+                        .locator(".playback-actions button:enabled")
+                        .count(),
+                ).toBe(0);
+                await page
+                    .getByRole("button", { name: "English", exact: true })
+                    .click();
+                await page
+                    .getByText("Player disconnected", { exact: true })
+                    .waitFor();
+                expect(await banner.textContent()).toBe("Reconnecting…");
+            } finally {
+                gate.resolve(undefined);
+            }
+
+            await banner.waitFor({ state: "detached" });
+            await page.waitForSelector('.queue-empty [data-mood="listening"]');
+            expect(await mascot.evaluate((node) => node.isConnected)).toBe(
+                true,
+            );
+            expect(auth!.playback.controls.starts).toBe(1);
+            await page
+                .getByRole("button", { name: "Русский", exact: true })
+                .click();
+        }, 20_000);
         it("should_keep_current_visuals_when_late_events_arrive_after_next_and_real_reconnect", async () => {
             //given
             const { page, source: previous } = await confirmedVisualSession();
@@ -7049,6 +7117,7 @@ describe("production web page through the actual HTTP adapter", () => {
             }
         });
         const runtime = room().runtimeId;
+        const row = await page.waitForSelector(".queue-row");
 
         expect(room().state).toBe("playing");
         expect(previous.controls.starts).toBe(1);
@@ -7079,6 +7148,11 @@ describe("production web page through the actual HTTP adapter", () => {
             );
             await page.getByText(/^Связь потеряна\. Состояние/).waitFor();
             expect(checks).toBe(1);
+            expect(await row.evaluate((node) => node.isConnected)).toBe(true);
+            expect(await page.locator(".queue-play").isDisabled()).toBe(true);
+            expect(
+                await page.locator(".topbar").getAttribute("data-interrupted"),
+            ).toBe("true");
         } finally {
             await new Promise<void>((resolve) =>
                 backend.listen(backendPort, "127.0.0.1", resolve),
@@ -7090,6 +7164,7 @@ describe("production web page through the actual HTTP adapter", () => {
         await service.getByText("Сервис готов", { exact: true }).waitFor();
         expect(checks).toBe(2);
         expect(expired).toBe(true);
+        expect(await page.locator(".reconnect-badge").count()).toBe(0);
         expect(room().runtimeId).not.toBe(runtime);
         expect(room().state).toBe("idle");
         expect(room().upcoming).toHaveLength(0);

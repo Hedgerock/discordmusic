@@ -67,6 +67,27 @@ export function createPlaybackTimeline(
         get current() {
             return current;
         },
+        clear() {
+            current = null;
+            clock.publish(0);
+        },
+        resume(incoming: BrowserPlayback) {
+            if (!current || current.runtimeId !== incoming.runtimeId) {
+                reset(incoming);
+
+                return incoming;
+            }
+
+            // The same revision can have advanced while the tab was offline.
+            if (
+                incoming.state === "playing" &&
+                incoming.revision === current.revision
+            ) {
+                acceptPosition(incoming);
+            }
+
+            return acceptSnapshot(incoming);
+        },
         clock: { read: clock.read, subscribe: clock.subscribe },
         reset,
         acceptSnapshot,

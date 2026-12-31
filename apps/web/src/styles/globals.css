@@ -78,6 +78,7 @@ button:hover:not(:disabled, [aria-disabled="true"]),
     container: shell / inline-size;
 }
 .topbar {
+    position: relative;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -188,6 +189,48 @@ button:hover:not(:disabled, [aria-disabled="true"]),
 }
 .status-dot.loading {
     animation: pulse 1s infinite alternate;
+}
+.reconnect-badge {
+    display: none;
+}
+.topbar[data-interrupted="true"] {
+    background:
+        radial-gradient(
+            ellipse 17em 5em at calc(100% - 12em) 110%,
+            #f3ae4721,
+            transparent
+        ),
+        #0a1716;
+    border-bottom-color: #ffbf652e;
+}
+.topbar[data-interrupted="true"] .status-dot {
+    animation: none;
+    background: #ffc875;
+    box-shadow:
+        0 0 0 4px #ffb95616,
+        0 0 12px #ffb95670;
+}
+.topbar[data-interrupted="true"] .connection-status {
+    color: #ffcf89;
+}
+@container shell (min-width: 60em) {
+    .reconnect-badge {
+        position: absolute;
+        inset-inline-start: 50%;
+        transform: translateX(-50%);
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+        padding: 5px 13px;
+        color: #ffdb9f;
+        background: #29241b;
+        border: 1px solid #f3b35955;
+        border-radius: 20px;
+        font-size: 0.875rem;
+        font-weight: 500;
+        line-height: 1.35;
+        pointer-events: none;
+    }
 }
 @keyframes pulse {
     to {

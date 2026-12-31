@@ -7,8 +7,10 @@ import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 
 export default function EmptyPlayer({
     linkInput,
+    online,
 }: {
     readonly linkInput: RefObject<HTMLInputElement | null>;
+    readonly online: boolean;
 }) {
     const { locale } = useLocale();
 
@@ -23,13 +25,17 @@ export default function EmptyPlayer({
     return (
         <div className="empty-player" data-playback-state="idle">
             <span className="sr-only" role="status">
-                {t.states.idle}
+                {online ? t.states.idle : null}
             </span>
-            <MusicMascot mood="curious" />
+            <MusicMascot mood={online ? "curious" : "quiet"} />
             <div>
                 <h4>{t.welcome}</h4>
-                <p>{t.welcomeHint}</p>
-                <TooltipButton label={t.addMusic} onClick={focusLink}>
+                <p>{online ? t.welcomeHint : t.offline}</p>
+                <TooltipButton
+                    label={t.addMusic}
+                    onClick={focusLink}
+                    disabled={!online}
+                >
                     <svg
                         width="22"
                         height="22"

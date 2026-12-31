@@ -218,13 +218,13 @@ export default function QueuePanel(options: QueueOptions) {
             >
                 {!snapshot.upcoming.length ? (
                     <div className="queue-empty">
-                        {online && snapshot.state !== "idle" && (
+                        {snapshot.state !== "idle" && (
                             <MusicMascot
                                 mood={
-                                    snapshot.state === "playing"
-                                        ? "listening"
-                                        : snapshot.state === "failed"
-                                          ? "quiet"
+                                    !online || snapshot.state === "failed"
+                                        ? "quiet"
+                                        : snapshot.state === "playing"
+                                          ? "listening"
                                           : "curious"
                                 }
                             />

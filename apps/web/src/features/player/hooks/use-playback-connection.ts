@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { createPlaybackTimeline } from "@discordmusic/web/features/player/playback-clock";
 import { listenToPlayback } from "@discordmusic/web/features/player/playback-events";
+import { createPlaybackRecovery } from "@discordmusic/web/features/player/playback-recovery";
 import { VisualizationFeed } from "@discordmusic/web/features/visualization/visualization";
 import {
     browserTrace,
@@ -18,14 +19,14 @@ import type {
 
 import type { PlaybackFeedback } from "@discordmusic/web/i18n/player-messages";
 
-export type PlaybackConnection = "loading" | "live" | "offline";
+export type PlaybackConnection = "loading" | "live" | "offline" | "denied";
 
 export function usePlaybackConnection(
     guildId: string,
     channelId: string,
     csrfToken: string,
     onAuthRequired: () => void,
-    onCheckService: () => void,
+    onInterruption: (lost: boolean) => void,
 ) {
     const [features] = useState(() => new VisualizationFeed());
 
@@ -71,9 +72,10 @@ export function usePlaybackConnection(
             sourceTrace?.finish(reason);
             sourceTrace = undefined;
             source?.close();
+            source = undefined;
         };
         let reading: AbortController | undefined;
-        let retry: ReturnType<typeof setTimeout> | undefined;
+        const recovery = createPlaybackRecovery(onInterruption);
         const confirmations = new Set<() => void>();
         const checkConfirmations = () => {
             for (const check of [...confirmations]) {
@@ -116,15 +118,6 @@ export function usePlaybackConnection(
                 signal.addEventListener("abort", check, { once: true });
                 check();
             });
-        // Recheck health once per interruption and once when it ends.
-        // A failed event stream alone cannot tell us whether Discord is ready.
-        let interrupted = false;
-        const setInterrupted = (next: boolean) => {
-            if (interrupted !== next) {
-                interrupted = next;
-                onCheckService();
-            }
-        };
         const reconnect = (
             reason:
                 | "stream_error"
@@ -136,21 +129,22 @@ export function usePlaybackConnection(
                 return;
             }
 
-            clearTimeout(retry);
             closeSource(reason);
-            features.disconnect();
             checkConfirmations();
-            setConnection("offline");
-            setInterrupted(true);
-            retry = setTimeout(() => {
+
+            if (!recovery.interrupted) {
+                features.disconnect();
+                setConnection("offline");
+            }
+
+            recovery.retry(() => {
                 void connect("retry");
-            }, 2_000);
+            });
         };
         const connect = async (reason: ConnectReason = "initial") => {
             const ticket = ++generation;
 
-            features.disconnect();
-            clearTimeout(retry);
+            recovery.cancel();
             closeSource(
                 reason === "command_recovery" ? "resync" : "superseded",
             );
@@ -163,7 +157,8 @@ export function usePlaybackConnection(
                 8_000,
             );
 
-            if (reason !== "retry" || latest.current) {
+            if (!recovery.interrupted) {
+                features.disconnect();
                 setConnection("loading");
             }
 
@@ -174,16 +169,17 @@ export function usePlaybackConnection(
                     reason,
                 );
 
-                if (
-                    !active ||
-                    ticket !== generation ||
-                    controller.signal.aborted
-                ) {
+                controller.signal.throwIfAborted();
+
+                if (!active || ticket !== generation) {
                     return;
                 }
 
-                latest.reset(initial);
-                features.bind(initial);
+                if (!recovery.interrupted) {
+                    latest.reset(initial);
+                    features.bind(initial);
+                }
+
                 const trace = browserTrace("sse", reason);
 
                 sourceTrace = trace;
@@ -192,20 +188,41 @@ export function usePlaybackConnection(
                 );
 
                 source = events;
+                let confirmed = false;
+
+                recovery.expectSnapshot(() => reconnect("stream_error"));
                 listenToPlayback(events, initial, trace, {
                     current: () =>
                         active && ticket === generation && events === source,
                     reconnect,
                     visualization: (data) =>
                         features.accept(data, performance.now()),
-                    position: latest.acceptPosition,
+                    position: (value) => {
+                        if (confirmed) {
+                            latest.acceptPosition(value);
+                        }
+                    },
                     snapshot: (incoming) => {
-                        const next = latest.acceptSnapshot(incoming);
+                        const previous = latest.current;
+
+                        if (
+                            !confirmed &&
+                            (incoming.revision < initial.revision ||
+                                (previous?.runtimeId === incoming.runtimeId &&
+                                    incoming.revision < previous.revision))
+                        ) {
+                            return;
+                        }
+
+                        const next = recovery.interrupted
+                            ? latest.resume(incoming)
+                            : latest.acceptSnapshot(incoming);
 
                         features.bind(next, true);
                         checkConfirmations();
+                        confirmed = true;
                         setConnection("live");
-                        setInterrupted(false);
+                        recovery.reset();
                         setMessage((current) =>
                             current === "uncertain" ? "recovered" : current,
                         );
@@ -218,19 +235,19 @@ export function usePlaybackConnection(
 
                 if (
                     cause instanceof PlaybackApiFailure &&
-                    cause.status === 401
+                    [401, 403, 404].includes(cause.status)
                 ) {
-                    setInterrupted(false);
-                    setConnection("offline");
-                    auth.current();
-                } else if (
-                    cause instanceof PlaybackApiFailure &&
-                    [403, 404].includes(cause.status)
-                ) {
-                    readDenied.current = true;
-                    setInterrupted(false);
-                    setConnection("offline");
-                    setMessage({ error: cause.code });
+                    recovery.reset();
+                    latest.clear();
+                    setSnapshot(null);
+                    setConnection("denied");
+
+                    if (cause.status === 401) {
+                        auth.current();
+                    } else {
+                        readDenied.current = true;
+                        setMessage({ error: cause.code });
+                    }
                 } else {
                     reconnect("snapshot_failed");
                 }
@@ -251,10 +268,9 @@ export function usePlaybackConnection(
             closeSource("effect_cleanup");
             reading?.abort("effect_cleanup");
             command.current?.abort();
-            clearTimeout(retry);
-            setInterrupted(false);
+            recovery.reset();
         };
-    }, [features, latest, guildId, csrfToken, onCheckService]);
+    }, [features, latest, guildId, csrfToken, onInterruption]);
 
     useEffect(() => {
         if (channelId && readDenied.current) {

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
 
+import { BackendOffline } from "@discordmusic/web/features/session/backend-offline";
 import { ApiFailure, waitForVoiceRoom } from "@discordmusic/web/api/auth";
 import type { BrowserVoicePeers } from "@discordmusic/web/api/auth";
 
@@ -9,6 +10,8 @@ export function useVoiceRoom(
     revision: string | undefined,
     onChange: () => void,
 ) {
+    const offline = useContext(BackendOffline);
+
     const refresh = useEffectEvent(onChange);
 
     const [members, setMembers] = useState<{
@@ -17,7 +20,7 @@ export function useVoiceRoom(
     }>();
 
     useEffect(() => {
-        if (!revision) {
+        if (!revision || offline) {
             return;
         }
 
@@ -91,7 +94,9 @@ export function useVoiceRoom(
             clearTimeout(timer);
             controller.abort();
         };
-    }, [revision]);
+    }, [revision, offline]);
 
-    return members?.revision === revision ? members?.peers : undefined;
+    return !offline && members?.revision === revision
+        ? members?.peers
+        : undefined;
 }

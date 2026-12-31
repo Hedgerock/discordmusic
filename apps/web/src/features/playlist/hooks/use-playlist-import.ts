@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
+import { BackendOffline } from "@discordmusic/web/features/session/backend-offline";
+import { pollImport } from "@discordmusic/web/features/playlist/import-polling";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { importMessages } from "@discordmusic/web/i18n/import-messages";
 import { playlistImportError } from "@discordmusic/web/i18n/playlist-errors";
@@ -43,6 +45,8 @@ export function usePlaylistImport(
     onAuthRequired: () => void,
 ) {
     const { locale } = useLocale();
+
+    const offline = useContext(BackendOffline);
 
     const [operation, setOperation] = useState<BrowserPlaylistImport | null>(
         null,
@@ -111,57 +115,66 @@ export function usePlaylistImport(
     }, []);
 
     useEffect(() => {
-        const controller = new AbortController();
-        let active = true;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const poll = async () => {
+        if (offline) {
+            return;
+        }
+
+        let backoff = 2_000;
+
+        return pollImport(async (signal) => {
+            if (mutation.current || availability.current === false) {
+                return null;
+            }
+
             const version = epoch.current;
 
             try {
                 const result = await readPlaylistImport(
                     guildId,
-                    AbortSignal.any([
-                        controller.signal,
-                        AbortSignal.timeout(10_000),
-                    ]),
+                    AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
                 );
 
-                if (active && version === epoch.current && !mutation.current) {
+                if (
+                    !signal.aborted &&
+                    version === epoch.current &&
+                    !mutation.current
+                ) {
                     accept(result, false);
                 }
+
+                backoff = 2_000;
+
+                return !result.available
+                    ? null
+                    : importRunning(current.current)
+                      ? 2_000
+                      : 10_000;
             } catch (cause: unknown) {
-                if (active && !controller.signal.aborted && !mutation.current) {
+                if (
+                    !signal.aborted &&
+                    !mutation.current &&
+                    version === epoch.current
+                ) {
                     if (
                         cause instanceof PlaylistPreviewFailure &&
                         cause.status === 401
                     ) {
                         auth.current();
-                    } else {
-                        setConnectionError(true);
+
+                        return null;
                     }
+
+                    setConnectionError(true);
                 }
-            } finally {
-                if (active && availability.current !== false) {
-                    timer = setTimeout(
-                        () => void poll(),
-                        importRunning(current.current) ? 2_000 : 10_000,
-                    );
-                }
+
+                backoff = Math.min(backoff * 2, 30_000);
+
+                return importRunning(current.current)
+                    ? backoff
+                    : Math.max(backoff, 10_000);
             }
-        };
-
-        void poll();
-        const focus = () => setRefresh((value) => value + 1);
-
-        window.addEventListener("focus", focus);
-
-        return () => {
-            active = false;
-            clearTimeout(timer);
-            controller.abort();
-            window.removeEventListener("focus", focus);
-        };
-    }, [guildId, csrfToken, refresh]);
+        });
+    }, [guildId, csrfToken, refresh, offline]);
 
     const start = async (
         snapshot: BrowserPlayback,
