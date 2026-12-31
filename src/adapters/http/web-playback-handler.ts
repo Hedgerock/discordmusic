@@ -26,6 +26,7 @@ import {
 } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import type { PlaylistPreview } from "@discordmusic/adapters/catalog/playlist-preview.js";
 import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
+import { playlistDataError } from "@discordmusic/adapters/catalog/youtube-data-errors.js";
 import { requestTrace } from "@discordmusic/adapters/diagnostics/http-diagnostics.js";
 import type { DiagnosticTrace } from "@discordmusic/adapters/diagnostics/diagnostic-log.js";
 import type { StartPlaylistPlayback } from "@discordmusic/core/use-case/start-playlist-playback.js";
@@ -402,7 +403,7 @@ export class WebPlaybackRoutes {
                 ].includes(cause.code);
 
                 throw new PlaybackFailure(
-                    invalid ? cause.code : "PLAYLIST_SOURCE_UNAVAILABLE",
+                    invalid ? cause.code : playlistDataError(cause.code),
                     invalid ? 400 : 503,
                 );
             }

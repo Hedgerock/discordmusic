@@ -1,3 +1,5 @@
+import { youtubeRefusal } from "@discordmusic/adapters/catalog/youtube-data-errors.js";
+
 export class PlaylistProbeFailure extends Error {
     constructor(readonly code: string) {
         super(`Playlist probe failed: ${code}.`);
@@ -21,51 +23,21 @@ export function text(value: unknown, maximum = 512): string {
     return value;
 }
 
-export async function probeJson(
-    url: URL,
-    provider: "YOUTUBE" | "AUDIUS",
+async function readJson(
+    body: ReadableStream<Uint8Array>,
     signal: AbortSignal,
-    fetcher: typeof fetch,
-    headers: Record<string, string> = {},
+    limit: number,
 ): Promise<unknown> {
-    const requestSignal = AbortSignal.any([
-        signal,
-        AbortSignal.timeout(15_000),
-    ]);
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let body: ReadableStream<Uint8Array> | null = null;
+    const reader = body.getReader();
+    const chunks: Uint8Array[] = [];
+    const cancel = () => void reader.cancel().catch(() => {});
+    let bytes = 0;
+
+    signal.addEventListener("abort", cancel, { once: true });
 
     try {
-        requestSignal.throwIfAborted();
-        const response = await fetcher(url, {
-            signal: requestSignal,
-            redirect: "error",
-            headers: { accept: "application/json", ...headers },
-        });
-
-        body = response.body;
-
-        if (!response.ok) {
-            throw new PlaylistProbeFailure(
-                `${provider}_HTTP_${response.status}`,
-            );
-        }
-
-        if (
-            !response.headers
-                .get("content-type")
-                ?.includes("application/json") ||
-            !response.body
-        ) {
-            throw new PlaylistProbeFailure("INVALID_RESPONSE");
-        }
-
-        reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let bytes = 0;
-
         while (true) {
-            requestSignal.throwIfAborted();
+            signal.throwIfAborted();
             const part = await reader.read();
 
             if (part.done) {
@@ -74,36 +46,115 @@ export async function probeJson(
 
             bytes += part.value.byteLength;
 
-            if (bytes > 1_048_576) {
+            if (bytes > limit) {
                 throw new PlaylistProbeFailure("RESPONSE_TOO_LARGE");
             }
 
             chunks.push(part.value);
         }
 
-        requestSignal.throwIfAborted();
+        signal.throwIfAborted();
 
-        return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-    } catch (cause: unknown) {
-        if (signal.aborted) {
-            throw new PlaylistProbeFailure("CANCELLED");
+        try {
+            return JSON.parse(
+                Buffer.concat(chunks).toString("utf8"),
+            ) as unknown;
+        } catch {
+            throw new PlaylistProbeFailure("INVALID_RESPONSE");
         }
-
-        if (requestSignal.aborted) {
-            throw new PlaylistProbeFailure(`${provider}_TIMEOUT`);
-        }
-
-        if (cause instanceof PlaylistProbeFailure) {
-            throw cause;
-        }
-
-        throw new PlaylistProbeFailure(`${provider}_REQUEST_FAILED`);
     } finally {
-        if (reader) {
-            await reader.cancel().catch(() => {});
-            reader.releaseLock();
-        } else {
-            await body?.cancel().catch(() => {});
-        }
+        signal.removeEventListener("abort", cancel);
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+}
+
+async function responseData(
+    response: Response,
+    provider: "YOUTUBE" | "AUDIUS",
+    signal: AbortSignal,
+) {
+    const json =
+        response.headers
+            .get("content-type")
+            ?.split(";")[0]
+            ?.trim()
+            .toLowerCase() === "application/json";
+
+    if (response.ok && json && response.body) {
+        return readJson(response.body, signal, 1_048_576);
+    }
+
+    if (
+        provider === "YOUTUBE" &&
+        response.status === 403 &&
+        json &&
+        response.body
+    ) {
+        const data = await readJson(response.body, signal, 16_384).catch(
+            () => null,
+        );
+
+        throw new PlaylistProbeFailure(youtubeRefusal(data));
+    }
+
+    await response.body?.cancel().catch(() => {});
+
+    if (provider === "YOUTUBE" && response.status === 429) {
+        throw new PlaylistProbeFailure("YOUTUBE_RATE_LIMITED");
+    }
+
+    if (provider === "YOUTUBE" && response.status === 401) {
+        throw new PlaylistProbeFailure("YOUTUBE_ACCESS_DENIED");
+    }
+
+    throw new PlaylistProbeFailure(
+        response.ok
+            ? "INVALID_RESPONSE"
+            : `${provider}_HTTP_${response.status}`,
+    );
+}
+
+export async function probeJson(
+    url: URL,
+    provider: "YOUTUBE" | "AUDIUS",
+    signal: AbortSignal,
+    fetcher: typeof fetch,
+    headers: Record<string, string> = {},
+    begin?: () => (code: string | null) => void,
+): Promise<unknown> {
+    const requestSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(15_000),
+    ]);
+    let finish: ReturnType<NonNullable<typeof begin>> | undefined;
+
+    try {
+        requestSignal.throwIfAborted();
+        finish = begin?.();
+        const response = await fetcher(url, {
+            signal: requestSignal,
+            redirect: "error",
+            headers: { accept: "application/json", ...headers },
+        });
+
+        const result = await responseData(response, provider, requestSignal);
+
+        requestSignal.throwIfAborted();
+        finish?.(null);
+
+        return result;
+    } catch (cause: unknown) {
+        const failure = signal.aborted
+            ? new PlaylistProbeFailure("CANCELLED")
+            : requestSignal.aborted
+              ? new PlaylistProbeFailure(`${provider}_TIMEOUT`)
+              : cause instanceof PlaylistProbeFailure
+                ? cause
+                : new PlaylistProbeFailure(`${provider}_REQUEST_FAILED`);
+
+        finish?.(failure.code);
+
+        throw failure;
     }
 }

@@ -24,6 +24,36 @@ function directory() {
 }
 
 describe("Local playback metrics", () => {
+    it("should_write_only_aggregate_youtube_usage_to_the_local_snapshot", async () => {
+        //given
+        const root = directory();
+        const files = new BackendLogFiles(root);
+        const metrics = new BackendMetrics();
+        const usage = metrics.enableYoutubeUsage(500);
+
+        usage.observe("playlistItems.list")()(null);
+        usage.observe("videos.list")()("YOUTUBE_QUOTA_EXCEEDED");
+
+        //when
+        await files.writeMetrics(metrics.snapshot());
+        const json = readFileSync(join(root, "metrics.json"), "utf8");
+
+        //then
+        expect(JSON.parse(json)).toMatchObject({
+            youtubeDataApi: {
+                source: "backend_process_estimate",
+                configuredDailyLimit: 500,
+                estimatedUnits: 2,
+                requests: { "playlistItems.list": 1, "videos.list": 1 },
+                outcomes: { received: 1, quotaExceeded: 1 },
+            },
+            failures: { source: 0, playback: 0 },
+        });
+        expect(json).not.toMatch(
+            /YOUTUBE_QUOTA_EXCEEDED|guildId|playlistId|remaining|percent/i,
+        );
+    });
+
     it("should_record_only_first_playing_per_attempt_when_starts_overlap_or_resume", () => {
         //given
         let now = 10;

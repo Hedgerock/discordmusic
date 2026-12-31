@@ -14,6 +14,7 @@ export interface BackendConfig {
     readonly ffmpegPath: string;
     readonly apiKey?: string;
     readonly youtubeApiKey?: string;
+    readonly youtubeDataDailyLimit?: number;
     readonly youtubePlayback?: boolean;
     readonly port: number;
     readonly auth?: WebAuthConfig;
@@ -63,6 +64,17 @@ export function readBackendOptions(
 
     const apiKey = environment.AUDIUS_API_KEY?.trim();
     const youtubeApiKey = environment.YOUTUBE_API_KEY?.trim();
+    const daily = environment.YOUTUBE_DATA_DAILY_LIMIT?.trim();
+
+    if (
+        daily &&
+        (!/^[1-9]\d*$/.test(daily) || !Number.isSafeInteger(Number(daily)))
+    ) {
+        throw new BackendFailure(
+            "configuration: YOUTUBE_DATA_DAILY_LIMIT must be a positive integer",
+        );
+    }
+
     const youtubePlayback = environment.YOUTUBE_PLAYBACK_ENABLED?.trim();
 
     if (youtubePlayback && !["0", "1"].includes(youtubePlayback)) {
@@ -86,6 +98,7 @@ export function readBackendOptions(
         port: Number(portText),
         ...(apiKey ? { apiKey } : {}),
         ...(youtubeApiKey ? { youtubeApiKey } : {}),
+        ...(daily ? { youtubeDataDailyLimit: Number(daily) } : {}),
         ...(youtubePlayback === "1" ? { youtubePlayback: true } : {}),
         ...(auth ? { auth } : {}),
         ...(diagnostics === "1" ? { diagnostics: true } : {}),

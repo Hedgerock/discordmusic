@@ -105,8 +105,21 @@ API. При `hasMore: true` остаются непрочитанные пози
 `413 PAYLOAD_TOO_LARGE`. Превышающий размер ответа даёт
 `503 PLAYLIST_RESPONSE_TOO_LARGE`. Непоследовательные позиции, цикл токенов,
 пустая страница с продолжением и другие ошибки ответа источника дают
-`503 PLAYLIST_SOURCE_UNAVAILABLE`. Прежние отказы входа, доступа, источника,
-квоты и занятой проверки сохраняются.
+`503 PLAYLIST_SOURCE_UNAVAILABLE`. Такой же ответ даёт отказ YouTube с кодом
+`403` без распознанной причины.
+
+Если [причина отказа YouTube][errors] известна, предпросмотр и повторное чтение
+при добавлении возвращают `503` с одним из следующих кодов. Фоновый импорт
+передаёт тот же код в `errorCode` отчёта.
+
+- `PLAYLIST_LIMIT_REACHED` — исчерпание квоты по ответу источника.
+- `PLAYLIST_RATE_LIMITED` — ограничение частоты со стороны YouTube. Локальное
+  ограничение команд по-прежнему возвращает HTTP `429`.
+- `PLAYLIST_ACCESS_DENIED` — отказ YouTube в доступе.
+- `PLAYLIST_CONNECTION_FAILED` — ошибка сети или тайм-аут запроса к YouTube.
+
+Веб-клиент не получает лимит, расход, ключ или содержимое ответа об ошибке. Сбой
+чтения нового плейлиста не останавливает текущий трек.
 
 YouTube может измениться между сетевыми запросами. Полнота чтения API не
 означает транзакционный снимок; перед изменением очереди выбранные записи
@@ -114,6 +127,7 @@ YouTube может измениться между сетевыми запрос
 и веб-панели.
 
 [doc-1]: ../decisions/records/ADR-0026-bounded-playlist-pagination.md
+[errors]: https://developers.google.com/youtube/data/reference/rest/v3/errors
 [doc-2]: playlist-batch-api.md
 [doc-3]: playlist-start-api.md
 [doc-4]: ../decisions/records/ADR-0029-youtube-web-source-and-frozen-previews.md

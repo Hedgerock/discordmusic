@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
+import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
+import { playlistDataError } from "@discordmusic/adapters/catalog/youtube-data-errors.js";
 import { YoutubeProbeFailure } from "@discordmusic/adapters/youtube/probe-input.js";
 import { runPlaylistImport } from "@discordmusic/adapters/session/playlist-import-runner.js";
 import {
@@ -190,7 +192,9 @@ export class PlaylistImports {
                     failure instanceof YoutubeProbeFailure ||
                     failure instanceof AuthFailure
                         ? failure.code
-                        : "IMPORT_FAILED";
+                        : failure instanceof PlaylistProbeFailure
+                          ? playlistDataError(failure.code)
+                          : "IMPORT_FAILED";
                 const cancelled = [
                     "IMPORT_CANCELLED",
                     "IMPORT_CONTEXT_CHANGED",

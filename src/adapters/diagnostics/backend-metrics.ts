@@ -1,4 +1,5 @@
 import type { BackendEvent } from "@discordmusic/adapters/diagnostics/backend-log.js";
+import { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 
 type BackendState =
     | "starting"
@@ -37,6 +38,7 @@ class FailureWindow {
 }
 
 export class BackendMetrics {
+    private dataUsage?: YoutubeDataUsage;
     private backend: BackendState = "starting";
     private gateway: GatewayState = "connected";
     private disconnects = 0;
@@ -52,6 +54,12 @@ export class BackendMetrics {
     private maxMs: number | null = null;
 
     constructor(private readonly now: () => number = () => performance.now()) {}
+
+    enableYoutubeUsage(limit?: number) {
+        this.dataUsage ??= new YoutubeDataUsage(limit);
+
+        return this.dataUsage;
+    }
 
     sessionStarted() {
         this.activeSessions++;
@@ -127,6 +135,9 @@ export class BackendMetrics {
         return {
             schema: 1,
             timestamp: new Date().toISOString(),
+            ...(this.dataUsage
+                ? { youtubeDataApi: this.dataUsage.snapshot() }
+                : {}),
             backend: this.backend,
             discord: this.backend === "running" ? this.gateway : null,
             disconnects: this.disconnects,

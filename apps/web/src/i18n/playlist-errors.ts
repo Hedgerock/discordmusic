@@ -1,4 +1,5 @@
 import type { Locale } from "@discordmusic/web/i18n/locale";
+import { playlistDataErrors } from "@discordmusic/web/i18n/playlist-data-errors";
 
 const ageRu =
     "YouTube требует подтверждения возраста. Бот не может добавить эту запись.";
@@ -19,6 +20,7 @@ const ru = {
             "Длительность записи отличается. Требуется проверка",
     },
     preview: {
+        ...playlistDataErrors.ru,
         YOUTUBE_AGE_RESTRICTED: ageRu,
         SOURCE_PREVIEW_EXPIRED: "Предпросмотр устарел. Покажите записи заново.",
         SOURCE_PREVIEW_MISMATCH: "Источник изменился. Покажите записи заново.",
@@ -52,6 +54,7 @@ const ru = {
         FORBIDDEN: "Доступ к серверу не подтверждён. Обновите доступ.",
     },
     background: {
+        ...playlistDataErrors.ru,
         YOUTUBE_AGE_RESTRICTED: ageRu,
         IMPORT_BUSY:
             "Предыдущее добавление ещё выполняется. Дождитесь завершения или остановите его.",
@@ -89,6 +92,7 @@ const en: typeof ru = {
             "The track duration differs and needs to be checked again",
     },
     preview: {
+        ...playlistDataErrors.en,
         YOUTUBE_AGE_RESTRICTED: ageEn,
         SOURCE_PREVIEW_EXPIRED: "The preview expired. Load the tracks again.",
         SOURCE_PREVIEW_MISMATCH: "The source changed. Load the tracks again.",
@@ -118,6 +122,7 @@ const en: typeof ru = {
         FORBIDDEN: "Server access could not be confirmed. Refresh access.",
     },
     background: {
+        ...playlistDataErrors.en,
         YOUTUBE_AGE_RESTRICTED: ageEn,
         IMPORT_BUSY:
             "An import is already running. Wait for it to finish or stop it.",

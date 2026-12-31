@@ -9,6 +9,35 @@ const environment = {
 };
 
 describe("persistent backend configuration", () => {
+    it("should_only_use_an_explicit_daily_limit_for_youtube_metrics", () => {
+        //when
+        const configured = readBackendConfig({
+            ...environment,
+            YOUTUBE_DATA_DAILY_LIMIT: " 12345 ",
+        });
+
+        //then
+        expect(configured.youtubeDataDailyLimit).toBe(12345);
+        expect(
+            readBackendConfig(environment).youtubeDataDailyLimit,
+        ).toBeUndefined();
+    });
+    it.each(["0", "-1", "0.5", "9007199254740992", "sensitive-value"])(
+        "should_reject_invalid_daily_limit_without_echoing_it_%#",
+        (value) => {
+            //when
+            const read = () =>
+                readBackendConfig({
+                    ...environment,
+                    YOUTUBE_DATA_DAILY_LIMIT: value,
+                });
+
+            //then
+            expect(read).toThrow(
+                /YOUTUBE_DATA_DAILY_LIMIT must be a positive integer\.$/,
+            );
+        },
+    );
     it.each([undefined, "", "0", "1"])(
         "should_enable_youtube_playback_only_when_flag_is_one: %s",
         (YOUTUBE_PLAYBACK_ENABLED) => {

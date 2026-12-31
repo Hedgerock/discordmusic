@@ -82,6 +82,9 @@ export async function startMusicBackend(
     dependencies: BackendDependencies = {},
 ) {
     const { log } = dependencies;
+    const youtubeUsage = config.youtubeApiKey
+        ? log?.metrics.enableYoutubeUsage(config.youtubeDataDailyLimit)
+        : undefined;
     const diagnostics =
         dependencies.diagnostics ??
         (config.diagnostics
@@ -136,6 +139,7 @@ export async function startMusicBackend(
                         signal,
                         limit,
                         config.youtubeApiKey,
+                        youtubeUsage,
                     ),
                 Date.now,
                 checkYoutubePreviewTrack(extractor),
@@ -404,6 +408,7 @@ export async function startMusicBackend(
                                         signal,
                                         fetch,
                                         limit,
+                                        youtubeUsage,
                                     ),
                             }
                           : {}),

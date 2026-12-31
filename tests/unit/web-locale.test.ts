@@ -38,6 +38,24 @@ describe("browser locale", () => {
 });
 
 describe("localized room and playback feedback", () => {
+    it.each([
+        "PLAYLIST_LIMIT_REACHED",
+        "PLAYLIST_RATE_LIMITED",
+        "PLAYLIST_ACCESS_DENIED",
+        "PLAYLIST_CONNECTION_FAILED",
+    ])("should_show_consistent_public_feedback_for_%s", (code) => {
+        //when
+        const ru = playlistPreviewError(code, "ru");
+        const en = playlistPreviewError(code, "en");
+
+        //then
+        expect(ru).not.toBe(en);
+        expect(playlistImportError(code, "ru")).toBe(ru);
+        expect(playlistImportError(code, "en")).toBe(en);
+        expect(playbackError(code, "ru")).toBe(ru);
+        expect(playbackError(code, "en")).toBe(en);
+        expect(ru + en).not.toMatch(/\d|%|квот|quota|google cloud/i);
+    });
     it.each(["PRIVATE_UNKNOWN", "constructor", "__proto__"])(
         "should_fall_back_to_safe_text_for_unknown_error_%s",
         (code) => {

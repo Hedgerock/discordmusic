@@ -128,8 +128,8 @@ notifications and run the monitor independently of the backend.
    languages should preserve playback, the queue, and imports in progress.
 2. Check readability in both languages and refine the existing layout with
    details inspired by the mascot.
-3. Show connected platforms and YouTube Data API quota usage. Check whether
-   YouTube supports importing a personal Mix into a shared room.
+3. Compare the backend's YouTube Data API estimate with Google Cloud. Keep
+   project usage in private monitoring and show import availability in the room.
 4. Review data handling and publish a Privacy Policy and Terms of Service in
    both languages.
 5. Verify access controls and recovery under load, repeat the Chrome and Edge

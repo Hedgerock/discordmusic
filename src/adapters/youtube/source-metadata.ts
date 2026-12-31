@@ -8,6 +8,7 @@ import {
     readYoutubeWindow,
     youtubePlaylistId,
 } from "@discordmusic/adapters/catalog/youtube-playlist.js";
+import type { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 import {
     normalizeYoutubeProbe,
     parseYoutubeProbeLink,
@@ -184,6 +185,7 @@ export class YoutubeExtractor {
         signal: AbortSignal,
         limit: number,
         apiKey?: string,
+        usage?: YoutubeDataUsage,
     ): Promise<YoutubePlan> {
         const tracks = new Map<string, SessionTrack>();
         let playlistId: string;
@@ -211,6 +213,7 @@ export class YoutubeExtractor {
                 signal,
                 fetch,
                 limit,
+                usage,
             );
 
             entries = result.items.map((item) => ({

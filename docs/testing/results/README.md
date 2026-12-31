@@ -38,9 +38,11 @@
 - [Потеря связи и повторная отрисовка очереди][reconnect]
 - [Приёмка восстановления связи с плеером][playback-recheck]
 - [Расход квоты YouTube Data API при импорте][quota]
+- [Приёмка серверного учёта запросов к YouTube][usage-check]
 
 [audit]: 2026-12-28-web-readability-audit.md
 [recheck]: 2026-12-29-web-readability-recheck.md
 [reconnect]: 2026-12-31-playback-reconnect.md
 [playback-recheck]: 2026-12-31-playback-recheck.md
 [quota]: 2026-12-31-youtube-quota.md
+[usage-check]: 2026-12-31-youtube-usage-acceptance.md

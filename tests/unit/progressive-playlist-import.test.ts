@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { PlaylistImports } from "@discordmusic/adapters/session/playlist-imports.js";
+import { PlaylistProbeFailure } from "@discordmusic/adapters/catalog/probe-http.js";
 import { YoutubeLibrary } from "@discordmusic/adapters/youtube/preview-library.js";
 import { bounded } from "@discordmusic/adapters/music/pilot-control.js";
 import { createWebPlayback } from "../support/web-playback.js";
@@ -96,6 +97,45 @@ function setup(repeatFirst = false, mode: "playlist" | "radio" = "playlist") {
 }
 
 describe("server-owned progressive playlist import", () => {
+    it.each([
+        ["YOUTUBE_QUOTA_EXCEEDED", "PLAYLIST_LIMIT_REACHED"],
+        ["YOUTUBE_RATE_LIMITED", "PLAYLIST_RATE_LIMITED"],
+        ["YOUTUBE_ACCESS_DENIED", "PLAYLIST_ACCESS_DENIED"],
+        ["YOUTUBE_REQUEST_FAILED", "PLAYLIST_CONNECTION_FAILED"],
+        ["YOUTUBE_TIMEOUT", "PLAYLIST_CONNECTION_FAILED"],
+        ["sensitive-provider-text", "PLAYLIST_SOURCE_UNAVAILABLE"],
+    ] as const)(
+        "should_keep_playback_intact_when_playlist_read_fails_%#",
+        async (code, expected) => {
+            //given
+            const { app, input, jobs, library, report } = setup();
+
+            app.sessions.start(sessionRequest);
+            await vi.waitFor(() =>
+                expect(app.sessions.read(input.guildId)?.state).toBe("playing"),
+            );
+            const origin = app.sessions.read(input.guildId)!;
+            const preview = vi
+                .spyOn(library, "preview")
+                .mockRejectedValueOnce(new PlaylistProbeFailure(code));
+            const request = {
+                ...input,
+                origin,
+                expectedSessionId: origin.sessionId,
+                expectedRevision: origin.revision,
+            };
+
+            //when
+            jobs.start(request, () => {});
+            await vi.waitFor(() => expect(report().state).toBe("failed"));
+            jobs.start(request, () => {});
+
+            //then
+            expect(report().errorCode).toBe(expected);
+            expect(preview).toHaveBeenCalledTimes(1);
+            expect(app.sessions.read(input.guildId)).toBe(origin);
+        },
+    );
     it("should_hold_a_waiting_session_during_the_first_access_check_of_an_accepted_import", async () => {
         //given
         vi.useFakeTimers();

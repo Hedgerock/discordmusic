@@ -4,6 +4,7 @@ import {
     record,
     text,
 } from "@discordmusic/adapters/catalog/probe-http.js";
+import type { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 
 export const playlistProbeLimit = 5;
 export const playlistPageSize = 50;
@@ -100,6 +101,7 @@ async function readYoutubePage(
     fetcher: typeof fetch,
     maximum: number,
     pageToken?: string,
+    usage?: YoutubeDataUsage,
 ): Promise<{
     items: readonly YoutubeProbeItem[];
     nextPageToken: string | null;
@@ -114,7 +116,16 @@ async function readYoutubePage(
         key: apiKey,
         fields: "nextPageToken,items(snippet(position,title),contentDetails(videoId))",
     }).toString();
-    const data = record(await probeJson(url, "YOUTUBE", signal, fetcher));
+    const data = record(
+        await probeJson(
+            url,
+            "YOUTUBE",
+            signal,
+            fetcher,
+            {},
+            usage?.observe("playlistItems.list"),
+        ),
+    );
 
     if (!Array.isArray(data.items) || data.items.length > maximum) {
         throw new PlaylistProbeFailure("INVALID_RESPONSE");
@@ -179,7 +190,14 @@ async function readYoutubePage(
             fields: "items(id,snippet(title,channelTitle),status(privacyStatus,uploadStatus),contentDetails(duration))",
         }).toString();
         const response = record(
-            await probeJson(videoUrl, "YOUTUBE", signal, fetcher),
+            await probeJson(
+                videoUrl,
+                "YOUTUBE",
+                signal,
+                fetcher,
+                {},
+                usage?.observe("videos.list"),
+            ),
         );
 
         if (
@@ -254,6 +272,7 @@ export async function readYoutubeWindow(
     signal: AbortSignal,
     fetcher: typeof fetch,
     limit = playlistPageSize,
+    usage?: YoutubeDataUsage,
 ): Promise<{ items: readonly YoutubeProbeItem[]; hasMore: boolean }> {
     if (!isPlaylistWindowLimit(limit)) {
         throw new PlaylistProbeFailure("INVALID_REQUEST");
@@ -279,6 +298,7 @@ export async function readYoutubeWindow(
             fetcher,
             playlistPageSize,
             token,
+            usage,
         );
 
         if (signal.aborted) {

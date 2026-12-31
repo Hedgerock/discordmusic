@@ -5,6 +5,7 @@ import {
     readYoutubeWindow,
     youtubePlaylistId,
 } from "@discordmusic/adapters/catalog/youtube-playlist.js";
+import type { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 
 export const playlistPreviewLimitBytes = 512 * 1024;
 export const playlistRequestLimitBytes = 16 * 1024;
@@ -31,6 +32,7 @@ export async function readPlaylistPreview(
     signal: AbortSignal,
     fetcher: typeof fetch = fetch,
     limit = playlistPageSize,
+    usage?: YoutubeDataUsage,
 ): Promise<PlaylistPreview> {
     const playlistId = youtubePlaylistId(url);
     const result = await readYoutubeWindow(
@@ -39,6 +41,7 @@ export async function readPlaylistPreview(
         signal,
         fetcher,
         limit,
+        usage,
     );
 
     signal.throwIfAborted();

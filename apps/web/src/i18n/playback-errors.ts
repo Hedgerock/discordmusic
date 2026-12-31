@@ -1,6 +1,8 @@
 import type { Locale } from "@discordmusic/web/i18n/locale";
+import { playlistDataErrors } from "@discordmusic/web/i18n/playlist-data-errors";
 
 const ru = {
+    ...playlistDataErrors.ru,
     NOT_IN_VOICE_CHANNEL:
         "Для управления войдите в голосовой канал воспроизведения.",
     FORBIDDEN: "Доступ к этому каналу больше не подтверждён. Обновите доступ.",
@@ -50,6 +52,7 @@ const ru = {
         "Не удалось выполнить запрос. Обновите состояние и попробуйте снова.",
 };
 const en: typeof ru = {
+    ...playlistDataErrors.en,
     NOT_IN_VOICE_CHANNEL:
         "Join the voice channel where music is playing to control playback.",
     FORBIDDEN: "Channel access is no longer confirmed. Refresh access.",

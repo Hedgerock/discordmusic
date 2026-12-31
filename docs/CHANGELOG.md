@@ -35,9 +35,9 @@ revisions are tracked through checksum history.
   consecutive failures. It groups backend and web outages and sends a recovery
   message once all monitored targets are ready again. Delivery is opt-in.
 
-- The backend saves local playback metrics in `logs/backend/metrics.json`. The
-  snapshot tracks active sessions, Discord connectivity, recent failures and
-  time to the first playing state without recording user or server IDs.
+- Local metrics in `logs/backend/metrics.json` track sessions, Discord status,
+  failures, startup times and estimated YouTube Data API usage. The player
+  explains playlist import failures without exposing project usage or limits.
 
 - The backend writes local JSON Lines events for startup, shutdown, Discord
   connectivity, source failures and cleanup. The log keeps seven UTC dates with

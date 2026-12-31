@@ -87,10 +87,9 @@ FFmpeg, подключения к Discord и HTTP предусмотрены о�
 
 ## Метрики воспроизведения
 
-`npm.cmd run server:start` сохраняет последний снимок в
-`logs/backend/metrics.json` при запуске, затем раз в пять секунд и при
-завершении. Метрики работают при `MUSIC_DIAGNOSTICS=0`. Они доступны только
-через локальный файл. Ответ `/api/health` остаётся прежним.
+`server:start` обновляет `logs/backend/metrics.json` при запуске, каждые пять
+секунд и при завершении. Метрики и [оценка расхода YouTube][usage] доступны
+локально и при `MUSIC_DIAGNOSTICS=0`. Ответ `/api/health` остаётся прежним.
 
 ```powershell
 Get-Content -LiteralPath .\logs\backend\metrics.json -Raw |
@@ -295,6 +294,7 @@ backend. В журнале появились `alert` при сбое и `recove
 [updates]: https://core.telegram.org/bots/api#getupdates
 [send]: https://core.telegram.org/bots/api#sendmessage
 [navigation]: README.md
+[usage]: roadmap/youtube-accounts-and-quota.md#локальный-счётчик
 [diagnostics]: architecture/playback-diagnostics.md
 [plan]: roadmap/first-release.md#до-запуска-беты
 [dashboard]: roadmap/first-release/launch-and-follow-up.md#после-первой-беты

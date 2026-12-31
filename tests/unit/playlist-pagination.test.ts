@@ -21,6 +21,8 @@ import {
     samePlaylistPrefix,
 } from "@discordmusic/web/api/playlist-preview.js";
 import { playlistPlan, playlistUrl } from "../support/playlist-plan.js";
+import { BackendMetrics } from "@discordmusic/adapters/diagnostics/backend-metrics.js";
+import { YoutubeExtractor } from "@discordmusic/adapters/youtube/source-metadata.js";
 
 const json = (value: unknown) =>
     new Response(JSON.stringify(value), {
@@ -104,6 +106,104 @@ const window = (count: number, limit = 50, hasMore = false) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe("bounded YouTube prefix pagination", () => {
+    it.each([50, 100, 150])(
+        "should_count_both_list_methods_for_%i_items",
+        async (limit) => {
+            //given
+            const metrics = new BackendMetrics();
+            const usage = metrics.enableYoutubeUsage();
+            const fetcher = source(150);
+
+            //when
+            await readPlaylistPreview(
+                playlistUrl,
+                "secret",
+                new AbortController().signal,
+                fetcher,
+                limit,
+                usage,
+            );
+
+            //then
+            expect(metrics.snapshot().youtubeDataApi).toMatchObject({
+                configuredDailyLimit: null,
+                estimatedUnits: (2 * limit) / 50,
+                requests: {
+                    "playlistItems.list": limit / 50,
+                    "videos.list": limit / 50,
+                },
+                outcomes: { received: (2 * limit) / 50 },
+                pending: 0,
+            });
+        },
+    );
+
+    it("should_aggregate_concurrent_imports_without_enforcing_the_estimated_limit", async () => {
+        //given
+        const metrics = new BackendMetrics();
+        const usage = metrics.enableYoutubeUsage(1);
+        const fetcher = source(150);
+        const signal = new AbortController().signal;
+        const extractor = new YoutubeExtractor({ executable: "unused" });
+
+        vi.stubGlobal("fetch", fetcher);
+
+        //when
+        await Promise.all([
+            extractor.preview(
+                playlistUrl,
+                "playlist",
+                signal,
+                150,
+                "secret",
+                usage,
+            ),
+            readPlaylistPreview(
+                playlistUrl,
+                "secret",
+                signal,
+                fetcher,
+                50,
+                usage,
+            ),
+        ]);
+
+        //then
+        const snapshot = metrics.snapshot().youtubeDataApi;
+
+        expect(snapshot).toMatchObject({
+            configuredDailyLimit: 1,
+            estimatedUnits: 8,
+            pending: 0,
+        });
+        expect(JSON.stringify(snapshot)).not.toMatch(
+            /secret|private-page|googleapis|playlistId|videoId/i,
+        );
+    });
+
+    it("should_skip_video_lookup_and_charge_only_a_page_without_ids", async () => {
+        //given
+        const usage = new BackendMetrics().enableYoutubeUsage();
+        const fetcher = source(1, (data) => {
+            delete data.items[0]!.contentDetails;
+        });
+
+        //when
+        await readPlaylistPreview(
+            playlistUrl,
+            "secret",
+            new AbortController().signal,
+            fetcher,
+            50,
+            usage,
+        );
+
+        //then
+        expect(usage.snapshot().requests).toEqual({
+            "playlistItems.list": 1,
+            "videos.list": 0,
+        });
+    });
     it("should_preserve_unavailable_position_when_next_page_item_has_no_content_details", async () => {
         //given
         const fetcher = source(51, (data, offset) => {

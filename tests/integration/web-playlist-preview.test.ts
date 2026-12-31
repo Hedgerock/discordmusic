@@ -649,6 +649,11 @@ describe("playlist preview through authenticated HTTP", () => {
         ["INVALID_PLAYLIST_URL", 400, "INVALID_PLAYLIST_URL"],
         ["YOUTUBE_RADIO_NOT_SUPPORTED", 400, "YOUTUBE_RADIO_NOT_SUPPORTED"],
         ["YOUTUBE_HTTP_403", 503, "PLAYLIST_SOURCE_UNAVAILABLE"],
+        ["YOUTUBE_QUOTA_EXCEEDED", 503, "PLAYLIST_LIMIT_REACHED"],
+        ["YOUTUBE_RATE_LIMITED", 503, "PLAYLIST_RATE_LIMITED"],
+        ["YOUTUBE_ACCESS_DENIED", 503, "PLAYLIST_ACCESS_DENIED"],
+        ["YOUTUBE_REQUEST_FAILED", 503, "PLAYLIST_CONNECTION_FAILED"],
+        ["YOUTUBE_TIMEOUT", 503, "PLAYLIST_CONNECTION_FAILED"],
     ])(
         "should_return_safe_code_when_source_fails_with_%s",
         async (code, status, expected) => {

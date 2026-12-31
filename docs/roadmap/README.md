@@ -4,9 +4,10 @@
 
 В [плане ограниченной беты][beta] закрыты первые шесть этапов. Вход через Google
 для личного радио отложен. В итерации 7.2 [восстановление связи с
-плеером][reconnect] прошло приёмку. Далее нужно сверить лимит и [расход квоты
-YouTube][quota] с данными Google Cloud, добавить серверный учёт и показать
-расход в панели и мониторинге.
+плеером][reconnect] прошло приёмку. В итерации 7.3 [оценка расхода][usage]
+совпала с приростом в Google Cloud при контрольном импорте. В 7.4 проверяем
+закрытый мониторинг и восстановление импорта после сброса квоты. [Аудит
+запросов][quota] описывает контрольные сценарии.
 
 ## Документы
 
@@ -21,6 +22,7 @@ YouTube][quota] с данными Google Cloud, добавить серверн�
 [beta]: first-release.md#до-запуска-беты
 [reconnect]: ../testing/results/2026-12-31-playback-recheck.md
 [quota]: ../testing/results/2026-12-31-youtube-quota.md
+[usage]: ../testing/results/2026-12-31-youtube-usage-acceptance.md
 [entry-1]: first-release.md
 [beta-room]: beta-room.md
 [entry-2]: general-roadmap.md
