@@ -4,6 +4,8 @@
 
 ## Документы
 
+- [Учёт данных Discord Music][data]
+- [Данные при эксплуатации Discord Music][operations]
 - [Архитектурный прогон аудиоанализа][entry-1]
 - [Модульные границы][entry-2]
 - [Постоянный backend и музыкальные сеансы][entry-3]
@@ -16,6 +18,8 @@
 - [YouTube в существующей музыкальной очереди][entry-10]
 - [Структура веб-клиента][entry-11]
 
+[data]: data-inventory.md
+[operations]: data-operations.md
 [entry-1]: audio-analysis.md
 [entry-2]: module-boundaries.md
 [entry-3]: persistent-runtime.md
