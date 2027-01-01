@@ -43,6 +43,7 @@
 - [Приёмка сводки квоты YouTube в личном профиле][quota-profile]
 - [Приёмка ограничений окружения при воспроизведении][media]
 - [Хранение истории, отчётов импорта и привязок каналов][retention]
+- [Проверка доступа, журналов и копий на Windows][deployment]
 
 [audit]: 2026-12-28-web-readability-audit.md
 [recheck]: 2026-12-29-web-readability-recheck.md
@@ -54,3 +55,4 @@
 [quota-profile]: 2027-01-01-youtube-quota-profile.md
 [media]: 2027-01-01-media-environment.md
 [retention]: 2027-01-01-data-retention.md
+[deployment]: 2027-01-01-deployment-data.md
