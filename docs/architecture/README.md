@@ -7,6 +7,7 @@
 - [Учёт данных Discord Music][data]
 - [Данные при эксплуатации Discord Music][operations]
 - [Доступ к данным при развёртывании][deployment]
+- [Локальные права доступа в Windows][local-access]
 - [Архитектурный прогон аудиоанализа][entry-1]
 - [Модульные границы][entry-2]
 - [Постоянный backend и музыкальные сеансы][entry-3]
@@ -22,6 +23,7 @@
 [data]: data-inventory.md
 [operations]: data-operations.md
 [deployment]: data-deployment.md
+[local-access]: local-data-access.md
 [entry-1]: audio-analysis.md
 [entry-2]: module-boundaries.md
 [entry-3]: persistent-runtime.md

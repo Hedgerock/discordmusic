@@ -154,3 +154,7 @@
 - [ADR-0038. Границы компонентов и обновлений плеера][player-boundaries]
 
 [player-boundaries]: records/ADR-0038-player-component-boundaries.md
+
+- [ADR-0039. Права локальной установки Windows][local-access]
+
+[local-access]: records/ADR-0039-local-data-access.md

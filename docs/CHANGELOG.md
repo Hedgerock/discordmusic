@@ -4,12 +4,12 @@
 
 ## Unreleased
 
-Documentation now uses wrapped prose, bounded files and paragraphs,
-bidirectional navigation, and one Markdown linter in the main check. Existing
-accepted decisions and recorded results retain their factual content; editorial
-revisions are tracked through checksum history.
+Documentation uses wrapped prose, size limits, two-way navigation and a shared
+Markdown linter. Checksums track edits to archived decisions and results.
 
 ### Added
+
+- A Windows tool previews, restricts, verifies and restores project permissions.
 
 - The room panel shows Discord sign-in status and YouTube availability. Before
   import, the player explains how public radio can differ from a personal mix.
