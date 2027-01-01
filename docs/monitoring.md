@@ -88,8 +88,8 @@ FFmpeg, подключения к Discord и HTTP предусмотрены о�
 ## Метрики воспроизведения
 
 `server:start` обновляет `logs/backend/metrics.json` при запуске, каждые пять
-секунд и при завершении. Метрики и [оценка расхода YouTube][usage] доступны
-локально и при `MUSIC_DIAGNOSTICS=0`. Ответ `/api/health` остаётся прежним.
+секунд и при завершении. [Оценка расхода YouTube][usage] доступна локально через
+`npm.cmd run monitor:youtube` даже при `MUSIC_DIAGNOSTICS=0`.
 
 ```powershell
 Get-Content -LiteralPath .\logs\backend\metrics.json -Raw |

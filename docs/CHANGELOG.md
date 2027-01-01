@@ -35,9 +35,9 @@ revisions are tracked through checksum history.
   consecutive failures. It groups backend and web outages and sends a recovery
   message once all monitored targets are ready again. Delivery is opt-in.
 
-- Local metrics in `logs/backend/metrics.json` track sessions, Discord status,
-  failures, startup times and estimated YouTube Data API usage. The player
-  explains playlist import failures without exposing project usage or limits.
+- Local metrics track sessions, Discord status, failures and startup times.
+  `npm run monitor:youtube` reads the backend's YouTube Data API estimate from
+  disk. The player explains import failures without exposing usage or limits.
 
 - The backend writes local JSON Lines events for startup, shutdown, Discord
   connectivity, source failures and cleanup. The log keeps seven UTC dates with
