@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { mediaProcessEnvironment } from "@discordmusic/adapters/music/process-environment.js";
 import {
     normalizeYoutubeProbe,
     parseYoutubeProbeLink,
@@ -9,7 +10,6 @@ import {
     youtubeProbeSha256,
     youtubeProbeVersion,
 } from "@discordmusic/adapters/youtube/probe-input.js";
-import { youtubeProbeEnvironment } from "@discordmusic/adapters/youtube/probe-process.js";
 import {
     runYoutubeSourceProbe,
     verifyYoutubeProbe,
@@ -230,7 +230,7 @@ describe("bounded YouTube source probe contract", () => {
 
     it("should_exclude_credentials_and_runtime_injection_when_child_environment_is_built", () => {
         //given & when
-        const environment = youtubeProbeEnvironment({
+        const environment = mediaProcessEnvironment("yt-dlp", {
             PATH: "tool",
             SystemRoot: "windows",
             TEMP: "tmp",

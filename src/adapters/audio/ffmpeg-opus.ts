@@ -11,6 +11,7 @@ import {
 } from "@discordmusic/adapters/music/pilot-control.js";
 import type { PcmObserver } from "@discordmusic/adapters/audio/audio-analysis.js";
 import { PendingCleanup } from "@discordmusic/adapters/music/cleanup-confirmation.js";
+import { mediaProcessEnvironment } from "@discordmusic/adapters/music/process-environment.js";
 
 export const ffmpegSha256 =
     "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
@@ -120,6 +121,7 @@ export function transcodeAudio(
                 : []),
         ],
         {
+            env: mediaProcessEnvironment("ffmpeg"),
             stdio: [
                 "pipe",
                 "pipe",

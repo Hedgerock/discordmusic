@@ -3,6 +3,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import { mediaProcessEnvironment } from "@discordmusic/adapters/music/process-environment.js";
 import { youtubeMetadataFailure } from "@discordmusic/adapters/youtube/metadata-failure.js";
 
 import {
@@ -12,28 +13,10 @@ import {
 
 export type ProbeCommand = { executable: string; prefix?: readonly string[] };
 
-export function youtubeProbeEnvironment(
-    environment: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-    const allowed = new Set([
-        "systemroot",
-        "windir",
-        "temp",
-        "tmp",
-        "path",
-        "os",
-    ]);
-
-    return Object.fromEntries(
-        Object.entries(environment).filter(([key]) =>
-            allowed.has(key.toLowerCase()),
-        ),
-    );
-}
-
 export function startYoutubeProcess(
     command: ProbeCommand,
     args: readonly string[],
+    tool: "yt-dlp" | "ffmpeg" = "yt-dlp",
 ) {
     const child = spawn(
         command.executable,
@@ -41,7 +24,7 @@ export function startYoutubeProcess(
         {
             shell: false,
             windowsHide: true,
-            env: youtubeProbeEnvironment(process.env),
+            env: mediaProcessEnvironment(tool),
             stdio: "pipe",
         },
     );
@@ -74,7 +57,12 @@ export async function stopYoutubeProcess(
                     "System32/taskkill.exe",
                 ),
                 ["/PID", String(child.pid), "/T", "/F"],
-                { shell: false, windowsHide: true, stdio: "ignore" },
+                {
+                    shell: false,
+                    windowsHide: true,
+                    stdio: "ignore",
+                    env: mediaProcessEnvironment("taskkill"),
+                },
             );
 
             killer.once("error", () => child.kill("SIGKILL"));
@@ -243,28 +231,32 @@ export async function decodeYoutubeProbeSample(
     }
 
     const source = startYoutubeProcess(command, args);
-    const decoder = startYoutubeProcess({ executable: ffmpegPath }, [
-        "-nostdin",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-protocol_whitelist",
-        "pipe",
-        "-i",
-        "pipe:0",
-        "-t",
-        "5",
-        "-vn",
-        "-sn",
-        "-dn",
-        "-ac",
-        "1",
-        "-ar",
-        "48000",
-        "-f",
-        "s16le",
-        "pipe:1",
-    ]);
+    const decoder = startYoutubeProcess(
+        { executable: ffmpegPath },
+        [
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-protocol_whitelist",
+            "pipe",
+            "-i",
+            "pipe:0",
+            "-t",
+            "5",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ],
+        "ffmpeg",
+    );
     let bytes = 0;
     let inputBytes = 0;
     let failure: YoutubeProbeFailure | undefined;

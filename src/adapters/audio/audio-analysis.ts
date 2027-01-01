@@ -67,6 +67,8 @@ export class AudioAnalysis implements AnalysisPool {
                             this.options.workerUrl ??
                                 new URL("./feature-worker.js", import.meta.url),
                             {
+                                env: {},
+                                execArgv: [],
                                 resourceLimits: {
                                     maxOldGenerationSizeMb: 32,
                                     maxYoungGenerationSizeMb: 8,

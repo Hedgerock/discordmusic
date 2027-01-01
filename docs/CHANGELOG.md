@@ -215,10 +215,10 @@ revisions are tracked through checksum history.
 
 - The queue stays in place while the header shows that playback is reconnecting.
 
-- A delayed cleanup can now release the affected server for a new playback
-  request without a backend restart. The player updates as soon as all resources
-  confirm closure. Playback still requires an explicit command. If a resource
-  fails to close, the server stays blocked.
+- Media tools and audio analysis no longer inherit backend credentials.
+
+- After delayed cleanup, the player accepts a new command without a restart once
+  all resources close. A failed cleanup still blocks the server.
 
 - The queue retries a transient Discord message deletion once. Playback
   diagnostics identify the cleanup step that failed. Long error messages wrap in
