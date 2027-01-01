@@ -118,8 +118,9 @@ API. При `hasMore: true` остаются непрочитанные пози
 - `PLAYLIST_ACCESS_DENIED` — отказ YouTube в доступе.
 - `PLAYLIST_CONNECTION_FAILED` — ошибка сети или тайм-аут запроса к YouTube.
 
-Веб-клиент не получает лимит, расход, ключ или содержимое ответа об ошибке. Сбой
-чтения нового плейлиста не останавливает текущий трек.
+Ответ импорта не содержит лимит, расход, ключ или исходную ошибку. Просмотр
+оценки доступен отдельно через [личный профиль][quota]. Сбой чтения нового
+плейлиста не останавливает текущий трек.
 
 YouTube может измениться между сетевыми запросами. Полнота чтения API не
 означает транзакционный снимок; перед изменением очереди выбранные записи
@@ -127,6 +128,7 @@ YouTube может измениться между сетевыми запрос
 и веб-панели.
 
 [doc-1]: ../decisions/records/ADR-0026-bounded-playlist-pagination.md
+[quota]: ../roadmap/youtube-accounts-and-quota.md#доступ-из-личного-профиля
 [errors]: https://developers.google.com/youtube/data/reference/rest/v3/errors
 [doc-2]: playlist-batch-api.md
 [doc-3]: playlist-start-api.md

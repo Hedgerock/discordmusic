@@ -40,6 +40,7 @@
 - [Расход квоты YouTube Data API при импорте][quota]
 - [Приёмка серверного учёта запросов к YouTube][usage-check]
 - [Локальный монитор YouTube и восстановление импорта][quota-monitor]
+- [Приёмка сводки квоты YouTube в личном профиле][quota-profile]
 
 [audit]: 2026-12-28-web-readability-audit.md
 [recheck]: 2026-12-29-web-readability-recheck.md
@@ -48,3 +49,4 @@
 [quota]: 2026-12-31-youtube-quota.md
 [usage-check]: 2026-12-31-youtube-usage-acceptance.md
 [quota-monitor]: 2026-12-31-youtube-monitor.md
+[quota-profile]: 2027-01-01-youtube-quota-profile.md

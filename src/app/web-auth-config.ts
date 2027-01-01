@@ -6,7 +6,25 @@ export interface WebAuthConfig {
     readonly clientId: string;
     readonly clientSecret: string;
     readonly secureCookies: boolean;
+    readonly quotaAdminIds?: ReadonlySet<string>;
 }
+
+function quotaAdmins(value: string | undefined) {
+    const list = value?.trim();
+
+    if (!list) {
+        return undefined;
+    }
+
+    const ids = list.split(",").map((id) => id.trim());
+
+    if (!ids.every(isDiscordId)) {
+        throw new BackendFailure("configuration: YOUTUBE_QUOTA_ADMIN_IDS");
+    }
+
+    return new Set(ids);
+}
+
 export function readWebAuthConfig(
     environment: NodeJS.ProcessEnv,
 ): WebAuthConfig | undefined {
@@ -56,10 +74,13 @@ export function readWebAuthConfig(
         );
     }
 
+    const quotaAdminIds = quotaAdmins(environment.YOUTUBE_QUOTA_ADMIN_IDS);
+
     return {
         publicOrigin: url.origin,
         clientId,
         clientSecret,
         secureCookies: !localHttp,
+        ...(quotaAdminIds ? { quotaAdminIds } : {}),
     };
 }

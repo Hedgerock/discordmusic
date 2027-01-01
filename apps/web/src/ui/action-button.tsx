@@ -5,6 +5,7 @@ import type { ButtonHTMLAttributes } from "react";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
 
 const paths = {
+    shield: "M12 2 4 5v6c0 5 3.7 8.8 8 11 4.3-2.2 8-6 8-11V5ZM8.5 11.5 11 14l4.5-5",
     first: "M5 4h14M12 20V8m-6 6 6-6 6 6",
     up: "M12 20V4m-7 7 7-7 7 7",
     down: "M12 4v16m-7-7 7 7 7-7",
@@ -106,6 +107,7 @@ export default function ActionButton({
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
     readonly label: string;
     readonly kind: ActionKind;
+    readonly waitForMouseMove?: boolean;
 }) {
     return (
         <TooltipButton

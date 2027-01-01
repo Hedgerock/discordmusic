@@ -115,6 +115,8 @@ export function useSessionFocus({
                                     session.user.displayName &&
                                 current.session.user.avatarUrl ===
                                     session.user.avatarUrl &&
+                                current.session.canViewYoutubeQuota ===
+                                    session.canViewYoutubeQuota &&
                                 current.session.expiresAt === session.expiresAt
                               ? current
                               : { kind: "authenticated", session },

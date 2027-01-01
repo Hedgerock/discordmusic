@@ -133,6 +133,20 @@ cookie-идентификатор и PKCE verifier. Сессия хранитс�
 подтверждает доступность конкретного ролика, наличие квоты или вход через
 Google. В общие события комнаты оно не входит.
 
+Только для аккаунта из [списка доступа][quota] сеанс содержит
+`canViewYoutubeQuota: true`. В сеансе нет самого списка и показаний.
+`GET /api/session/youtube-quota` требует действующую cookie, заголовок
+`X-CSRF-Token` этого сеанса и повторную проверку Discord ID на сервере.
+Параметры запроса запрещены. Без сеанса возвращается `401`, без права чтения или
+при неверном токене — `403`. Действует `Cache-Control: no-store`.
+
+При отсутствии счётчика ответ содержит только `status: unavailable`. При
+`status: ready` возвращаются `source: backend_process_estimate`, оценка
+`estimatedUnits`, лимит `configuredDailyLimit` или `null`, начало наблюдения
+`observedSince`, время измерения `measuredAt` и момент сброса `nextResetAt` в
+UTC. Полный снимок метрик, ключи, идентификаторы и данные комнат не входят в
+ответ.
+
 При включённом наблюдении `GET /api/session` дополнительно возвращает
 `voiceRevision`. Это случайный UUID для конкретной сессии. Вкладка получает его
 до чтения каталога, поэтому переход во время чтения не теряется.
@@ -254,3 +268,4 @@ FFmpeg, голосовое соединение и сеансовое сообщ
 [doc-10]: ../../architecture/web-auth.md
 [doc-11]: ../../testing/discord-oauth-testing.md
 [navigation]: ../web-playback-api.md
+[quota]: ../../roadmap/youtube-accounts-and-quota.md#доступ-из-личного-профиля

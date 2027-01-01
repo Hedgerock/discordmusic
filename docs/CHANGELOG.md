@@ -36,8 +36,8 @@ revisions are tracked through checksum history.
   message once all monitored targets are ready again. Delivery is opt-in.
 
 - Local metrics track sessions, Discord status, failures and startup times.
-  `npm run monitor:youtube` reads the backend's YouTube Data API estimate from
-  disk. The player explains import failures without exposing usage or limits.
+  `npm run monitor:youtube` shows usage estimates. Accounts listed in
+  `YOUTUBE_QUOTA_ADMIN_IDS` can open a live meter from the profile shield.
 
 - The backend writes local JSON Lines events for startup, shutdown, Discord
   connectivity, source failures and cleanup. The log keeps seven UTC dates with

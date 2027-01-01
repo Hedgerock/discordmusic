@@ -1,0 +1,161 @@
+.account-profile .quota-shield {
+    margin-inline-start: auto;
+    color: var(--mint);
+    background: #12362e;
+    border-color: #376353;
+}
+.account-profile
+    .quota-shield:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    background: #205444;
+    border-color: var(--mint);
+}
+.quota-dialog {
+    width: min(424px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: 0;
+    color: #edf8f5;
+    background: var(--dialog);
+    border: 1px solid #3b625f;
+    border-radius: 16px;
+    overflow-wrap: anywhere;
+    text-align: start;
+    font-size: 1rem;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+.quota-content {
+    padding: clamp(14px, 3vw, 20px);
+}
+.quota-heading,
+.quota-update {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+}
+.quota-dialog h2 {
+    margin: 0;
+    font-size: 1.25rem;
+}
+.quota-dialog h2:focus {
+    outline: none;
+}
+.quota-data {
+    display: grid;
+    gap: 16px;
+    align-content: center;
+    min-height: 16rem;
+    padding-block: 16px;
+}
+.quota-estimate {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+.quota-values {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    color: var(--muted);
+}
+.quota-counts {
+    font-size: 0.875rem;
+}
+.quota-counts span:first-child {
+    color: #edf8f5;
+    font-weight: 600;
+}
+.quota-bar {
+    height: 8px;
+    border-radius: 8px;
+    background: #304946;
+    overflow: hidden;
+}
+.quota-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--progress);
+}
+.quota-bar:not([aria-valuenow="0"]) span {
+    min-width: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .quota-bar span {
+        transition: width 240ms ease-out;
+    }
+}
+.quota-estimate strong {
+    color: var(--mint);
+    font-size: 1.5rem;
+    font-weight: 600;
+}
+.quota-dialog dl {
+    display: grid;
+    margin: 0;
+    gap: 10px 12px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+}
+.quota-dialog dt {
+    color: var(--muted);
+}
+.quota-dialog dd {
+    margin: 0;
+    text-align: end;
+}
+.quota-dialog p,
+.quota-update {
+    color: var(--muted);
+    margin: 0;
+    font-size: 0.875rem;
+}
+.quota-update {
+    padding-top: 12px;
+    border-top: 1px solid #34514c;
+    min-height: 54px;
+}
+.quota-update > div {
+    display: grid;
+    gap: 2px;
+}
+.quota-update [role="status"] {
+    color: var(--mint);
+}
+.quota-update [role="status"]::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    margin-inline-end: 7px;
+    vertical-align: 0.1em;
+}
+.quota-update[data-failed] [role="status"] {
+    color: #ffcf89;
+}
+.quota-update .icon-button {
+    margin-inline-start: auto;
+}
+@media (max-width: 410px) {
+    .quota-estimate strong {
+        font-size: 1.25rem;
+    }
+    .quota-estimate .quota-values:first-child {
+        flex-direction: column;
+        align-items: start;
+    }
+    .quota-dialog dl {
+        grid-template-columns: 100%;
+        gap: 2px;
+    }
+    .quota-dialog dd {
+        text-align: start;
+        margin-bottom: 6px;
+    }
+    .quota-data {
+        min-height: 22rem;
+    }
+}

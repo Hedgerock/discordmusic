@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
+import type { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playback-handler.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import type { OAuthProvider } from "@discordmusic/adapters/auth/auth-types.js";
@@ -101,6 +102,7 @@ export async function createBrowserOAuth(publicOrigin: string) {
         track = sessionTrack,
         options: {
             visualization?: boolean;
+            quota?: YoutubeDataUsage;
             playlistPreview?: WebPlaybackOptions["playlistPreview"];
             youtube?: WebPlaybackOptions["youtube"];
             playbackNow?: () => number;
@@ -196,7 +198,11 @@ export async function createBrowserOAuth(publicOrigin: string) {
                 clientId: "567890123456789012",
                 clientSecret: "oauth-private-browser-secret",
                 secureCookies: false,
+                ...(options.quota
+                    ? { quotaAdminIds: new Set([request.actorId]) }
+                    : {}),
             },
+            ...(options.quota ? { youtubeUsage: options.quota } : {}),
             provider,
             ...(options.watchVoice ? { watchVoice: options.watchVoice } : {}),
             playback: {

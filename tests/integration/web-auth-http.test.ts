@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { watchVoiceRooms } from "@discordmusic/adapters/discord/voice-room-events.js";
 import { WebAuthRoutes } from "@discordmusic/adapters/http/web-auth-handler.js";
+import { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 import { WebSessions } from "@discordmusic/adapters/auth/web-sessions.js";
 import type {
     OAuthIdentity,
@@ -38,6 +39,8 @@ async function setup(
         maxInFlight?: number;
         secure?: boolean;
         disabled?: boolean;
+        quotaAdminIds?: Set<string>;
+        youtubeUsage?: YoutubeDataUsage;
         voice?: EventEmitter;
     } = {},
 ) {
@@ -79,7 +82,16 @@ async function setup(
         options.disabled
             ? undefined
             : {
-                  config: { ...config, secureCookies: options.secure ?? false },
+                  config: {
+                      ...config,
+                      secureCookies: options.secure ?? false,
+                      ...(options.quotaAdminIds
+                          ? { quotaAdminIds: options.quotaAdminIds }
+                          : {}),
+                  },
+                  ...(options.youtubeUsage
+                      ? { youtubeUsage: options.youtubeUsage }
+                      : {}),
                   provider,
                   configuredGuildIds: [request.guildId],
                   directory: () => directory,
@@ -187,6 +199,112 @@ describe("HTTP OAuth and web sessions", () => {
             );
             await closed;
         }
+    });
+    it("should_scope_youtube_quota_to_the_current_allowlisted_session", async () => {
+        //given
+        const usage = new YoutubeDataUsage(10_000);
+        const ids = new Set([request.actorId, "345678901234567890"]);
+        const context = await setup({
+            quotaAdminIds: ids,
+            youtubeUsage: usage,
+        });
+        const url = context.origin + "/api/session/youtube-quota";
+        const read = (cookie: string, csrf: string, suffix = "") =>
+            fetch(url + suffix, {
+                headers: { Cookie: cookie, "X-CSRF-Token": csrf },
+            });
+        const admin = await context.login();
+
+        context.provider.exchange.mockResolvedValueOnce({
+            ...identity(),
+            user: { id: "456789012345678902", displayName: "Listener" },
+        });
+        const other = await context.login();
+        const snapshot = vi.spyOn(usage, "snapshot");
+
+        //when
+        const denied = await read(other.cookie, other.profile.csrfToken);
+
+        //then
+        expect(admin.profile).toHaveProperty("canViewYoutubeQuota", true);
+        expect(JSON.stringify(admin.profile)).not.toMatch(
+            /345678901234567890|configuredDailyLimit|estimatedUnits|quotaAdminIds/,
+        );
+        expect(other.profile).not.toHaveProperty("canViewYoutubeQuota");
+        expect(denied.status).toBe(403);
+        expect(await denied.text()).not.toMatch(
+            /estimatedUnits|10000|345678901234567890/,
+        );
+        expect((await read("", admin.profile.csrfToken)).status).toBe(401);
+        expect((await read(other.cookie, admin.profile.csrfToken)).status).toBe(
+            403,
+        );
+        expect((await read(admin.cookie, other.profile.csrfToken)).status).toBe(
+            403,
+        );
+        expect(
+            (await read(admin.cookie, admin.profile.csrfToken, "?userId=1"))
+                .status,
+        ).toBe(400);
+        expect((await fetch(url, { method: "POST" })).status).toBe(405);
+        expect(snapshot).not.toHaveBeenCalled();
+
+        //when
+        usage.observe("videos.list")()(null);
+        const result = await read(admin.cookie, admin.profile.csrfToken);
+
+        //then
+        expect(result.status).toBe(200);
+        expect(result.headers.get("cache-control")).toBe("no-store");
+        expect(await result.json()).toEqual({
+            status: "ready",
+            source: "backend_process_estimate",
+            estimatedUnits: 1,
+            configuredDailyLimit: 10_000,
+            observedSince: expect.any(String),
+            measuredAt: expect.any(String),
+            nextResetAt: expect.any(String),
+        });
+        expect(context.provider.guildIds).not.toHaveBeenCalled();
+        ids.clear();
+        expect((await read(admin.cookie, admin.profile.csrfToken)).status).toBe(
+            403,
+        );
+        expect(snapshot).toHaveBeenCalledTimes(1);
+        await context.logout(admin.cookie, admin.profile.csrfToken);
+        expect((await read(admin.cookie, admin.profile.csrfToken)).status).toBe(
+            401,
+        );
+    });
+    it("should_distinguish_disabled_monitoring_from_an_unknown_limit", async () => {
+        //given
+        const quotaAdminIds = new Set([request.actorId]);
+        const read = async (context: Awaited<ReturnType<typeof setup>>) => {
+            const { cookie, profile } = await context.login();
+
+            return fetch(context.origin + "/api/session/youtube-quota", {
+                headers: { Cookie: cookie, "X-CSRF-Token": profile.csrfToken },
+            });
+        };
+
+        //when & then
+        const usage = new YoutubeDataUsage();
+
+        expect((await read(await setup({ youtubeUsage: usage }))).status).toBe(
+            403,
+        );
+        expect(
+            await (await read(await setup({ quotaAdminIds }))).json(),
+        ).toEqual({ status: "unavailable" });
+        expect(
+            await (
+                await read(await setup({ quotaAdminIds, youtubeUsage: usage }))
+            ).json(),
+        ).toMatchObject({
+            status: "ready",
+            configuredDailyLimit: null,
+            estimatedUnits: 0,
+        });
     });
     it("should_update_a_confirmed_room_preview_without_refreshing_the_directory", async () => {
         //given

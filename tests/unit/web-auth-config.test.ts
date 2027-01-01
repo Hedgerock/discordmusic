@@ -9,6 +9,42 @@ const environment = {
 };
 
 describe("explicit web authentication configuration", () => {
+    it("should_enable_quota_access_only_for_explicit_discord_users", () => {
+        //given
+        const ids = "456789012345678901, 456789012345678902,456789012345678901";
+
+        //when
+        const auth = readWebAuthConfig({
+            ...environment,
+            YOUTUBE_QUOTA_ADMIN_IDS: ids,
+        });
+
+        //then
+        expect(auth?.quotaAdminIds).toEqual(
+            new Set(["456789012345678901", "456789012345678902"]),
+        );
+        expect(readWebAuthConfig(environment)?.quotaAdminIds).toBeUndefined();
+        expect(
+            readWebAuthConfig({
+                ...environment,
+                YOUTUBE_QUOTA_ADMIN_IDS: "   ",
+            })?.quotaAdminIds,
+        ).toBeUndefined();
+    });
+    it.each(["*", "123,,456", "123,abc", "00123", "18446744073709551616"])(
+        "should_reject_invalid_quota_admin_lists_without_echoing_%s",
+        (value) => {
+            //given & when & then
+            expect(() =>
+                readWebAuthConfig({
+                    ...environment,
+                    YOUTUBE_QUOTA_ADMIN_IDS: value,
+                }),
+            ).toThrow(
+                /^Music backend failed during configuration: YOUTUBE_QUOTA_ADMIN_IDS\.$/,
+            );
+        },
+    );
     it("should_leave_auth_disabled_when_settings_are_absent", () => {
         //given & when & then
         expect(

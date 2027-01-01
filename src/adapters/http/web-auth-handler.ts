@@ -32,6 +32,12 @@ import type { WebPlaybackOptions } from "@discordmusic/adapters/http/web-playbac
 import type { GuildTextChannels } from "@discordmusic/adapters/discord/guild-text-channels.js";
 import { handleTextChannel } from "@discordmusic/adapters/http/text-channel-route.js";
 import { VoiceRoomChanges } from "@discordmusic/adapters/http/voice-room-changes.js";
+import {
+    canViewQuota,
+    quotaPath,
+    readQuota,
+} from "@discordmusic/adapters/http/youtube-quota.js";
+import type { YoutubeDataUsage } from "@discordmusic/adapters/diagnostics/youtube-data-usage.js";
 
 export interface WebAuthOptions {
     readonly config: WebAuthConfig;
@@ -50,6 +56,7 @@ export interface WebAuthOptions {
     readonly store?: WebSessions;
     readonly maxInFlight?: number;
     readonly playback?: WebPlaybackOptions;
+    readonly youtubeUsage?: Pick<YoutubeDataUsage, "snapshot">;
 }
 async function directoryScope(
     options: WebAuthOptions,
@@ -363,6 +370,7 @@ export class WebAuthRoutes {
                 "/auth/discord/callback",
                 "/auth/logout",
                 "/api/session",
+                quotaPath,
                 "/api/session/voice",
                 "/api/guilds",
             ].includes(path ?? "") &&
@@ -739,9 +747,19 @@ export class WebAuthRoutes {
 
         let payload: unknown;
 
-        if (path === "/api/session") {
+        if (path === quotaPath) {
+            payload = readQuota(
+                request,
+                session,
+                this.options.config,
+                this.options.youtubeUsage,
+            );
+        } else if (path === "/api/session") {
             payload = {
                 user: session.user,
+                ...(canViewQuota(this.options.config, session)
+                    ? { canViewYoutubeQuota: true }
+                    : {}),
                 csrfToken: session.csrfToken,
                 expiresAt: session.expiresAt,
                 youtubeAccess: this.options?.playback?.youtube

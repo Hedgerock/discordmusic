@@ -5,6 +5,7 @@ import "@discordmusic/web/styles/globals.css";
 import "@discordmusic/web/styles/workspace.css";
 import "@discordmusic/web/features/room/text-channel.css";
 import "@discordmusic/web/features/session/platform-status.css";
+import "@discordmusic/web/features/session/youtube-quota.css";
 
 export default function RootLayout({
     children,

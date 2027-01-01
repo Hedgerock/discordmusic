@@ -12,6 +12,7 @@ import PlaybackPanel from "@discordmusic/web/features/player/playback-panel";
 import { WorkspaceOpening } from "@discordmusic/web/ui/workspace-opening";
 import { WorkspaceWelcome } from "@discordmusic/web/features/session/workspace-state";
 import PlatformStatus from "@discordmusic/web/features/session/platform-status";
+import YoutubeQuota from "@discordmusic/web/features/session/youtube-quota";
 
 export default function AuthPanel({
     onInterruption,
@@ -67,6 +68,14 @@ export default function AuthPanel({
                             className="account-name"
                             onlyIfClipped
                         />
+                        {view.kind === "authenticated" &&
+                            view.session.canViewYoutubeQuota && (
+                                <YoutubeQuota
+                                    key={view.session.csrfToken}
+                                    session={view.session}
+                                    recheck={requestRefresh}
+                                />
+                            )}
                     </div>
                 )}
                 {view.kind === "authenticated" && (

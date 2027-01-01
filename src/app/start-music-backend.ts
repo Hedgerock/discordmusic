@@ -358,6 +358,7 @@ export async function startMusicBackend(
         config.auth
             ? {
                   config: config.auth,
+                  ...(youtubeUsage ? { youtubeUsage } : {}),
                   provider:
                       dependencies.webAuth?.provider ??
                       new DiscordOAuth(config.auth),

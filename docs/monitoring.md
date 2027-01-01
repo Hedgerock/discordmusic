@@ -87,9 +87,9 @@ FFmpeg, подключения к Discord и HTTP предусмотрены о�
 
 ## Метрики воспроизведения
 
-`server:start` обновляет `logs/backend/metrics.json` при запуске, каждые пять
-секунд и при завершении. [Оценка расхода YouTube][usage] доступна локально через
-`npm.cmd run monitor:youtube` даже при `MUSIC_DIAGNOSTICS=0`.
+`server:start` пишет метрики при запуске, каждые пять секунд и при остановке.
+`npm.cmd run monitor:youtube` работает и при `MUSIC_DIAGNOSTICS=0`. Доступ к
+[квоте в профиле][usage] задаёт параметр `YOUTUBE_QUOTA_ADMIN_IDS`.
 
 ```powershell
 Get-Content -LiteralPath .\logs\backend\metrics.json -Raw |
@@ -294,7 +294,7 @@ backend. В журнале появились `alert` при сбое и `recove
 [updates]: https://core.telegram.org/bots/api#getupdates
 [send]: https://core.telegram.org/bots/api#sendmessage
 [navigation]: README.md
-[usage]: roadmap/youtube-accounts-and-quota.md#локальный-счётчик
+[usage]: roadmap/youtube-accounts-and-quota.md#доступ-из-личного-профиля
 [diagnostics]: architecture/playback-diagnostics.md
 [plan]: roadmap/first-release.md#до-запуска-беты
 [dashboard]: roadmap/first-release/launch-and-follow-up.md#после-первой-беты

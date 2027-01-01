@@ -42,6 +42,7 @@ import { measureWorkspaceText } from "../support/workspace-text.js";
 import { browserRendererProbe } from "../support/renderer-probe.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../support/browser-oauth.js";
+import { checkQuotaProfile } from "../support/quota-profile.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 import { startFixtureTrack } from "../support/start-fixture-track.js";
 import { deferred } from "../support/session-fixture.js";
@@ -649,6 +650,19 @@ describe("production web page through the actual HTTP adapter", () => {
                 }).status,
             ).toBe("applied");
         }
+        it("should_show_private_youtube_quota_on_demand_and_clear_it_on_logout", async () => {
+            // The simulated quota timers must not advance the other sessions' clocks.
+            const page = await browser.newPage({ locale: "ru-RU" });
+
+            onTestFinished(() => page.close());
+            page.setDefaultTimeout(10_000);
+            await page.route("**/*", (route) =>
+                new URL(route.request().url()).hostname === "127.0.0.1"
+                    ? route.continue()
+                    : route.abort(),
+            );
+            await checkQuotaProfile(page, origin, auth!);
+        }, 40_000);
         it("should_clear_platform_status_on_logout_and_show_only_the_current_session", async () => {
             //given
             auth!.reset();
