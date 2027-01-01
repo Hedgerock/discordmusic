@@ -64,6 +64,7 @@ export function parseYoutubeSelection(
 export class YoutubeLibrary {
     private closed = false;
     private verifying = 0;
+    private readonly pending = new Set<{ owner: string }>();
     private readonly plans = new Map<
         string,
         {
@@ -91,15 +92,28 @@ export class YoutubeLibrary {
             }
         }
     }
+    revokeGuild(guildId: string) {
+        this.discard((owner) => owner.endsWith(`:${guildId}`));
+    }
     revoke(sessionKey: string) {
+        this.discard((owner) => owner.startsWith(`${sessionKey}:`));
+    }
+    private discard(matches: (owner: string) => boolean) {
+        for (const request of this.pending) {
+            if (matches(request.owner)) {
+                this.pending.delete(request);
+            }
+        }
+
         for (const [key, entry] of this.plans) {
-            if (entry.owner.startsWith(`${sessionKey}:`)) {
+            if (matches(entry.owner)) {
                 this.plans.delete(key);
             }
         }
     }
     close() {
         this.closed = true;
+        this.pending.clear();
         this.plans.clear();
     }
     async preview(
@@ -124,12 +138,22 @@ export class YoutubeLibrary {
             throw new YoutubeProbeFailure("SOURCE_BUSY");
         }
 
-        const plan = await this.read(url, mode, signal, limit);
+        const request = { owner };
+
+        this.pending.add(request);
+        let plan: YoutubePlan;
+        let currentRequest: boolean;
+
+        try {
+            plan = await this.read(url, mode, signal, limit);
+        } finally {
+            currentRequest = this.pending.delete(request);
+        }
 
         signal.throwIfAborted();
         assertCurrent();
 
-        if (this.closed) {
+        if (this.closed || !currentRequest) {
             throw new YoutubeProbeFailure("SOURCE_UNAVAILABLE");
         }
 

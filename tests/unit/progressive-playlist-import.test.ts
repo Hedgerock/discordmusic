@@ -97,6 +97,149 @@ function setup(repeatFirst = false, mode: "playlist" | "radio" = "playlist") {
 }
 
 describe("server-owned progressive playlist import", () => {
+    it("should_not_restore_a_pending_preview_after_removal_of_its_guild", async () => {
+        //given
+        const plan = youtubePlan("track", ["abcdefghijk"]);
+        const library = new YoutubeLibrary(async () => plan);
+        const preview = (guildId: string) =>
+            library.preview(
+                "session:" + guildId,
+                sourceUrl,
+                "track",
+                new AbortController().signal,
+                1,
+            );
+        const removed = preview("111");
+        const other = preview("222");
+
+        //when
+        library.revokeGuild("111");
+
+        //then
+        await expect(removed).rejects.toThrow("SOURCE_UNAVAILABLE");
+        await expect(other).resolves.toHaveProperty("previewId");
+        library.close();
+    });
+
+    it("should_expire_completed_reports_even_when_cancel_is_the_first_request_after_the_deadline", async () => {
+        //given
+        vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+        const { jobs, input, report, rest } = setup();
+        const { id } = jobs.start(input, () => {});
+
+        rest.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        const completed = report();
+
+        expect(completed.state).toBe("completed");
+        vi.setSystemTime(completed.updatedAt + 599_999);
+        expect(report()).toEqual(completed);
+
+        //when & then
+        vi.setSystemTime(completed.updatedAt + 600_000);
+        expect(() => jobs.cancel(input.sessionKey, input.guildId, id)).toThrow(
+            "IMPORT_NOT_FOUND",
+        );
+        expect(report()).toBeNull();
+    });
+
+    it("should_hide_a_running_import_immediately_on_logout_and_preserve_the_playable_prefix", async () => {
+        //given
+        const { jobs, app, input, rest, report } = setup();
+        const { id } = jobs.start(input, () => {});
+
+        await vi.waitFor(() => expect(report().addedPositions).toHaveLength(3));
+
+        //when
+        jobs.revoke(input.sessionKey);
+
+        //then
+        expect(report()).toBeNull();
+        expect(() => jobs.cancel(input.sessionKey, input.guildId, id)).toThrow(
+            "IMPORT_NOT_FOUND",
+        );
+        expect(() =>
+            jobs.start({ ...input, sessionKey: "other" }, () => {}),
+        ).toThrow("IMPORT_BUSY");
+        rest.resolve();
+        await jobs.close();
+        expect(app.sessions.read(input.guildId)?.state).toBe("playing");
+        expect(app.sessions.read(input.guildId)?.upcoming).toHaveLength(2);
+    });
+
+    it("should_discard_only_the_matching_session_or_guild_reports", async () => {
+        //given
+        const { jobs, input, rest, report } = setup();
+
+        rest.resolve();
+        jobs.start(input, () => {});
+        await vi.waitFor(() => expect(report().state).toBe("completed"));
+        const second = { ...input, sessionKey: "second" };
+
+        jobs.start(second, () => {});
+        await vi.waitFor(() =>
+            expect(jobs.read(second.sessionKey, input.guildId)?.state).toBe(
+                "cancelled",
+            ),
+        );
+
+        //when & then
+        jobs.revoke(input.sessionKey);
+        expect(report()).toBeNull();
+        jobs.revokeGuild("another");
+        expect(jobs.read(second.sessionKey, input.guildId)).not.toBeNull();
+        jobs.revokeGuild(input.guildId);
+        expect(jobs.read(second.sessionKey, input.guildId)).toBeNull();
+    });
+
+    it("should_finish_a_new_import_when_only_previous_history_expires_during_verification", async () => {
+        //given
+        vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
+        const { app, input, rest, library, jobs, report } = setup();
+        const read = () => app.sessions.read(input.guildId)!;
+
+        app.sessions.start(sessionRequest);
+        await vi.advanceTimersByTimeAsync(0);
+        app.sessions.stop(input.guildId, read().sessionId!);
+        await vi.advanceTimersByTimeAsync(599_999);
+        const origin = read();
+        const gate = deferred<void>();
+        const original = library.preview.bind(library);
+
+        vi.spyOn(library, "preview").mockImplementationOnce(async (...args) => {
+            await gate.promise;
+
+            return original(...args);
+        });
+
+        //when
+        jobs.start(
+            {
+                ...input,
+                origin,
+                expectedSessionId: origin.sessionId,
+                expectedRevision: origin.revision,
+            },
+            () => {},
+        );
+        await vi.advanceTimersByTimeAsync(1);
+        expect(read().state).toBe("idle");
+        rest.resolve();
+        gate.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+
+        //then
+        expect(report().state).toBe("completed");
+        expect(read().state).toBe("playing");
+        expect(read().sessionId).not.toBe(origin.sessionId);
+    });
+
     it.each([
         ["YOUTUBE_QUOTA_EXCEEDED", "PLAYLIST_LIMIT_REACHED"],
         ["YOUTUBE_RATE_LIMITED", "PLAYLIST_RATE_LIMITED"],

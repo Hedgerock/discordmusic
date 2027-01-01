@@ -37,6 +37,7 @@ import type {
     StopSessionResult,
 } from "@discordmusic/core/model/playback-session.js";
 import { SessionStop } from "@discordmusic/adapters/session/playback-sessions.js";
+import { QueueCommandCache } from "@discordmusic/adapters/session/queue-command-cache.js";
 import { visualizationEvent } from "@discordmusic/adapters/audio/visualization-event.js";
 import type { FeatureReading } from "@discordmusic/adapters/audio/audio-features.js";
 
@@ -68,19 +69,18 @@ interface Entry {
     controller: AbortController;
     runtime: QueueRuntime;
     task: Promise<void>;
+    expiry?: NodeJS.Timeout;
+    removed?: boolean;
 }
-type Cached = {
-    fingerprint: string;
-    expires: number;
-    result: StartSessionResult | StartPlaylistResult | QueueCommandResult;
-};
 const nextTrackWaitMs = 120_000;
+const historyLifetimeMs = 10 * 60_000;
 
 export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     private readonly retained = new Map<string, number>();
     private readonly runtimeId: string;
     private readonly entries = new Map<string, Entry>();
-    private readonly commands = new Map<string, Cached>();
+    private readonly idleRevisions = new Map<string, number>();
+    private readonly commands: QueueCommandCache;
     private readonly listeners = new Map<string, Set<() => void>>();
     private closing = false;
     private closeResult: Promise<boolean> | undefined;
@@ -97,6 +97,10 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         },
     ) {
         this.runtimeId = this.id();
+        this.commands = new QueueCommandCache(
+            options.now,
+            options.commandCapacity,
+        );
     }
     private id() {
         return (this.options.createId ?? randomUUID)();
@@ -266,7 +270,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
         return Object.freeze({
             runtimeId: this.runtimeId,
             guildId,
-            revision: 0,
+            revision: this.idleRevisions.get(guildId) ?? 0,
             controlVersion: 0,
             currentItemId: null,
             queueVersion: 0,
@@ -346,24 +350,6 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
         return visualizationEvent(snapshot, reading);
     }
-    private key(input: {
-        guildId: string;
-        actorId: string;
-        requestId: string;
-    }) {
-        return JSON.stringify([input.guildId, input.actorId, input.requestId]);
-    }
-    private expire() {
-        const now = (this.options.now ?? Date.now)();
-
-        for (const [key, value] of this.commands) {
-            if (value.expires <= now) {
-                this.commands.delete(key);
-            }
-        }
-
-        return now;
-    }
     private available() {
         return !this.closing && this.options.isReady();
     }
@@ -424,9 +410,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             return { status: "rejected", code: "DISCORD_UNAVAILABLE" };
         }
 
-        const now = this.expire();
-        const key = this.key(request);
-        const cached = this.commands.get(key);
+        const cached = this.commands.read(request);
 
         if (cached) {
             return cached.fingerprint === fingerprint
@@ -434,12 +418,15 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 : { status: "rejected", code: "REQUEST_CONFLICT" };
         }
 
-        const previous = this.entries.get(request.guildId)?.queue.snapshot();
+        const prior = this.entries.get(request.guildId);
+        const previous = prior?.queue.snapshot();
+        const revision =
+            previous?.revision ?? this.idleRevisions.get(request.guildId) ?? 0;
 
         if (
             expected &&
             (expected.runtimeId !== this.runtimeId ||
-                expected.revision !== (previous?.revision ?? 0))
+                expected.revision !== revision)
         ) {
             return { status: "rejected", code: "STALE_QUEUE" };
         }
@@ -479,7 +466,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             return { status: "rejected", code: "TRACK_NOT_ALLOWED" };
         }
 
-        if (this.commands.size >= (this.options.commandCapacity ?? 1000)) {
+        if (this.commands.full) {
             return { status: "rejected", code: "COMMAND_CAPACITY" };
         }
 
@@ -501,7 +488,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             guildId: request.guildId,
             voiceChannelId: request.voiceChannelId,
             sessionId,
-            revision: (previous?.revision ?? 0) + 1,
+            revision: revision + 1,
             first: items[0]!,
             upcoming: items.slice(1),
             tracks: [...catalog.values()],
@@ -528,6 +515,8 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             task: Promise.resolve(),
         };
 
+        clearTimeout(prior?.expiry);
+        this.idleRevisions.delete(request.guildId);
         this.entries.set(request.guildId, entry);
         this.options.log?.metrics.sessionStarted();
         const result: StartPlaylistResult = Object.freeze({
@@ -538,7 +527,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             itemIds: Object.freeze(items.map((item) => item.itemId)),
         });
 
-        this.commands.set(key, { fingerprint, expires: now + 600_000, result });
+        this.commands.record(request, fingerprint, result);
         const accepted = Object.freeze({
             ...request,
             trackReferences: Object.freeze([...references]),
@@ -551,6 +540,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 final.cleanupComplete,
                 final.error?.code,
             );
+            this.retainHistory(request.guildId, entry);
             this.publish(request.guildId);
         };
 
@@ -600,6 +590,35 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
 
         return result;
     }
+    private retainHistory(guildId: string, entry: Entry) {
+        if (
+            this.closing ||
+            this.entries.get(guildId) !== entry ||
+            entry.queue.snapshot().cleanupComplete !== true
+        ) {
+            return;
+        }
+
+        if (entry.removed) {
+            this.entries.delete(guildId);
+
+            return;
+        }
+
+        entry.expiry = setTimeout(() => {
+            if (this.entries.get(guildId) !== entry) {
+                return;
+            }
+
+            // SSE clients ignore older revisions, including the initial idle snapshot.
+            this.idleRevisions.set(
+                guildId,
+                entry.queue.snapshot().revision + 1,
+            );
+            this.entries.delete(guildId);
+            this.publish(guildId);
+        }, historyLifetimeMs).unref();
+    }
     private observeCleanup(guildId: string, entry: Entry) {
         void entry.runtime.cleanupConfirmation?.then(
             (confirmed) => {
@@ -610,6 +629,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                     entry.queue.confirmCleanup()
                 ) {
                     this.options.log?.emit("session.cleanup_recovered");
+                    this.retainHistory(guildId, entry);
                     this.publish(guildId);
                 }
             },
@@ -660,8 +680,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             return { status: "rejected", code: "CLEANUP_INCOMPLETE" };
         }
 
-        const now = this.expire(),
-            key = this.key(request);
+        const cached = this.commands.read(request);
         const parameters =
             request.action === "add"
                 ? [request.trackReference]
@@ -687,7 +706,6 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             request.expectedQueueVersion,
             ...parameters,
         ]);
-        const cached = this.commands.get(key);
 
         if (cached) {
             return cached.fingerprint === fingerprint
@@ -695,7 +713,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
                 : { status: "rejected", code: "REQUEST_CONFLICT" };
         }
 
-        if (this.commands.size >= (this.options.commandCapacity ?? 1000)) {
+        if (this.commands.full) {
             return { status: "rejected", code: "COMMAND_CAPACITY" };
         }
 
@@ -775,7 +793,7 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             receipt,
         });
 
-        this.commands.set(key, { fingerprint, expires: now + 600_000, result });
+        this.commands.record(request, fingerprint, result);
 
         if (mutation.status === "applied") {
             this.publish(request.guildId);
@@ -815,6 +833,25 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
             this.publish(guildId);
         }
     }
+    busy(guildId: string) {
+        const entry = this.entries.get(guildId);
+
+        return Boolean(
+            entry && entry.queue.snapshot().cleanupComplete !== true,
+        );
+    }
+    removeGuild(guildId: string, cause: unknown) {
+        this.idleRevisions.delete(guildId);
+        this.commands.clear(guildId);
+        const entry = this.entries.get(guildId);
+
+        if (entry) {
+            clearTimeout(entry.expiry);
+            entry.removed = true;
+            this.cancel(guildId, cause);
+            this.retainHistory(guildId, entry);
+        }
+    }
     cancelAll(cause: unknown) {
         for (const guildId of this.options.guildIds) {
             this.cancel(guildId, cause);
@@ -828,6 +865,13 @@ export class QueueSessions implements PlaybackSessionsPort, QueueCommandsPort {
     private async closeOnce(timeoutMs: number) {
         this.closing = true;
         this.retained.clear();
+        this.commands.clear();
+        this.idleRevisions.clear();
+
+        for (const entry of this.entries.values()) {
+            clearTimeout(entry.expiry);
+        }
+
         this.cancelAll(new SessionStop());
         let timer: ReturnType<typeof setTimeout> | undefined;
         const settled = await Promise.race([

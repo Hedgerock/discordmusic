@@ -191,6 +191,11 @@ export class WebPlaybackRoutes {
             ? new PlaylistImportRoutes(options, this.imports)
             : undefined;
     }
+    revokeGuild(guildId: string) {
+        this.imports?.revokeGuild(guildId);
+        this.streams?.revokeGuild(guildId);
+        this.options?.youtube?.revokeGuild(guildId);
+    }
     revoke(sessionKey: string) {
         this.imports?.revoke(sessionKey);
         this.streams?.revoke(sessionKey);

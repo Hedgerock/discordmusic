@@ -307,6 +307,7 @@ describe("authorized visualization SSE", () => {
     it("should_not_install_timers_after_logout_during_initial_feature_read", async () => {
         //given
         const app = await setup();
+        const playbackTimers = vi.getTimerCount();
 
         app.getter.mockImplementationOnce(() => {
             app.store.logout(app.created.session);
@@ -319,6 +320,8 @@ describe("authorized visualization SSE", () => {
         //then
         expect(app.response.end).toHaveBeenCalledOnce();
         expect(app.frames()).toHaveLength(0);
+        expect(vi.getTimerCount()).toBe(playbackTimers);
+        await app.app.sessions.close();
         expect(vi.getTimerCount()).toBe(0);
     });
 });

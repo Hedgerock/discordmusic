@@ -7,6 +7,7 @@ import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session
 
 export interface GuildChannelStore {
     readonly pinned: (guildId: string) => boolean;
+    readonly remove: (binding: GuildPlaybackConfig) => boolean;
     readonly save: (
         binding: GuildPlaybackConfig,
         previous: string | undefined,
@@ -68,6 +69,19 @@ function readChannels(db: DatabaseSync, guildIds: Iterable<string>) {
     }
 
     return channels;
+}
+
+export function removeGuildSetting(file: string, binding: GuildPlaybackConfig) {
+    // A newer channel chosen by another writer must survive a stale removal.
+    return withDatabase(
+        file,
+        (db) =>
+            db
+                .prepare(
+                    "DELETE FROM guild_settings WHERE guild_id = ? AND text_channel_id = ?",
+                )
+                .run(binding.guildId, binding.textChannelId).changes === 1,
+    );
 }
 
 export function loadGuildSettings(

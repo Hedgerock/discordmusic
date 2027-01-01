@@ -281,6 +281,9 @@ export class WebAuthRoutes {
             this.playback.revoke(key);
         });
     }
+    revokeGuild(guildId: string) {
+        this.playback.revokeGuild(guildId);
+    }
     private name(kind: "session" | "login"): string {
         return `${this.options?.config.secureCookies ? "__Host-" : ""}dm_${kind}`;
     }

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { acceptsQueueItems } from "@discordmusic/core/model/playback-session.js";
 import { AuthFailure } from "@discordmusic/adapters/auth/auth-types.js";
@@ -17,12 +17,31 @@ import type {
 } from "@discordmusic/adapters/session/playlist-import-types.js";
 
 interface Job {
-    readonly input: PlaylistImportInput;
+    sessionKey: string | undefined;
+    actorId: string | undefined;
+    expiry?: NodeJS.Timeout;
     readonly fingerprint: string;
     readonly controller: AbortController;
     task: Promise<void>;
     report: PlaylistImportReport;
 }
+const reportLifetimeMs = 10 * 60_000;
+
+function importFingerprint(input: PlaylistImportInput) {
+    const fields = [
+        input.guildId,
+        input.voiceChannelId,
+        input.url,
+        input.mode,
+        input.limit,
+        input.expectedRuntimeId,
+        input.expectedSessionId,
+        input.expectedRevision,
+    ];
+
+    return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
 export class PlaylistImports {
     private closed = false;
     private readonly jobs = new Map<string, Job>();
@@ -34,11 +53,28 @@ export class PlaylistImports {
         for (const [id, job] of this.jobs) {
             if (
                 !activeImport(job.report.state) &&
-                job.report.updatedAt + 600_000 <= this.now()
+                job.report.updatedAt + reportLifetimeMs <= this.now()
             ) {
+                clearTimeout(job.expiry);
                 this.jobs.delete(id);
             }
         }
+    }
+    private settle(job: Job) {
+        const { id } = job.report;
+
+        job.actorId = undefined;
+
+        if (this.closed || !job.sessionKey || this.jobs.get(id) !== job) {
+            this.jobs.delete(id);
+
+            return;
+        }
+
+        job.expiry = setTimeout(
+            () => this.jobs.delete(id),
+            reportLifetimeMs,
+        ).unref();
     }
     private snapshot(job: Job): PlaylistImportReport {
         return Object.freeze({
@@ -53,8 +89,8 @@ export class PlaylistImports {
         this.prune();
         const job = [...this.jobs.values()].findLast(
             (value) =>
-                value.input.sessionKey === sessionKey &&
-                value.input.guildId === guildId,
+                value.sessionKey === sessionKey &&
+                value.report.guildId === guildId,
         );
 
         return job ? this.snapshot(job) : null;
@@ -70,20 +106,11 @@ export class PlaylistImports {
             throw new PlaylistImportFailure("IMPORT_UNAVAILABLE", 503);
         }
 
-        const fingerprint = JSON.stringify([
-            input.guildId,
-            input.voiceChannelId,
-            input.url,
-            input.mode,
-            input.limit,
-            input.expectedRuntimeId,
-            input.expectedSessionId,
-            input.expectedRevision,
-        ]);
+        const fingerprint = importFingerprint(input);
         const previous = [...this.jobs.values()].find(
             (job) =>
-                job.input.sessionKey === input.sessionKey &&
-                job.input.requestId === input.requestId,
+                job.sessionKey === input.sessionKey &&
+                job.report.requestId === input.requestId,
         );
 
         if (previous) {
@@ -112,8 +139,8 @@ export class PlaylistImports {
             running.length >= 4 ||
             running.some(
                 (job) =>
-                    job.input.guildId === input.guildId ||
-                    job.input.actorId === input.actorId,
+                    job.report.guildId === input.guildId ||
+                    job.actorId === input.actorId,
             )
         ) {
             throw new PlaylistImportFailure("IMPORT_BUSY", 429);
@@ -126,7 +153,8 @@ export class PlaylistImports {
         const id = randomUUID();
         const controller = new AbortController();
         const job: Job = {
-            input,
+            sessionKey: input.sessionKey,
+            actorId: input.actorId,
             fingerprint,
             controller,
             task: Promise.resolve(),
@@ -209,7 +237,10 @@ export class PlaylistImports {
                     errorCode: code,
                 });
             })
-            .finally(() => clearTimeout(timer));
+            .finally(() => {
+                clearTimeout(timer);
+                this.settle(job);
+            });
 
         return this.snapshot(job);
     }
@@ -218,12 +249,13 @@ export class PlaylistImports {
         guildId: string,
         id: string,
     ): PlaylistImportReport {
+        this.prune();
         const job = this.jobs.get(id);
 
         if (
             !job ||
-            job.input.sessionKey !== sessionKey ||
-            job.input.guildId !== guildId
+            job.sessionKey !== sessionKey ||
+            job.report.guildId !== guildId
         ) {
             throw new PlaylistImportFailure("IMPORT_NOT_FOUND", 404);
         }
@@ -242,21 +274,37 @@ export class PlaylistImports {
     cancelTarget(guildId: string, sessionId: string) {
         for (const job of this.jobs.values()) {
             if (
-                job.input.guildId === guildId &&
+                job.sessionKey !== undefined &&
+                job.report.guildId === guildId &&
                 job.report.sessionId === sessionId &&
                 activeImport(job.report.state)
             ) {
-                this.cancel(job.input.sessionKey, guildId, job.report.id);
+                this.cancel(job.sessionKey, guildId, job.report.id);
             }
         }
     }
     revoke(sessionKey: string) {
+        this.discard((job) => job.sessionKey === sessionKey);
+    }
+    revokeGuild(guildId: string) {
+        this.discard((job) => job.report.guildId === guildId);
+    }
+    private discard(matches: (job: Job) => boolean) {
         for (const job of this.jobs.values()) {
-            if (
-                job.input.sessionKey === sessionKey &&
-                activeImport(job.report.state)
-            ) {
-                this.cancel(sessionKey, job.input.guildId, job.report.id);
+            if (!matches(job)) {
+                continue;
+            }
+
+            // Hide the report immediately, but keep the concurrency slot until cancellation settles.
+            job.sessionKey = undefined;
+
+            if (activeImport(job.report.state)) {
+                job.controller.abort(
+                    new PlaylistImportFailure("IMPORT_CANCELLED"),
+                );
+            } else {
+                clearTimeout(job.expiry);
+                this.jobs.delete(job.report.id);
             }
         }
     }
@@ -264,6 +312,7 @@ export class PlaylistImports {
         this.closed = true;
 
         for (const job of this.jobs.values()) {
+            clearTimeout(job.expiry);
             job.controller.abort(new PlaylistImportFailure("IMPORT_CANCELLED"));
         }
 

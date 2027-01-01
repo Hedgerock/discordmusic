@@ -34,6 +34,40 @@ function temporaryFile() {
 }
 
 describe("persistent guild settings", () => {
+    it("should_preserve_explicit_bindings_and_reject_removal_of_a_newer_channel", () => {
+        //given
+        const file = temporaryFile();
+        const explicit = readPersistentConfig(environment, file);
+        const binding = { guildId: primary, textChannelId: first };
+
+        explicit.settings.commit();
+        const discover = () =>
+            readPersistentConfig(
+                {
+                    DISCORD_TOKEN: environment.DISCORD_TOKEN,
+                    DISCORD_GUILD_DISCOVERY: "1",
+                },
+                file,
+            );
+        const store = discover().settings.channels!;
+
+        //when & then
+        expect(explicit.settings.channels!.remove(binding)).toBe(false);
+        expect(
+            readPersistentConfig(reuse, file).settings.channels!.remove(
+                binding,
+            ),
+        ).toBe(false);
+        expect(store.save({ ...binding, textChannelId: "444" }, first)).toBe(
+            true,
+        );
+        expect(store.remove(binding)).toBe(false);
+        expect(discover().config.guilds).toContainEqual({
+            ...binding,
+            textChannelId: "444",
+        });
+    });
+
     it("should_load_saved_channels_only_after_explicit_discovery_opt_in", () => {
         //given
         const file = temporaryFile();

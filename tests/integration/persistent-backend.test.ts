@@ -110,11 +110,12 @@ function storedSettings() {
 
     onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
 
-    return (text = "", extra = "") =>
+    return (text = "", extra = "", discovery = false) =>
         readPersistentConfig(
             {
                 DISCORD_TOKEN: config.token,
-                DISCORD_GUILD_ID: request.guildId,
+                DISCORD_GUILD_ID: discovery ? "" : request.guildId,
+                DISCORD_GUILD_DISCOVERY: discovery ? "1" : "0",
                 DISCORD_TEXT_CHANNEL_ID: text,
                 DISCORD_ADDITIONAL_GUILDS: extra,
                 SERVER_PORT: "0",
@@ -284,6 +285,99 @@ describe("persistent Discord client and session assembly", () => {
         expect(client.listenerCount(Events.Raw)).toBe(0);
         expect(client.listenerCount(Events.GuildCreate)).toBe(0);
     });
+    it("should_delete_only_a_confirmed_removed_installation_in_discovery_mode", async () => {
+        //given
+        const load = storedSettings();
+
+        load("111", "222:333").settings.commit();
+        const discover = () => load("", "", true);
+        const initial = discover();
+        const { client, dependencies } = setup();
+        const backend = await startMusicBackend(initial.config, {
+            ...dependencies,
+            settings: initial.settings,
+        });
+
+        opened.push(backend);
+        const ready = (ids: string[]) =>
+            client.emit(
+                Events.Raw,
+                { t: "READY", d: { guilds: ids.map((id) => ({ id })) } },
+                0,
+            );
+        const id = request.guildId;
+
+        //when & then
+        ready([id, "222"]);
+        client.emit(
+            Events.Raw,
+            { t: "GUILD_DELETE", d: { id, unavailable: true } },
+            0,
+        );
+        expect(discover().config.guilds).toEqual(initial.config.guilds);
+        client.emit(Events.Raw, { t: "GUILD_DELETE", d: { id } }, 0);
+        client.emit(Events.Raw, { t: "GUILD_CREATE", d: { id } }, 0);
+        expect(discover().config.guilds).toEqual([
+            { guildId: "222", textChannelId: "333" },
+        ]);
+        expect(await backend.commands.start.execute(request)).toMatchObject({
+            code: "GUILD_UNAVAILABLE",
+        });
+        ready([id]);
+        expect(discover().config.guilds).toEqual([]);
+    });
+
+    it("should_keep_unseen_bindings_and_report_failed_removal_without_leaking_storage_errors", async () => {
+        //given
+        const load = storedSettings();
+
+        load("111", "222:333").settings.commit();
+        const discover = () => load("", "", true);
+        const initial = discover();
+        const { client, dependencies } = setup();
+        const lines: string[] = [];
+        const log = new BackendLog({
+            append: async (_, line) => {
+                lines.push(line);
+            },
+            prune: async () => {},
+        });
+
+        onTestFinished(() => log.close());
+        const backend = await startMusicBackend(initial.config, {
+            ...dependencies,
+            settings: initial.settings,
+            log,
+        });
+
+        opened.push(backend);
+        const remove = vi
+            .spyOn(initial.settings.channels!, "remove")
+            .mockImplementation(() => {
+                throw new Error("private-storage-path");
+            });
+        const id = request.guildId;
+
+        //when
+        client.emit(Events.Raw, { t: "READY", d: { guilds: [{ id }] } }, 0);
+        client.emit(Events.Raw, { t: "READY", d: { guilds: [] } }, 1);
+        expect(remove).not.toHaveBeenCalled();
+        client.emit(Events.Raw, { t: "GUILD_DELETE", d: { id } }, 0);
+        client.emit(Events.Raw, { t: "GUILD_CREATE", d: { id } }, 0);
+
+        //then
+        expect(remove).toHaveBeenCalledOnce();
+        expect(await backend.commands.start.execute(request)).toMatchObject({
+            code: "GUILD_UNAVAILABLE",
+        });
+        expect(discover().config.guilds).toEqual(initial.config.guilds);
+        await backend.close();
+        await log.close();
+        expect(lines.join("")).toContain("settings.cleanup_failed");
+        expect(lines.join("")).not.toContain("private-storage-path");
+        expect(lines.join("")).not.toContain(id);
+    });
+
     it("should_reopen_both_guilds_without_replaying_anything_after_a_channel_change", async () => {
         //given
         const load = storedSettings();

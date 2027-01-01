@@ -12,7 +12,7 @@ import type {
     PlaylistImportReport,
 } from "@discordmusic/adapters/session/playlist-import-types.js";
 
-const activeQueue = (value: PlaybackSession) =>
+const activeQueue = (value: Pick<PlaybackSession, "sessionId" | "state">) =>
     Boolean(value.sessionId && acceptsQueueItems(value.state));
 
 export async function runPlaylistImport(
@@ -50,6 +50,17 @@ export async function runPlaylistImport(
         }
 
         const value = result.snapshot;
+
+        // Only the expiry of the previous history may move an unused target to idle.
+        if (
+            !started &&
+            input.origin.cleanupComplete === true &&
+            value.runtimeId === input.origin.runtimeId &&
+            value.state === "idle" &&
+            value.revision === input.origin.revision + 1
+        ) {
+            return value;
+        }
 
         if (
             value.runtimeId !== input.origin.runtimeId ||
@@ -173,7 +184,7 @@ export async function runPlaylistImport(
                 if (result.status === "rejected") {
                     if (
                         result.code === "STALE_QUEUE" &&
-                        started &&
+                        (started || input.origin.cleanupComplete === true) &&
                         attempt < 2
                     ) {
                         continue;

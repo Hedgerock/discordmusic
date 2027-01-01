@@ -50,6 +50,22 @@ async function setup(retained = false) {
     };
 }
 
+async function expectOnlyRetentionTimers(
+    read: Awaited<ReturnType<typeof setup>>["read"],
+    receipts: number,
+) {
+    const terminal = read();
+
+    // One timer per accepted command, one for history, none for waiting.
+    expect(vi.getTimerCount()).toBe(receipts + 1);
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(read()).toBe(terminal);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read().state).toBe("idle");
+    expect(vi.getTimerCount()).toBe(0);
+}
+
 describe("next track deadline", () => {
     afterEach(() => {
         vi.useRealTimers();
@@ -92,7 +108,7 @@ describe("next track deadline", () => {
         expect(
             sessions.mutateQueue({ ...command(), action: "add" }),
         ).toMatchObject({ status: "rejected" });
-        expect(vi.getTimerCount()).toBe(0);
+        await expectOnlyRetentionTimers(read, 1);
     });
     it("should_release_waiting_and_start_first_item_of_accepted_batch_in_same_session", async () => {
         //given
@@ -162,7 +178,7 @@ describe("next track deadline", () => {
             }
 
             expect(read().state).toBe("completed");
-            expect(vi.getTimerCount()).toBe(0);
+            await expectOnlyRetentionTimers(read, 1);
         },
     );
     it("should_start_waiting_only_after_an_existing_import_drains", async () => {
@@ -218,6 +234,6 @@ describe("next track deadline", () => {
             state: "stopped",
             cleanupComplete: true,
         });
-        expect(vi.getTimerCount()).toBe(0);
+        await expectOnlyRetentionTimers(read, 3);
     });
 });

@@ -40,6 +40,25 @@ export class GuildTextChannels {
 
     constructor(private readonly options: Options) {}
 
+    removeInstallation(guildId: string) {
+        const { bindings, configured, store } = this.options;
+        const binding = bindings.get(guildId);
+
+        if (!binding) {
+            return true;
+        }
+
+        this.versions.delete(guildId);
+        bindings.delete(guildId);
+        const index = configured.indexOf(guildId);
+
+        if (index >= 0) {
+            configured.splice(index, 1);
+        }
+
+        return store.remove(binding);
+    }
+
     // The directory uses the gateway view only as a hint. Saves always read Discord.
     summary(guildId: string) {
         const { client, bindings } = this.options;

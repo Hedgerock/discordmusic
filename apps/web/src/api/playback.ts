@@ -202,8 +202,7 @@ export function parsePlayback(value: unknown): BrowserPlayback {
 
     if (
         idle
-            ? value.revision !== 0 ||
-              value.sessionId !== null ||
+            ? value.sessionId !== null ||
               value.voiceChannelId !== null ||
               value.track !== null ||
               value.positionMs !== 0 ||

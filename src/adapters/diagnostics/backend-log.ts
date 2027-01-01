@@ -7,6 +7,7 @@ const levels = Object.freeze({
     "backend.stopping": "info",
     "backend.stopped": "info",
     "backend.cleanup_failed": "error",
+    "settings.cleanup_failed": "error",
     "startup.configuration_failed": "error",
     "startup.settings_failed": "error",
     "startup.ffmpeg_failed": "error",

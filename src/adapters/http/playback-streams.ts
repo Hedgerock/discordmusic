@@ -38,6 +38,7 @@ export interface PlaybackStreamOptions {
     readonly heartbeatMs?: number;
 }
 interface Stream {
+    readonly guildId: string;
     readonly sessionKey: string;
     readonly close: (reason: CloseReason) => void;
 }
@@ -233,7 +234,11 @@ export class PlaybackStreams {
         const requestAborted = () => close("request_aborted");
         const responseClosed = () => close("response_closed");
         const responseFailed = () => close("response_error");
-        const entry: Stream = { sessionKey: context.session.key, close };
+        const entry: Stream = {
+            guildId,
+            sessionKey: context.session.key,
+            close,
+        };
 
         this.streams.add(entry);
         const drained = () => {
@@ -555,6 +560,13 @@ export class PlaybackStreams {
             close("initial_read_failed");
 
             throw cause;
+        }
+    }
+    revokeGuild(guildId: string) {
+        for (const entry of this.streams) {
+            if (entry.guildId === guildId) {
+                entry.close("authorization_failed");
+            }
         }
     }
     revoke(sessionKey: string): void {

@@ -147,7 +147,13 @@ export class PlaylistImportRoutes {
                             ? null
                             : body.expectedSessionId.toLowerCase(),
                     expectedRevision: body.expectedRevision as number,
-                    origin: access.snapshot,
+                    origin: {
+                        runtimeId: access.snapshot.runtimeId,
+                        sessionId: access.snapshot.sessionId,
+                        revision: access.snapshot.revision,
+                        state: access.snapshot.state,
+                        cleanupComplete: access.snapshot.cleanupComplete,
+                    },
                 },
                 context.assertCurrent,
             );

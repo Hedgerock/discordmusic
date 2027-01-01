@@ -32,7 +32,10 @@ export interface PlaylistImportInput {
     readonly expectedRuntimeId: string;
     readonly expectedSessionId: string | null;
     readonly expectedRevision: number;
-    readonly origin: PlaybackSession;
+    readonly origin: Pick<
+        PlaybackSession,
+        "runtimeId" | "sessionId" | "revision" | "state" | "cleanupComplete"
+    >;
 }
 export type ImportState =
     "checking" | "adding" | "cancelling" | "completed" | "cancelled" | "failed";

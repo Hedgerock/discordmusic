@@ -21,12 +21,8 @@ revisions are tracked through checksum history.
   update the avatar row without interrupting playback or refreshing the server
   list.
 
-- The header now offers Russian and English before and after sign-in. The
-  browser's language preferences set the default until a manual selection. The
-  header, footer, welcome screens, account actions, room selection, message
-  channel settings, playback controls and visualizer follow that preference. The
-  queue, history and import reports also switch languages, including keyboard
-  instructions, verification progress and reasons for skipped tracks. Switching
+- Russian and English are available throughout the panel before and after
+  sign-in. The browser sets the default until a manual selection. Switching
   languages preserves the link and selection during import. Manual checks in
   Chrome and Edge covered the queue, history and import reports in both
   languages.
@@ -106,6 +102,10 @@ revisions are tracked through checksum history.
 - [Added: part 1][doc-1]
 
 ### Changed
+
+- The player clears history ten minutes after cleanup. Import reports expire ten
+  minutes after completion or on sign-out. In discovery mode, confirmed bot
+  removal clears the server's saved message channel.
 
 - The player uses blue and mint accents on dark green. The header and browser
   tab share a headphone mascot. The page title, description and social preview

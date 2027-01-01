@@ -3,7 +3,10 @@ import { fileURLToPath } from "node:url";
 import { isDiscordId } from "@discordmusic/adapters/discord/discord-id.js";
 import type { GuildPlaybackConfig } from "@discordmusic/adapters/discord/session-channels.js";
 import type { GuildChannelStore } from "@discordmusic/adapters/settings/guild-settings.js";
-import { loadGuildSettings } from "@discordmusic/adapters/settings/guild-settings.js";
+import {
+    loadGuildSettings,
+    removeGuildSetting,
+} from "@discordmusic/adapters/settings/guild-settings.js";
 import {
     readBackendOptions,
     readId,
@@ -111,6 +114,8 @@ export function readPersistentConfig(
             commit: () => storage.commit(changes),
             channels: {
                 pinned: (guildId) => requested?.get(guildId) !== undefined,
+                remove: (binding) =>
+                    !requested && removeGuildSetting(file, binding),
                 save(binding, previous) {
                     const { guildId } = binding;
 

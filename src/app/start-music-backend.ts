@@ -206,7 +206,7 @@ export async function startMusicBackend(
     );
     const configuredGuildIds = [...guilds.keys()];
     const installations = config.discoverGuilds
-        ? watchGuildInstallations(client)
+        ? watchGuildInstallations(client, onInstallationRemoved)
         : undefined;
     const sessions = new QueueSessions({
         guildIds: configuredGuildIds,
@@ -343,15 +343,7 @@ export async function startMusicBackend(
               configured: configuredGuildIds,
               ready: () => started && isReady(),
               installed: installations?.has ?? ((id) => guilds.has(id)),
-              busy: (id) => {
-                  const snapshot = sessions.read(id);
-
-                  return Boolean(
-                      snapshot &&
-                      snapshot.state !== "idle" &&
-                      snapshot.cleanupComplete !== true,
-                  );
-              },
+              busy: (id) => sessions.busy(id),
           })
         : undefined;
     const webAuth = new WebAuthRoutes(
@@ -426,6 +418,20 @@ export async function startMusicBackend(
             : undefined,
     );
     const server = createHttpServer({ isReady }, webAuth, diagnostics);
+
+    function onInstallationRemoved(guildId: string) {
+        webAuth.revokeGuild(guildId);
+        sessions.removeGuild(guildId, new SessionUnavailable());
+
+        try {
+            if (textChannels?.removeInstallation(guildId) === false) {
+                log?.emit("settings.cleanup_failed");
+            }
+        } catch {
+            log?.emit("settings.cleanup_failed");
+        }
+    }
+
     let closeResult: Promise<boolean> | undefined;
     let markReady = () => {};
     const ready = new Promise<void>((resolve) => {
