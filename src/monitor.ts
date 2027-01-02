@@ -288,7 +288,7 @@ export function telegramAlerts(send: Send) {
             if (
                 notify &&
                 !(await send(
-                    "Discord Music · Связь восстановлена. Все проверки пройдены.",
+                    "HedgeRiff · Связь восстановлена. Все проверки пройдены.",
                 ))
             ) {
                 console.warn("Telegram recovery delivery unconfirmed.");
@@ -314,10 +314,9 @@ export function telegramAlerts(send: Send) {
 
         if (
             await send(
-                [
-                    "Discord Music · Сбой после трёх проверок подряд.",
-                    ...lines,
-                ].join("\n"),
+                ["HedgeRiff · Сбой после трёх проверок подряд.", ...lines].join(
+                    "\n",
+                ),
             )
         ) {
             incident = "sent";
@@ -348,7 +347,7 @@ async function run() {
         }
 
         if (test) {
-            if (await send("Discord Music · Проверка оповещений монитора.")) {
+            if (await send("HedgeRiff · Проверка оповещений монитора.")) {
                 console.info("Telegram test confirmed.");
             } else {
                 console.error("Telegram test delivery unconfirmed.");

@@ -236,6 +236,24 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(image.headers()["content-type"]).toContain("image/svg+xml");
             expect(
                 await page
+                    .getByRole("link", { name: "HedgeRiff — главная" })
+                    .textContent(),
+            ).toBe("HedgeRiff");
+            expect(
+                await head
+                    .locator('meta[property="og:site_name"]')
+                    .getAttribute("content"),
+            ).toBe("HedgeRiff");
+            expect(await page.title()).toBe(
+                "HedgeRiff — музыкальный бот для Discord с общей очередью",
+            );
+            expect(
+                await head
+                    .locator('meta[name="twitter:title"]')
+                    .getAttribute("content"),
+            ).toBe(await page.title());
+            expect(
+                await page
                     .locator(".brand-mark")
                     .evaluate((mark) => getComputedStyle(mark).backgroundImage),
             ).toContain(url.pathname);
@@ -264,8 +282,16 @@ describe("production web page through the actual HTTP adapter", () => {
 
             expect(await page.locator("html").getAttribute("lang")).toBe("en");
             expect(await page.title()).toBe(
-                "Discord Music — Music bot with a shared queue",
+                "HedgeRiff — Music bot for Discord with a shared queue",
             );
+            expect(
+                await page
+                    .getByRole("link", { name: "HedgeRiff — Home" })
+                    .textContent(),
+            ).toBe("HedgeRiff");
+            expect(
+                await page.getByRole("heading", { level: 1 }).textContent(),
+            ).toBe("HedgeRiff — Music for your room");
             expect(await socialTitle.getAttribute("content")).toBe(
                 await page.title(),
             );
@@ -291,7 +317,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 .getByText("Вход отменён. Его можно начать снова.")
                 .waitFor();
             expect(await socialTitle.getAttribute("content")).toBe(
-                "Discord Music — музыкальный бот с общей очередью",
+                "HedgeRiff — музыкальный бот для Discord с общей очередью",
             );
             await page.reload();
 
@@ -301,7 +327,7 @@ describe("production web page through the actual HTTP adapter", () => {
                 .waitFor();
             expect(await page.locator("html").getAttribute("lang")).toBe("ru");
             expect(await page.title()).toBe(
-                "Discord Music — музыкальный бот с общей очередью",
+                "HedgeRiff — музыкальный бот для Discord с общей очередью",
             );
             expect(await russian.getAttribute("aria-pressed")).toBe("true");
             expect(
@@ -9424,6 +9450,10 @@ describe("production web page through the actual HTTP adapter", () => {
             //when
             await handle.press("Enter");
             await last.focus();
+            // Deliver the pending focus scroll without moving the button again.
+            await page
+                .locator("main")
+                .dispatchEvent("scroll", { bubbles: false });
 
             //then
             expect(

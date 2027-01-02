@@ -4,7 +4,7 @@
 
 ## Документы
 
-- [Discord Music][entry-1]
+- [HedgeRiff][entry-1]
 - [Changelog][entry-2]
 - [Архитектура][entry-3]
 - [Контракты][entry-4]

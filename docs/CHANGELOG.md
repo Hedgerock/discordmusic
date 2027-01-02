@@ -103,10 +103,11 @@ Markdown linter. Checksums track edits to archived decisions and results.
   minutes after completion or on sign-out. In discovery mode, confirmed bot
   removal clears the server's saved message channel.
 
+- The player, social previews, README and Telegram alerts now use HedgeRiff.
+  Existing language and visualizer preferences still work.
 - The player uses blue and mint accents on dark green. The header and browser
-  tab share a headphone mascot. The page title, description and social preview
-  text follow the interface language and contain only public product details.
-  The README now shows the updated player, voice channel avatars and queue.
+  tab share a headphone mascot. Page titles, descriptions and social previews
+  follow the interface language and contain only public product details.
 
 - When the queue sits below the player in a second column, the room panel stays
   visible as the page scrolls. On short screens, account controls share a row
@@ -209,11 +210,11 @@ Markdown linter. Checksums track edits to archived decisions and results.
 
 ### Fixed
 
+- Keyboard hints stay visible when focus scrolls a button into view. Scrolling
+  the button away still closes its hint.
 - API connection failures no longer print server IDs, playback session IDs or
   event stream trace IDs in the Next.js terminal.
-
 - The queue stays in place while the header shows that playback is reconnecting.
-
 - Media tools and audio analysis no longer inherit backend credentials.
 
 - After delayed cleanup, the player accepts a new command without a restart once

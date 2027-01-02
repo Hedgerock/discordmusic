@@ -1,11 +1,12 @@
+import { productName } from "@discordmusic/web/i18n/brand";
 import type { Locale } from "@discordmusic/web/i18n/locale";
 
 const ru = {
-    title: "Discord Music — музыкальный бот с общей очередью",
+    title: `${productName} — музыкальный бот для Discord с общей очередью`,
     description:
         "Слушайте музыку вместе в голосовом канале Discord. Добавляйте треки, плейлисты и радиомиксы YouTube по ссылке и управляйте общей очередью.",
-    home: "Discord Music — главная",
-    heading: "Discord Music — музыка для вашей комнаты",
+    home: `${productName} — главная`,
+    heading: `${productName} — музыка для вашей комнаты`,
     connection: "Подключение к сервису",
     lost: "Нет связи с плеером",
     reconnecting: "Восстанавливаем связь…",
@@ -91,11 +92,11 @@ const ru = {
 };
 
 const en: typeof ru = {
-    title: "Discord Music — Music bot with a shared queue",
+    title: `${productName} — Music bot for Discord with a shared queue`,
     description:
         "Listen together in a Discord voice channel. Add YouTube tracks, playlists and mixes by link and manage a shared queue with friends.",
-    home: "Discord Music — Home",
-    heading: "Discord Music — Music for your room",
+    home: `${productName} — Home`,
+    heading: `${productName} — Music for your room`,
     connection: "Service connection",
     lost: "Player disconnected",
     reconnecting: "Reconnecting…",

@@ -25,8 +25,9 @@
 Windows][access-check] и [обработка сбоев при пересылке запросов
 API][proxy-check].
 
-На этапе 9 запланирована публикация политики конфиденциальности и условий
-использования. Далее следуют проверка защиты и устойчивости, итоговая приёмка и
+На этапе 9 сверены [требования к открытой бете][documents]. Для продукта выбрано
+название HedgeRiff. Затем запланированы публикация политики конфиденциальности и
+условий использования, проверка защиты и устойчивости, итоговая приёмка и
 развёртывание.
 
 В рабочей панели форма импорта находится над очередью. История и отчёт
@@ -138,6 +139,7 @@ YouTube-адаптер подключён к существующей очере
 [doc-29]: ../../testing/playlist-batch-import-testing.md
 [navigation]: ../general-roadmap.md
 [beta]: ../first-release.md#до-запуска-беты
+[documents]: ../beta-documents.md
 [profile]: ../../testing/results/2027-01-01-youtube-quota-profile.md
 [inventory]: ../../architecture/data-inventory.md
 [media]: ../../testing/results/2027-01-01-media-environment.md

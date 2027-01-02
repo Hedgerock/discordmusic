@@ -1,3 +1,4 @@
+import { productName } from "@discordmusic/web/i18n/brand";
 import type { shellMessages } from "@discordmusic/web/i18n/shell-messages";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import MusicMascot from "@discordmusic/web/ui/music-mascot";
@@ -70,7 +71,7 @@ export function WorkspaceWelcome(props: WelcomeProps) {
             aria-labelledby="welcome-heading"
         >
             <MusicMascot mood={mood} />
-            <span className="section-kicker">DISCORD MUSIC</span>
+            <span className="section-kicker">{productName.toUpperCase()}</span>
             <h2 id="welcome-heading">{title}</h2>
             <p>{hint}</p>
             {props.anonymous && (

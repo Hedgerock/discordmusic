@@ -35,6 +35,8 @@ export function useTooltip(
 
     const anchor = useRef<HTMLElement | null>(null);
 
+    const measuredAnchor = useRef<DOMRect | null>(null);
+
     const tooltip = useRef<HTMLSpanElement | null>(null);
 
     const touchName = useRef(false);
@@ -76,6 +78,8 @@ export function useTooltip(
         const size = tip.getBoundingClientRect();
         const button = anchor.current.getBoundingClientRect();
         const beside = button.left - 8 - size.width;
+
+        measuredAnchor.current = button;
 
         if (preferLeft && beside >= left && button.left <= right) {
             const centered = button.top + (button.height - size.height) / 2;
@@ -136,6 +140,18 @@ export function useTooltip(
                 (event.target instanceof Node &&
                     event.target.contains(anchor.current))
             ) {
+                // Focus can scroll before layout and dispatch the event afterwards.
+                const before = measuredAnchor.current;
+                const target = anchor.current;
+
+                if (before && target && target === document.activeElement) {
+                    const now = target.getBoundingClientRect();
+
+                    if (now.left === before.left && now.top === before.top) {
+                        return;
+                    }
+                }
+
                 hide();
             }
         };

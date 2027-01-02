@@ -1,4 +1,4 @@
-# Учёт данных Discord Music
+# Учёт данных HedgeRiff
 
 [К оглавлению][navigation]
 

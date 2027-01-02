@@ -81,9 +81,7 @@ describe("Private monitor chat setup", () => {
 
         //then
         expect(status).toBe(0);
-        expect(prompt.mock.calls[1]?.[0]).toMatch(
-            /discordmusic-[a-f0-9-]{36}$/,
-        );
+        expect(prompt.mock.calls[1]?.[0]).toMatch(/hedgeriff-[a-f0-9-]{36}$/);
         expect(post).toHaveBeenCalledExactlyOnceWith(
             "https://api.telegram.org/bot" + secret + "/getUpdates",
             expect.objectContaining({

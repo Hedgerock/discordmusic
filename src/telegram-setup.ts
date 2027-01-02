@@ -86,7 +86,7 @@ export async function setupTelegram(
             return 2;
         }
 
-        const challenge = "discordmusic-" + randomUUID();
+        const challenge = "hedgeriff-" + randomUUID();
 
         await prompt(
             "Отправьте этот код личным сообщением своему боту и нажмите Enter.\n" +

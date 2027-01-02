@@ -1,4 +1,4 @@
-# Discord Music
+# HedgeRiff
 
 [Documentation][navigation] · [Get started](#get-started) · [Roadmap][roadmap]
 
@@ -20,7 +20,7 @@ Spotify.
 adapter. Two Discord accounts successfully shared playback control in Chrome and
 Edge. [Acceptance results][shared-room-testing]
 
-![Discord Music with listeners, the tunnel and a shared queue][player-preview]
+![HedgeRiff with listeners, the tunnel and a shared queue][player-preview]
 
 _A sample room and queue in Russian. Select EN in the header for English._
 
@@ -124,16 +124,13 @@ notifications and run the monitor independently of the backend.
 
 <a id="first-release-target"></a>
 
-1. Add English alongside Russian and remember the selected language. Switching
-   languages should preserve playback, the queue, and imports in progress.
-2. Check readability in both languages and refine the existing layout with
-   details inspired by the mascot.
-3. Compare the backend's YouTube Data API estimate with Google Cloud. Keep
-   project usage in private monitoring and show import availability in the room.
-4. Review data handling and publish a Privacy Policy and Terms of Service in
-   both languages.
-5. Verify access controls and recovery under load, repeat the Chrome and Edge
-   checks, and rehearse deployment and rollback before opening the limited beta.
+1. Resolve the [open beta requirements][documents]. Confirm permission to stream
+   audio, check the HedgeRiff name in Discord and decide how to notify members
+   who never sign in. Public YouTube playback is pending review.
+2. Publish a Privacy Policy and Terms of Service in Russian and English. Check
+   that both pages are accessible before sign-in and from the room.
+3. Verify access controls and recovery under load, repeat the Chrome and Edge
+   checks, and rehearse deployment and rollback before opening the beta.
 
 The [beta checklist][beta-plan] tracks acceptance criteria and completed checks.
 YouTube Music, YouTube Shorts, Spotify, saved playlists, seeking, and the
@@ -199,6 +196,7 @@ credits][asset-credits].
 [navigation]: docs/README.md
 [roadmap]: docs/roadmap/first-release.md
 [beta-plan]: docs/roadmap/first-release.md#до-запуска-беты
+[documents]: docs/roadmap/beta-documents.md
 [later]: docs/roadmap/first-release/launch-and-follow-up.md#после-первой-беты
 [backend-log]: docs/monitoring.md#журнал-backend
 [metrics]: docs/monitoring.md#метрики-воспроизведения

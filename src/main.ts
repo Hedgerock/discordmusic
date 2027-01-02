@@ -1,1 +1,1 @@
-console.info("Discord Music Bot development entry point is ready.");
+console.info("HedgeRiff development entry point is ready.");

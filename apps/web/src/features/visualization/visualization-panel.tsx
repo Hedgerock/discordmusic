@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { productName } from "@discordmusic/web/i18n/brand";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { visualMessages } from "@discordmusic/web/i18n/visual-messages";
 import TooltipButton from "@discordmusic/web/ui/tooltip-button";
@@ -284,7 +285,8 @@ export default function VisualizationPanel({
                     />
                 )}
                 <span className="visualization-mark" aria-hidden="true">
-                    DISCORD MUSIC / {mode === "tunnel" ? "TUNNEL" : "SPECTRUM"}
+                    {productName.toUpperCase()} /{" "}
+                    {mode === "tunnel" ? "TUNNEL" : "SPECTRUM"}
                 </span>
             </div>
             <p

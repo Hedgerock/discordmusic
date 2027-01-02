@@ -4,8 +4,8 @@
 
 ## Документы
 
-- [Учёт данных Discord Music][data]
-- [Данные при эксплуатации Discord Music][operations]
+- [Учёт данных HedgeRiff][data]
+- [Данные при эксплуатации HedgeRiff][operations]
 - [Доступ к данным при развёртывании][deployment]
 - [Локальные права доступа в Windows][local-access]
 - [Архитектурный прогон аудиоанализа][entry-1]

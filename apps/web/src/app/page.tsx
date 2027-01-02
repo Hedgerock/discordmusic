@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { productName, wordmark } from "@discordmusic/web/i18n/brand";
 import { useLocale } from "@discordmusic/web/i18n/locale-provider";
 import { readHealth } from "@discordmusic/web/api/health";
 import type { HealthStatus } from "@discordmusic/web/api/health";
@@ -96,7 +97,7 @@ export default function HomePage() {
             <meta name="description" content={messages.description} />
             <link rel="canonical" href="/" />
             <meta property="og:type" content="website" />
-            <meta property="og:site_name" content="Discord Music" />
+            <meta property="og:site_name" content={productName} />
             <meta property="og:title" content={messages.title} />
             <meta property="og:description" content={messages.description} />
             <meta
@@ -110,7 +111,8 @@ export default function HomePage() {
                 <a className="brand" href="/" aria-label={messages.home}>
                     <span className="brand-mark" aria-hidden="true" />
                     <span className="brand-name">
-                        discord<span className="brand-light">music</span>
+                        {wordmark.base}
+                        <span className="brand-light">{wordmark.accent}</span>
                     </span>
                 </a>
                 <h1 className="sr-only">{messages.heading}</h1>

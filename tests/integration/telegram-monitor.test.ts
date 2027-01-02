@@ -80,9 +80,8 @@ describe("Telegram monitor", () => {
         expect(send).not.toHaveBeenCalled();
         await update(check("offline", "unavailable"));
         expect(send).toHaveBeenCalledExactlyOnceWith(
-            expect.stringMatching(
-                /Backend — нет соединения\nВеб-прокси — сервис не готов/,
-            ),
+            "HedgeRiff · Сбой после трёх проверок подряд.\n" +
+                "Backend — нет соединения\nВеб-прокси — сервис не готов",
         );
 
         for (let i = 0; i < 16; i++) {
@@ -95,7 +94,7 @@ describe("Telegram monitor", () => {
         await update(check("ready"));
         expect(send).toHaveBeenCalledTimes(2);
         expect(send).toHaveBeenLastCalledWith(
-            expect.stringContaining("восстановлена"),
+            "HedgeRiff · Связь восстановлена. Все проверки пройдены.",
         );
 
         //then
@@ -245,7 +244,7 @@ describe("Telegram monitor", () => {
             hook,
             `
             globalThis.fetch = async (url, options) => {
-                if (!JSON.parse(options.body).text.includes("Проверка оповещений")) {
+                if (JSON.parse(options.body).text !== "HedgeRiff · Проверка оповещений монитора.") {
                     throw new Error(url);
                 }
                 return new Response('{"ok":true}');
