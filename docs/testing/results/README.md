@@ -45,6 +45,7 @@
 - [Хранение истории, отчётов импорта и привязок каналов][retention]
 - [Проверка доступа, журналов и копий на Windows][deployment]
 - [Приёмка локальных прав доступа в Windows][local-access]
+- [Приёмка пересылки запросов API и итоги этапа 8][proxy-check]
 
 [audit]: 2026-12-28-web-readability-audit.md
 [recheck]: 2026-12-29-web-readability-recheck.md
@@ -58,3 +59,4 @@
 [retention]: 2027-01-01-data-retention.md
 [deployment]: 2027-01-01-deployment-data.md
 [local-access]: 2027-01-01-local-access.md
+[proxy-check]: 2027-01-02-web-proxy.md
