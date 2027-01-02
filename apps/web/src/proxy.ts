@@ -4,8 +4,7 @@ const traceQuery =
 
 export const config = { matcher: ["/api/:path*", "/auth/:path*"] };
 
-// Next.js includes the full destination in failed rewrite logs. Only the
-// dedicated OAuth handler and the SSE trace use query parameters.
+// Only the dedicated OAuth handler and the SSE trace use query parameters.
 export function proxy(request: Request) {
     const { pathname, search } = new URL(request.url);
 

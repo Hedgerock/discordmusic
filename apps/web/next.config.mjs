@@ -21,15 +21,11 @@ export default {
     logging: { incomingRequests: false, browserToTerminal: false },
     outputFileTracingRoot: fileURLToPath(new URL("../..", import.meta.url)),
     async rewrites() {
-        return [
-            {
-                source: "/api/:path*",
-                destination: `${parsed.origin}/api/:path*`,
-            },
-            {
-                source: "/auth/:path*",
-                destination: `${parsed.origin}/auth/:path*`,
-            },
-        ];
+        // External rewrites print the destination on failure. Only fixed
+        // paths without query parameters may use them.
+        return ["/auth/discord", "/auth/logout"].map((source) => ({
+            source,
+            destination: parsed.origin + source,
+        }));
     },
 };

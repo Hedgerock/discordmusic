@@ -16,8 +16,10 @@ export function inspectWebSource(
     const localPath = (path: string) =>
         relative(resolve(webSource), resolve(path)).split(sep).join("/");
     const serverFile = localPath(source.fileName).startsWith("server/");
-    const routeFile =
-        localPath(source.fileName) === "app/auth/discord/callback/route.ts";
+    const isServerRoute = (path: string) =>
+        path === "app/auth/discord/callback/route.ts" ||
+        path === "app/api/[...path]/route.ts";
+    const routeFile = isServerRoute(localPath(source.fileName));
     const clientDirective = source.statements.some(
         (statement) =>
             ts.isExpressionStatement(statement) &&
@@ -92,8 +94,7 @@ export function inspectWebSource(
         if (
             module &&
             (localPath(module.resolvedFileName).startsWith("server/") ||
-                localPath(module.resolvedFileName) ===
-                    "app/auth/discord/callback/route.ts") &&
+                isServerRoute(localPath(module.resolvedFileName))) &&
             !(guarded || (routeFile && !clientDirective))
         ) {
             record(node, "server import from browser module");
@@ -177,7 +178,10 @@ export function inspectWebSource(
     }
 
     if (routeFile && clientDirective) {
-        violations.push({ reference: "client callback route", line: 1 });
+        violations.push({
+            reference: "client directive on server route",
+            line: 1,
+        });
     }
 
     return violations;

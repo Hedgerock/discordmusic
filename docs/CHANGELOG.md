@@ -11,21 +11,17 @@ Markdown linter. Checksums track edits to archived decisions and results.
 
 - A Windows tool previews, restricts, verifies and restores project permissions.
 
-- The room panel shows Discord sign-in status and YouTube availability. Before
-  import, the player explains how public radio can differ from a personal mix.
-  This notice also appears when pasting a mix link in Playlist mode with
-  automatic import enabled.
+- The room panel shows Discord sign-in and YouTube status. A notice before
+  import explains why public radio may differ from a personal mix, including
+  when pasting a mix link in Playlist mode with automatic import enabled.
 
-- The current voice channel shows the signed-in listener first, followed by up
-  to three other listeners and a count of those hidden. Membership changes
-  update the avatar row without interrupting playback or refreshing the server
-  list.
+- The voice channel shows the signed-in listener first, up to three others and a
+  count of those hidden. The avatars update without interrupting playback or
+  refreshing the server list.
 
-- Russian and English are available throughout the panel before and after
-  sign-in. The browser sets the default until a manual selection. Switching
-  languages preserves the link and selection during import. Manual checks in
-  Chrome and Edge covered the queue, history and import reports in both
-  languages.
+- The panel uses Russian or English before and after sign-in. Switching from the
+  browser default preserves the import link and selection. Manual checks in
+  Chrome and Edge covered the queue, history and reports in both languages.
 
 - The standalone monitor can alert a private Telegram chat after three
   consecutive failures. It groups backend and web outages and sends a recovery
@@ -212,6 +208,9 @@ Markdown linter. Checksums track edits to archived decisions and results.
 - [Changed: part 1][doc-2]
 
 ### Fixed
+
+- API connection failures no longer print server IDs, playback session IDs or
+  event stream trace IDs in the Next.js terminal.
 
 - The queue stays in place while the header shows that playback is reconnecting.
 

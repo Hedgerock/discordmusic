@@ -99,9 +99,12 @@ Backend передаёт внешним программам только пер
 
 ### Вывод веб-процесса при сбое
 
-При обрыве связи с backend [Next.js может вывести путь запроса][review] с ID
-сервера. Для подписки с диагностикой в него также входит UUID запроса. Параметр
-`MUSIC_DIAGNOSTICS` управляет диагностикой backend. На вывод Next.js не
+При [проверке в итерации 8.2.3][review] в вывод Next.js попали ID сервера и UUID
+подписки. В итерации 8.2.5 [обработчик API][proxy] перехватывает сбои до вывода
+адреса запроса. Для проверки используются вымышленные ID сервера и сеанса, UUID
+диагностики, cookie, токен CSRF и тело команды.
+
+Параметр `MUSIC_DIAGNOSTICS` управляет диагностикой backend. На вывод Next.js не
 распространяются формат и срок хранения журналов backend.
 
 ## Наблюдения до изменения сроков хранения
@@ -136,6 +139,7 @@ Backend передаёт внешним программам только пер
 [inventory]: data-inventory.md
 [deployment]: data-deployment.md
 [review]: ../testing/results/2027-01-01-deployment-data.md
+[proxy]: ../decisions/records/ADR-0040-web-api-proxy.md
 [retention]: ../testing/results/2027-01-01-data-retention.md
 [environment]: ../../.env.example
 [media]: ../../src/adapters/music/process-environment.ts

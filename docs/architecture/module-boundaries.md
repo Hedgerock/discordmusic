@@ -192,12 +192,12 @@ frontend подключается через JSON-контракт и не им�
 сценарий ядра. `createHttpServer` собирает Node.js HTTP-сервер; `http-smoke`
 запускает его с неготовым probe без Discord.
 
-Браузер обращается к `/api/health` через Next.js rewrite; обработчик и состояние
-не подменяются маршрутом frontend. Проверка импортов ограничивает браузерные
-модули их исходниками и объявленными пакетами, отклоняет backend, Node.js и
-SDK-ссылки. Защищённый каталог `apps/web/src/server` допускает серверное
-окружение только с `server-only` и только для callback-транспорта по ADR-0007;
-браузерный импорт этой области запрещён.
+Браузер обращается к `/api/health` через [серверный обработчик Next.js][proxy].
+Готовность определяет backend. Проверка импортов ограничивает браузерные модули
+их исходниками и объявленными пакетами, отклоняет backend, Node.js и SDK-ссылки.
+Защищённый каталог `apps/web/src/server` допускает серверное окружение с
+`server-only` для пересылки API и возврата из Discord по ADR-0007. Браузерный
+импорт этих обработчиков и серверных модулей запрещён.
 
 Выполнены production-сборка, проверка Chromium и сканирование синтетических
 закрытых маркеров. Подтверждены стандартная установка workspace, полный `check`
@@ -222,4 +222,5 @@ SDK-ссылки. Защищённый каталог `apps/web/src/server` до
 [doc-14]: ../decisions/records/ADR-0006-web-control-and-bot-runtime.md
 [doc-15]: ../testing/results/2026-12-03-web-architecture-acceptance.md
 [doc-16]: web-control.md
+[proxy]: ../decisions/records/ADR-0040-web-api-proxy.md
 [navigation]: README.md

@@ -43,6 +43,7 @@ import { browserRendererProbe } from "../support/renderer-probe.js";
 import { createHttpServer } from "@discordmusic/app/create-http-server.js";
 import { createBrowserOAuth } from "../support/browser-oauth.js";
 import { checkQuotaProfile } from "../support/quota-profile.js";
+import { checkProxyOutage } from "../support/web-proxy-outage.js";
 import { sessionRequest, sessionTrack } from "../support/session-fixture.js";
 import { startFixtureTrack } from "../support/start-fixture-track.js";
 import { deferred } from "../support/session-fixture.js";
@@ -7196,6 +7197,28 @@ describe("production web page through the actual HTTP adapter", () => {
         expect(previous.controls.starts).toBe(1);
     }, 35_000);
 
+    it("should_hide_api_identifiers_and_release_streams_when_backend_disconnects", async () => {
+        //given
+        backend.closeAllConnections();
+        await new Promise<void>((resolve, reject) =>
+            backend.close((error) => (error ? reject(error) : resolve())),
+        );
+
+        try {
+            //when
+            await checkProxyOutage(origin, backendPort, frontendOutput);
+        } finally {
+            await new Promise<void>((resolve) =>
+                backend.listen(backendPort, "127.0.0.1", resolve),
+            );
+        }
+
+        //then
+        expect((await fetch(origin + "/api/health")).status).toBe(
+            ready ? 200 : 503,
+        );
+    }, 30_000);
+
     it("should_show_recoverable_failure_when_backend_connection_is_lost", async () => {
         //given
         ready = true;
@@ -8554,7 +8577,7 @@ describe("production web page through the actual HTTP adapter", () => {
         await page.getByRole("link", { name: "Войти через Discord" }).waitFor();
         await page.close();
     });
-    it("should_hide_callback_code_from_development_logs_when_backend_is_unreachable", async () => {
+    it("should_hide_callback_code_and_api_identifiers_from_development_logs_when_backend_is_unreachable", async () => {
         //given
         const devFixture = await createWebFixture();
         let dev: Awaited<ReturnType<typeof startWebFixture>> | undefined;
@@ -8583,6 +8606,7 @@ describe("production web page through the actual HTTP adapter", () => {
             expect(response.status).toBe(303);
             expect(response.headers.get("location")).toBe("/?auth=unavailable");
             expect(dev.output()).not.toContain("private-development-callback");
+            await checkProxyOutage(dev.origin, backendPort, dev.output);
         } finally {
             try {
                 await stopNode(dev?.child, true);

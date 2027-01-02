@@ -1,5 +1,7 @@
 import "server-only";
 
+import { backendOrigin } from "@discordmusic/web/server/backend-origin";
+
 export async function forwardAuthCallback(request: Request): Promise<Response> {
     const headers = {
         "Cache-Control": "no-store",
@@ -7,23 +9,7 @@ export async function forwardAuthCallback(request: Request): Promise<Response> {
     };
 
     try {
-        const backend = new URL(
-            process.env.WEB_API_ORIGIN ?? "http://127.0.0.1:3001",
-        );
-
-        if (
-            backend.protocol !== "http:" ||
-            !["localhost", "127.0.0.1", "[::1]"].includes(backend.hostname) ||
-            backend.username ||
-            backend.password ||
-            backend.pathname !== "/" ||
-            backend.search ||
-            backend.hash
-        ) {
-            throw new Error();
-        }
-
-        const target = new URL("/auth/discord/callback", backend.origin);
+        const target = new URL("/auth/discord/callback", backendOrigin());
 
         target.search = new URL(request.url).search;
         const response = await fetch(target, {

@@ -83,9 +83,9 @@ workspace; общая установка использует один корн�
 проксирование; cookie не требует межсайтовой схемы. Публичный origin и OAuth
 callback задаются серверной конфигурацией, а не входными заголовками запроса.
 Callback проходит через защищённый серверный транспорт Next.js по
-[ADR-0007][doc-15]; остальные auth/API-пути используют rewrite. API и
-OAuth-ответы не кешируются; проксирование без буферизации SSE относится к
-следующей итерации.
+[ADR-0007][doc-15]. Для API используется [обработчик пересылки][api-proxy]. Он
+передаёт события SSE по мере поступления. Правила внешней пересылки сохранены
+для начала входа и выхода. Ответы API и OAuth не кешируются.
 
 `state` и PKCE verifier создаются backend, привязываются к начатому входу,
 действуют пять минут и потребляются однократно. Backend обменивает код на токен
@@ -215,5 +215,6 @@ React-состояний. Кнопки доступны с клавиатуры;
 [doc-13]: ../decisions/records/ADR-0009-player-views-queue-and-mini-window.md
 [doc-14]: ../design/player-experience.md
 [doc-15]: ../decisions/records/ADR-0007-safe-oauth-callback-proxy.md
+[api-proxy]: ../decisions/records/ADR-0040-web-api-proxy.md
 [doc-16]: ../decisions/records/ADR-0010-pause-and-server-position.md
 [navigation]: README.md

@@ -104,12 +104,16 @@ describe("web module dependency policy", () => {
             expect(result.length).toBeGreaterThan(0);
         },
     );
-    it("should_reject_server_import_when_browser_uses_transitive_reexport", () => {
+    it.each([
+        "./server/auth-callback",
+        "./server/api-proxy",
+        "./app/api/[...path]/route",
+    ])("should_reject_server_import_when_browser_reexports_%s", (path) => {
         //given
         const root = resolve("apps/web/src");
         const source = ts.createSourceFile(
             resolve(root, "example.ts"),
-            "export * from './server/auth-callback';",
+            `export * from '${path}';`,
             ts.ScriptTarget.Latest,
             true,
         );

@@ -158,3 +158,7 @@
 - [ADR-0039. Права локальной установки Windows][local-access]
 
 [local-access]: records/ADR-0039-local-data-access.md
+
+- [ADR-0040. Пересылка запросов API при потере связи][api-proxy]
+
+[api-proxy]: records/ADR-0040-web-api-proxy.md
